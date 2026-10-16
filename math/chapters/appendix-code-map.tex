@@ -1,0 +1,81 @@
+\chapter{A map of the code}
+\label{app:code-map}
+
+The files of the library that implement the mathematics of each chapter.
+Paths are relative to the repository root.
+
+\begin{center}
+  \small
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.3\textwidth}
+      >{\raggedright\arraybackslash}p{0.62\textwidth}@{}}
+    \toprule
+    chapter & files \\
+    \midrule
+    \ref{ch:phonons} Phonons and the zone &
+      \file{src/tres\_serols/grid.py}, \file{cpp/include/tres\_serols/grid.hpp},
+      \file{examples/phonopy\_silicon\_demo.py} \\
+    \ref{ch:what} Densities of states and Green's functions &
+      \file{src/tres\_serols/spectra.py}, \file{src/tres\_serols/phonons.py},
+      \file{src/tres\_serols/validation.py} \\
+    \ref{ch:quadrature} Numerical quadrature &
+      \file{cpp/src/line\_tools.hpp}, \file{cpp/src/quadrature.cpp} \\
+    \ref{ch:interpolation} Interpolation &
+      \file{cpp/src/hermite.cpp}, \file{cpp/src/band\_patches.cpp} \\
+    \ref{ch:polynomials} Computing with polynomials &
+      \file{cpp/src/bernstein.hpp}, \file{cpp/src/bernstein\_bridge.cpp},
+      \file{cpp/src/poly3.hpp} \\
+    \ref{ch:roots} Roots &
+      \file{cpp/src/cardano.cpp}, \file{cpp/src/poly\_roots.cpp} \\
+    \ref{ch:dimension-reduction} Dimension reduction &
+      \file{cpp/src/bernstein\_bridge.cpp} \\
+    \ref{ch:line-integrals} Line integrals &
+      \file{cpp/src/cubic\_line.hpp} \\
+    \ref{ch:transverse} Transverse quadrature &
+      \file{cpp/src/quadrature.cpp} \\
+    \ref{ch:assembly} Assembly &
+      \file{cpp/src/bands.cpp}, \file{cpp/CMakeLists.txt},
+      \file{examples/boltztrap2\_si\_dos.py} \\
+    \ref{ch:pairs} Touching pairs &
+      \file{cpp/src/blocks.cpp}, \file{cpp/src/block\_patches.cpp},
+      \file{cpp/src/pair\_quadrature.cpp}, \file{cpp/src/gauge.cpp},
+      \file{cpp/src/degeneracy.cpp}, \file{src/tres\_serols/pairs.py} \\
+    \ref{ch:symmetry} Symmetry &
+      \file{cpp/src/symmetry.cpp}, \file{src/tres\_serols/symmetry.py} \\
+    \ref{ch:gamma} The acoustic bands at $\GP$ &
+      \file{cpp/src/gamma.cpp}, \file{cpp/src/gamma\_quadrature.cpp},
+      \file{cpp/src/block3\_quadrature.cpp}, \file{src/tres\_serols/acoustic.py} \\
+    \ref{ch:projected} Projected quantities &
+      \file{cpp/src/projected.cpp}, \file{cpp/src/phase\_line.hpp} \\
+    \ref{ch:delta-weights} Delta-function weights &
+      \file{cpp/src/quadrature.cpp} (\code{cube\_scan\_corners}),
+      \file{src/tres\_serols/spectra.py} \\
+    \ref{ch:three-phonon} Three-phonon processes &
+      \file{cpp/src/three\_phonon.cpp}, \file{src/tres\_serols/three\_phonon.py} \\
+    \ref{ch:one-dimensional} One dimension &
+      \file{cpp/src/bands\_1d.cpp}, \file{cpp/src/segment\_1d.hpp},
+      \file{cpp/src/phonons\_1d.cpp}, \file{cpp/src/subperiodic.cpp} \\
+    \ref{ch:two-dimensional} Two dimensions &
+      \file{cpp/src/bands\_2d.cpp}, \file{cpp/src/patch\_2d.hpp},
+      \file{cpp/src/phonons\_2d.cpp}, \file{cpp/src/acoustic\_2d.cpp},
+      \file{cpp/src/pairs\_2d.cpp}, \file{cpp/src/sectors\_2d.cpp} \\
+    \ref{ch:reference} The low-frequency reference &
+      \file{examples/phonopy\_silicon\_low\_frequency\_demo.py} \\
+    \bottomrule
+  \end{tabular}
+\end{center}
+
+The design notes in \file{docs/} and the user's guide in \file{docs/guide/}
+record how the methods were developed and measured:
+\begin{itemize}
+  \item \file{change\_of\_basis.md}: touching pairs (\cref{ch:pairs});
+  \item \file{acoustic\_gamma\_block.md}: the acoustic bands at $\GP$
+    (\cref{ch:gamma});
+  \item \file{symmetry.md}: symmetry (\cref{ch:symmetry});
+  \item \file{low\_frequency\_reference.md}: the reference of
+    \cref{ch:reference};
+  \item \file{re\_g\_ripple.md}: the ripples of \cref{sec:fallback};
+  \item \file{benchmark\_silicon.md}: timing and memory
+    (\cref{sec:results-cost}).
+\end{itemize}
+The scripts that produce
+every figure of this book are in \file{math/scripts/}.

@@ -1,0 +1,41 @@
+TresSerols
+Copyright 2026 Jesús Carrete Montaña
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes third-party components under their own licenses:
+
+- Eigen (https://eigen.tuxfamily.org), header-only C++ linear algebra
+  library, fetched at build time and compiled into libtres_serols and the
+  tres_serols._core extension; used under the Mozilla Public License 2.0
+  only (EIGEN_MPL2_ONLY), reproduced in licenses/eigen-MPL2. Its source is
+  available at https://gitlab.com/libeigen/eigen.
+
+- OpenBLAS (https://www.openblas.net), fetched at build time and linked
+  statically into libtres_serols and the tres_serols._core extension.
+  Copyright (c) 2011-2014, The OpenBLAS Project. Distributed under the
+  BSD 3-Clause license reproduced in licenses/openblas-LICENSE.
+
+- fmt (https://fmt.dev), fetched at build time and linked statically into
+  libtres_serols and the tres_serols._core extension. Copyright (c) 2012 -
+  present, Victor Zverovich and {fmt} contributors. Distributed under the
+  MIT license with an optional exception, reproduced in licenses/fmt-LICENSE.
+
+- spglib (https://spglib.readthedocs.io), fetched at build time and linked
+  statically into libtres_serols and the tres_serols._core extension.
+  Copyright (c) 2024, Spglib team. Distributed under the BSD 3-Clause
+  license reproduced in licenses/spglib-LICENSE.
+
+- examples/si_phonopy_data/: the silicon example dataset of phonopy
+  (https://github.com/phonopy/phonopy, example/Si). Copyright (c) 2014-2024,
+  Phonopy. Distributed under the BSD 3-Clause license reproduced in
+  licenses/phonopy-LICENSE.
+
+- lowdim_data/WS2_nanotube_6_6/: the force constants of a WS2 (6,6)
+  nanotube from the PULGON project's transmission repository
+  (https://github.com/pulgon-project/transmission,
+  datas/WS2/6-6-u1-3-defect-1, the "pure" files), distributed under the
+  Apache License, Version 2.0 (see LICENSE).
+
+GoogleTest (BSD 3-Clause) is fetched to build the C++ unit tests only and
+is not part of any distributed binary.

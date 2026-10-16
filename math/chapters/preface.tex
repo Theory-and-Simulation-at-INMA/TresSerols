@@ -1,0 +1,53 @@
+\chapter{Preface}
+
+This book explains the mathematics behind TresSerols, a library that
+integrates band structures over the Brillouin zone: the number of states,
+the density of states and the Green's function of phonons (or any other
+bands), from their values and gradients on a grid. It is written for a
+reader familiar with phonons and the density of states, but with no further
+background assumed: a first-year graduate student in physics or chemistry. Everything
+else is explained from the beginning. Every numerical tool the library uses
+(Gauss--Legendre quadrature, Hermite interpolation, Bernstein polynomials,
+Cardano's formula, the Aberth--Ehrlich iteration, partial fractions,
+changes of variables) is derived before it is used, with small examples,
+and the tetrahedron method, the standard against which the library is
+judged, is treated in a chapter of its own.
+
+\paragraph{How the book is organized.} \Cref{part:problem} sets up the
+problem: crystals and their bands, the three quantities to compute, and the
+singularities that make them difficult to compute.
+\Cref{part:integration} is a primer on numerical integration and a
+complete account of the tetrahedron method, with the kernel polynomial
+method as an alternative.
+\Cref{part:interpolation} builds the library's model of a band, the
+tricubic Hermite patch, and catalogues where bands are not smooth enough
+for it. \Cref{part:engine} describes the engine that integrates the model
+of one band exactly: Bernstein bounds, roots, Saye's dimension reduction, line
+integrals in closed form, and the transverse quadrature, and applies it
+to the electronic bands of silicon.
+\Cref{part:phonons} treats what is special about phonons: touching pairs,
+symmetry, and the acoustic bands at $\GP$. \Cref{part:beyond} extends the
+method to projected quantities, delta-function weights and three-phonon
+processes. \Cref{part:lowdim} develops the method in one and two
+dimensions, for wires, nanotubes and layers, with their own singularities,
+flexural branches, cones and mirror symmetry, compares it with the
+triangle method, and tests it on graphene, MoS$_2$ and a WS$_2$ nanotube. \Cref{part:validation} builds an
+independent reference at very low frequency and collects the results. The
+appendices summarize the background in Fourier series, linear algebra,
+complex analysis and floating point, and map each chapter to the source
+files.
+
+\paragraph{Conventions.} Angular frequencies $\omega$ are in
+\unit{\rad\per\pico\second}, ordinary frequencies $f$ in
+\unit{\tera\hertz}; the library integrates $W = \omega^2$; reciprocal vectors
+carry no factor $2\cpi$; band labels are $\lambda$, $\lambda'$
+(\cref{app:notation}). Boxes marked \emph{In the code} point from the
+mathematics to the files that implement it; boxes marked \emph{Decision}
+explain why the library does what it does.
+
+\paragraph{The figures.} Every number and every figure comes from a script
+in \file{math/scripts/} that runs the library (or, where its internals are
+not exposed, a short transcription of its algorithm) on model bands with
+exact answers or on silicon with phonopy's example force constants. The
+data tables are in \file{math/data/}, so that the book builds without
+running anything; the scripts regenerate them.

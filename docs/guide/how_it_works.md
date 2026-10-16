@@ -1,0 +1,114 @@
+# How it works
+
+This page summarizes the method. The full mathematics, derived from the
+ground up with every numerical tool explained and every claim measured, is
+in the book *The Mathematics of TresSerols*, in the repository's `math/`
+directory (LuaLaTeX; `math/README.md` explains how to build it and how to
+regenerate its figures from the library).
+
+## The per-band engine
+
+1. **Interpolation** (`cpp/src/band_patches.cpp`, `hermite.cpp`). One
+   tricubic Hermite patch per band and grid cube, built on the fly inside
+   the scan (patches are never stored for the whole grid). Only $W$ and
+   $\nabla W$ are assumed available: the patch's mixed partials
+   ($W_{uv}$, $W_{vw}$, $W_{wu}$, $W_{uvw}$) are estimated by periodic
+   central finite differences. This mirrors what a real DFPT or
+   finite-displacement phonon calculation provides.
+
+2. **Safe-axis certification** (`cpp/src/bernstein_bridge.cpp`). Reducing
+   the 3D integral along a fixed axis fails near folds and critical points.
+   Instead, each cube certifies a direction along which the band is
+   provably monotonic: rigorously, through the range-enclosure property of
+   the Bernstein form, not by sampling. Cubes where no direction qualifies
+   (only near a true critical point of a band) are bisected into octants and
+   re-tested, down to `max_depth` levels. This is Saye's height-function
+   (dimension-reduction) quadrature, specialized to the tricubic case.
+
+3. **Quadrature** (`cpp/src/quadrature.cpp`). On each certified leaf, a 2D
+   Gauss–Legendre rule over the two free coordinates, with an exact (Cardano)
+   cubic root-find along the safe axis at each node. That gives $N(W)$,
+   $\mathrm{Re}\,G(W)$ and $g(W)$ from the same roots in one pass; $g$
+   comes *directly* from $1/|\partial W/\partial x|$ at each crossing (the
+   surface-integral form of $\int \delta(W - W(\mathbf k))\,d^3k$), not by
+   differentiating a fit to $N$. The transverse coordinates are split
+   exactly where the integrand stops being smooth, so no $W$-dependent
+   feature moves underneath a fixed grid: the inner one where the leaf's
+   boundary-value polynomials (the band on its two faces across the safe
+   axis) cross the query $W$; the outer one where those crossings meet the
+   leaf's inner edges and where the crossing curves turn back (the
+   *turning points*, where the band on a face is stationary along the inner
+   axis -- Saye's branch points one level down). The turning points are
+   traced once per leaf, independently of $W$, so each energy only locates
+   its crossings. Each segment that ends at such a point is integrated after
+   a smoothstep substitution, which absorbs the square-root ($N$, $g$) and
+   logarithmic ($\mathrm{Re}\,G$) behaviour there.
+
+4. **Scan and assembly** (`cpp/src/bands.cpp`). Steps 1–3 for every (band,
+   cube) pair, parallelized with OpenMP, then the volume, prefactor and
+   degeneracy scaling. No numerical differentiation anywhere.
+
+## The two paths
+
+Both paths run the same scan, with the $\mathrm{Re}\,G$ part switched on or
+off.
+
+- The **Green's-function path** needs every complex root along each line,
+  for the partial fractions of $\mathrm{Re}\,G$. Where an energy lies outside a
+  line's range, a Gauss–Legendre rule with a rigorous error bound replaces
+  the root-finding.
+- The **DOS path** needs only the real crossings. Where an energy lies
+  outside a region's rigorous range (Bernstein bounds of a leaf, Gershgorin
+  bounds of a 3×3 block), $g = 0$ and $N$ is a step: no work at all. This
+  is what makes it several times cheaper.
+
+## Blocks
+
+Touching band pairs and the acoustic bands at $\Gamma$ go through the same
+machinery applied to their effective blocks: the band values of a pair are
+the roots of $\det(W - H_\text{eff})$, a degree-6 polynomial along a line;
+those of the 3×3 block, a degree-9 one. The polynomials' roots are found by
+Aberth–Ehrlich iteration. See {doc}`../change_of_basis` and
+{doc}`../acoustic_gamma_block`.
+
+## Known limitations
+
+**The transverse quadrature within each leaf.** Both transverse
+coordinates are split at every point where the integrand stops being
+smooth, including the turning points of the crossing curves. What remains
+is smooth but can be sharply curved: a leaf certified with a tiny margin
+next to a critical point just outside it (for instance, a cube face on a
+mirror plane, where the band's normal derivative vanishes) is integrated
+with the same fixed rule as any other, and is accurate to about $10^{-3}$
+rather than to rounding.
+
+**Cubes with no certified axis.** Below `max_depth`, a cube where no axis
+can be certified (only at a true critical point of a band) falls back to a
+dense-sample estimate. It is crude, but by the default depth it covers a
+negligible volume.
+
+**Genuine non-smoothness at a critical point.** Near a 3D band extremum,
+$g(W) \propto \sqrt{W - W_0}$, so $dg/dW$ diverges as $W \to W_0$. That is
+the physics, not a numerical artifact: no finite quadrature makes a sampled
+$g$ look smooth arbitrarily close to $W_0$.
+
+**Resolution of downstream integrals.** Because $g$ is not smoothed by a
+fit, a coarse energy grid shows its own resolution error in downstream
+numerical work, e.g. the trapezoidal integral of
+{py:func}`~tres_serols.validation.hilbert_transform_re`.
+
+The sum rule and the Hilbert-transform cross-check are the right tools to
+judge whether the grid and `max_depth` are fine enough.
+
+## What TresSerols does not do
+
+- It does not compute $W(\mathbf k)$ or $\nabla W(\mathbf k)$: no dynamical
+  matrix, no force constants. That is the caller's input.
+- It does not reconnect bands across crossings. Bands sorted by value pick
+  up kinks where physical branches cross; the phonon driver's pair
+  treatment handles touching adjacent bands, but other band structures
+  should be connected by continuity (e.g. eigenvector overlap) if that
+  matters.
+- No van Hove point detection or classification (straightforward to add on
+  top of the same leaf decomposition).
+- The cost scales as $O(n_\text{bands} \times N^3 \times n_E)$.

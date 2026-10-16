@@ -1,0 +1,84 @@
+% The mathematics of TresSerols: a textbook.
+% Build: sh fetch_fonts.sh (once), then latexmk (see README.md).
+\documentclass[11pt, a4paper, twoside, openright, chapterprefix=true,
+  headings=big, numbers=noenddot, bibliography=totoc]{scrbook}
+
+\input{preamble}
+
+\title{The Mathematics of TresSerols}
+\subtitle{Brillouin-zone integration of densities of states\\
+  and Green's functions, from the ground up}
+\author{Jesús Carrete Montaña}
+\date{}
+
+\begin{document}
+
+\frontmatter
+\maketitle
+\tableofcontents
+\include{chapters/preface}
+
+\mainmatter
+
+\part{The problem}
+\label{part:problem}
+\include{chapters/01-phonons}
+\include{chapters/02-dos-green}
+\include{chapters/03-isosurfaces}
+
+\part{Numerical integration}
+\label{part:integration}
+\include{chapters/04-quadrature}
+\include{chapters/05-tetrahedron}
+
+\part{Interpolation}
+\label{part:interpolation}
+\include{chapters/06-interpolation}
+\include{chapters/07-smoothness}
+
+\part{The per-band engine}
+\label{part:engine}
+\include{chapters/08-polynomials}
+\include{chapters/09-roots}
+\include{chapters/10-dimension-reduction}
+\include{chapters/11-line-integrals}
+\include{chapters/12-transverse}
+\include{chapters/13-assembly}
+
+\part{Phonons}
+\label{part:phonons}
+\include{chapters/14-pairs}
+\include{chapters/15-symmetry}
+\include{chapters/16-gamma}
+
+\part{Beyond the density of states}
+\label{part:beyond}
+\include{chapters/17-projected}
+\include{chapters/18-delta-weights}
+\include{chapters/19-three-phonon}
+
+\part{One and two dimensions}
+\label{part:lowdim}
+\include{chapters/20-one-dimension}
+\include{chapters/21-two-dimensions}
+
+\part{Validation}
+\label{part:validation}
+\include{chapters/22-reference}
+\include{chapters/23-reference-data}
+\include{chapters/24-results}
+
+\appendix
+\include{chapters/appendix-fourier}
+\include{chapters/appendix-linear-algebra}
+\include{chapters/appendix-complex}
+\include{chapters/appendix-floating-point}
+\include{chapters/appendix-notation}
+\include{chapters/appendix-code-map}
+
+\backmatter
+{\raggedright
+\printbibliography
+}
+
+\end{document}

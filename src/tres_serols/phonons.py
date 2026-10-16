@@ -1,0 +1,845 @@
+"""
+Phonon spectra with the joint treatment of touching bands (the C++ driver,
+``tres_serols/phonons.hpp``): the per-band engine everywhere, except
+
+- where two adjacent bands touch on an extended set (a line or surface of
+  degeneracy): the pair goes through its effective 2x2 block in those cubes
+  (:mod:`tres_serols.degeneracy`, docs/change_of_basis.md);
+- optionally, around Gamma: the three acoustic bands go through their
+  effective 3x3 block (:mod:`tres_serols.acoustic`,
+  docs/acoustic_gamma_block.md).
+
+Two paths, each costing only what it returns:
+
+- :func:`phonon_dos`, in the frequency omega: N(omega) and the density of
+  states g(omega);
+- :func:`phonon_greens`, in W = omega^2: the Green's function
+  G(W) = Re G(W) + i Im G(W).
+
+>>> from tres_serols import PhononGrid, phonon_dos, phonon_greens
+>>> grid = PhononGrid(W, grad_W, eigenvectors=U, velocity_matrices=V)
+>>> d = phonon_dos(grid, omega, gamma_acoustic_radius=2)
+>>> g = phonon_greens(grid, W_query, gamma_acoustic_radius=2)
+>>> print(d.summary()); d.dos.total, g.re_g.per_channel, g.channel_labels
+"""
+
+from __future__ import annotations
+
+import warnings
+from dataclasses import dataclass, field
+from typing import Sequence
+
+import numpy as np
+
+from . import _core
+from .degeneracy import ChannelPlan, DegeneracyReport
+from .exceptions import InvalidInput
+from .grid import PhononGrid
+
+
+@dataclass(frozen=True)
+class ChannelResolved:
+    """A quantity per channel, ``per_channel`` (n_channels, n), and its sum
+    over channels, ``total`` (n,)."""
+
+    per_channel: np.ndarray
+
+    @property
+    def total(self) -> np.ndarray:
+        """The sum over channels."""
+        return self.per_channel.sum(axis=0)
+
+
+@dataclass(frozen=True, kw_only=True)
+class PhononRun:
+    r"""What a run of either path did.
+
+    ``channels``: a band on its own (in the cubes where it was integrated
+    alone), a pair (in its block's cubes) or the acoustic bands (0, 1, 2)
+    (in the :math:`\Gamma` treatment's cubes), sorted by (lowest band,
+    size); the per-channel rows are partial and add up to the totals. In
+    one and two dimensions ``report`` and ``plan`` are None; the channels
+    are the bands, and in two dimensions also the acoustic bands in their
+    joint model's window at :math:`\Gamma` (``acoustic_joint``) and each
+    pair of bands that touch in its block's squares (``pair_squares``);
+    ``acoustic_models`` describes the per-band models at :math:`\Gamma`.
+    ``stats`` holds
+    the integration statistics of each block channel; ``summary()``
+    describes what was detected and done.
+    """
+
+    channels: tuple[tuple[int, ...], ...]
+    channel_labels: tuple[str, ...]
+    report: DegeneracyReport | None
+    plan: ChannelPlan | None
+    stats: dict = field(repr=False)
+    symmetry_summary: str | None = field(default=None, repr=False)
+    warnings: tuple[str, ...] = ()
+    summary_text: str = field(default="", repr=False)
+    #: one and two dimensions: the acoustic models at Gamma, dicts with the
+    #: band, the window u_max and the misfit, and in one dimension the
+    #: coefficients a of W(u) = a1 u^2 + a2 u^4 + a3 u^6 + a4 u^8, in two the
+    #: degree and the coefficients c (see phonons_2d.hpp)
+    acoustic_models: tuple[dict, ...] = ()
+    #: two dimensions: the acoustic bands' joint model at Gamma, a dict with
+    #: the bands, whether it is their block (from the eigenvectors) or the
+    #: coefficients of det(W - H), the window u_max, the degree of det(W -
+    #: H) along a ray and the misfit; None if they are modelled one by one
+    acoustic_joint: dict | None = None
+    #: two dimensions: the number of squares integrated through each
+    #: touching pair's block, by pair (b, b + 1)
+    pair_squares: dict = field(default_factory=dict)
+    #: two dimensions: what the pairs' plan found and left per band
+    notes: tuple[str, ...] = ()
+    #: two dimensions, with a mirror (``PhononGrid.mirror``): where the odd
+    #: sector's bands start; the bands are numbered even sector first, each
+    #: sector sorted by energy (labels ``even-k``, ``odd-k``)
+    sectors: tuple[int, ...] = ()
+
+    @property
+    def n_bands(self) -> int:
+        """The number of bands."""
+        return sum(1 for c in self.channels if len(c) == 1)
+
+    def summary(self) -> str:
+        """What was detected and done: the diagnosis, the plan, the
+        symmetry contacts and any warnings."""
+        return self.summary_text
+
+
+@dataclass(frozen=True, kw_only=True)
+class PhononDos(PhononRun):
+    r"""The DOS path, in the frequency :math:`\omega` (:math:`W = \omega^2`;
+    negative :math:`\omega` for imaginary modes): :math:`N(\omega)` and
+    :math:`g(\omega) = dN/d\omega` per channel."""
+
+    omega: np.ndarray
+    N: ChannelResolved
+    dos: ChannelResolved
+
+    def sum_rule_error(self) -> float:
+        r""":math:`\lvert N_\text{total}(\omega_\text{max}) -
+        n_\text{bands}\rvert` at the largest :math:`\omega` (with
+        ``volume_prefactor`` 1, when it lies above every band)."""
+        i = int(np.argmax(self.omega))
+        return float(abs(self.N.total[i] - self.n_bands))
+
+
+@dataclass(frozen=True, kw_only=True)
+class PhononGreens(PhononRun):
+    r"""The Green's-function path, in :math:`W = \omega^2`: :math:`\re G(W)`
+    and :math:`\im G(W) = -\pi g_W(W)` per channel."""
+
+    W: np.ndarray
+    re_g: ChannelResolved
+    im_g: ChannelResolved
+
+
+@dataclass(frozen=True, kw_only=True)
+class PhononPdos(PhononRun):
+    r"""The projected DOS path, in :math:`\omega`: ``pdos`` (n_modes,
+    n_omega), per mode :math:`a` (a row of the eigenvectors)
+
+    .. math::
+
+        g_a(\omega) = 2 \lvert\omega\rvert \int \sum_n
+        \lvert U_{an}(\mathbf{q}) \rvert^2 \,
+        \delta(\omega^2 - W_n(\mathbf{q})) \, d^3q;
+
+    the modes add up to the total DOS."""
+
+    omega: np.ndarray
+    pdos: np.ndarray
+
+    @property
+    def total(self) -> np.ndarray:
+        """The sum over modes: the total DOS."""
+        return self.pdos.sum(axis=0)
+
+
+@dataclass(frozen=True, kw_only=True)
+class PhononGreensMatrix(PhononRun):
+    r"""The supercell Green's matrix path, in :math:`W = \omega^2`: per
+    energy the :math:`(n L_1 L_2 L_3)^2` Hermitian matrices ``gamma_pv``
+    and ``gamma_delta`` (n_W, dim, dim) of :math:`G = (W - D)^{-1} =
+    \Gamma^{PV} - i \pi \Gamma^\delta` between the modes of the supercell
+    (rows and columns: the cell :math:`(l_1, l_2, l_3)` in C order, then
+    the mode):
+
+    .. math::
+
+        \Gamma_{(c a), (c' b)} = \int e^{2 \pi i \mathbf{q} \cdot
+        (\mathbf{R}_c - \mathbf{R}_{c'})}
+        [U K(W - \Lambda) U^\dagger]_{ab}(\mathbf{q}) \, d^3q,
+
+    :math:`K = \mathrm{PV}\,1/x` or :math:`\delta(x)`."""
+
+    W: np.ndarray
+    supercell: tuple[int, int, int]
+    gamma_pv: np.ndarray
+    gamma_delta: np.ndarray
+
+    @property
+    def greens(self) -> np.ndarray:
+        r""":math:`G = \Gamma^{PV} - i \pi \Gamma^\delta` (n_W, dim,
+        dim)."""
+        return self.gamma_pv - 1j * np.pi * self.gamma_delta
+
+
+@dataclass(frozen=True, kw_only=True)
+class PhononDeltaWeights(PhononGreensMatrix):
+    r"""The delta-function weights path, in :math:`W = \omega^2`: the
+    one-cell ``gamma_pv`` and ``gamma_delta`` (n_W, n, n), as
+    :class:`PhononGreensMatrix`, and the quadrature weights of
+    :math:`\delta(W - D)` at the grid's nodes, with no smearing: per energy
+    Hermitian band-space matrices :math:`\mathrm{Wt}_m` at the nodes
+    :math:`m`, in the basis of the node's eigenvectors :math:`U_m`, such
+    that for any matrix :math:`A` interpolated trilinearly between the
+    nodes
+
+    .. math::
+
+        \int \mathrm{Tr}[A(\mathbf{q}) \, \delta(W - D(\mathbf{q}))] \,
+        d^3q = \sum_m \mathrm{Tr}[\mathrm{Wt}_m U_m^\dagger A_m U_m].
+
+    Stored sparsely: the entries of energy ``w`` are
+    ``start[w]:start[w + 1]``; entry ``e`` is element ``(row[e], col[e])``
+    of :math:`\mathrm{Wt}` at node ``node[e]`` (``(i, j, k)``, shape (nnz,
+    3); on a two- or one-dimensional grid ``(i, j)`` or ``(i,)``), equal to
+    ``value[e]``. In one and two dimensions the bands are integrated one
+    by one, so only diagonal entries appear."""
+
+    start: np.ndarray
+    node: np.ndarray
+    row: np.ndarray
+    col: np.ndarray
+    value: np.ndarray
+
+
+_OPTIONS_DOC = r"""
+    Parameters
+    ----------
+    grid : PhononGrid
+        :math:`W = \omega^2`, its gradients and, for the joint treatments, the
+        eigenvectors (and velocity matrices) at the nodes. Without
+        eigenvectors (or given a plain BandGrid) every band is integrated on
+        its own (with a warning if some pair touches on an extended set).
+    gamma_acoustic_radius : int, optional
+        When given, the three acoustic bands (0, 1, 2) are integrated
+        jointly through their effective 3×3 block around :math:`\Gamma`,
+        instead of whatever the plan assigns them there
+        (docs/acoustic_gamma_block.md): a polynomial model fitted to the
+        grid data at the nodes within 2 steps of :math:`\Gamma`, integrated
+        radially over the 64 cubes of that box, plus, for a radius
+        :math:`\ge 2`, tricubic patches of the block in the cubes up to that
+        many cubes from :math:`\Gamma`. Requires :math:`\Gamma` on a node
+        (see ``grid.offset``), the eigenvectors and the velocity matrices.
+        The acoustic bands are set to exactly 0 at :math:`\Gamma`, and the
+        calculation stops (:class:`~tres_serols.GammaIsolationError`) if
+        they are not isolated from the other bands at every node the
+        treatment reads.
+    symmetry : tres_serols.symmetry.CrystalSymmetry, optional
+        Detect the contacts enforced by symmetry exactly, pairs identified
+        by symmetry rather than by position; the numerical diagnosis is kept
+        for accidental contacts. Requires the eigenvectors and a
+        :math:`\Gamma`-centred grid (checked).
+    volume_prefactor : float
+        Multiplies every result (1: one state per band over the zone).
+    max_depth, pair_max_depth, acoustic_max_depth : int
+        Octant subdivision depth for the per-band, pair and acoustic-block
+        cubes.
+    alpha, max_point_span
+        Detection parameters, see
+        :func:`tres_serols.degeneracy.diagnose_degeneracies`.
+    min_overlap : float
+        A block's cube keeps its treatment only if the block's subspace
+        turns by less than :math:`\arccos(\texttt{min\_overlap})` between
+        adjacent nodes of the
+        cube's stencil; otherwise its bands go per-band there.
+    fd_order : {2, 4}
+        Finite-difference order of the blocks' gradients without velocity
+        matrices.
+    allowed_pairs : sequence of (n, n + 1), optional
+        Apply the pair treatment only to these pairs.
+
+        In two dimensions ``alpha``, ``min_overlap``, ``fd_order`` and
+        ``allowed_pairs`` apply to the touching pairs too: the squares with a
+        corner within ``alpha`` cells of a contact (a Dirac cone or a line)
+        go through the pair's 2×2 block when the eigenvectors are given
+        (docs/guide/low_dimensional.md).
+    symmetry_dilate : int
+        Widen the symmetry contact cubes by this many cubes.
+    dof_per_atom : int
+        Eigenvector components per atom (for the symmetry representation).
+    num_threads : int
+        OpenMP threads; 0 means OpenMP's default.
+"""
+
+
+def _low_supercell(supercell, dim):
+    """The supercell of a one- or two-dimensional path: dim sizes (an int
+    in one dimension); the three-dimensional default (1, 1, 1) means a
+    single cell."""
+    sc = tuple(int(s) for s in np.atleast_1d(supercell))
+    if sc == (1, 1, 1):
+        sc = (1,) * dim
+    if len(sc) != dim:
+        raise InvalidInput(
+            f"the supercell must have {dim} size{'s' if dim > 1 else ''} "
+            f"on a {dim}-D grid"
+        )
+    return sc
+
+
+def _run_low(
+    path,
+    grid,
+    points,
+    supercell,
+    projected_memory_mb,
+    gamma_acoustic_radius,
+    flexural_bands,
+    n_flexural,
+    volume_prefactor,
+    max_depth,
+    num_threads,
+    alpha,
+    min_overlap,
+    fd_order,
+    allowed_pairs,
+):
+    """The one- and two-dimensional paths (phonons_1d.hpp,
+    phonons_2d.hpp): the core's dict and the shared parts of the result."""
+    kwargs = dict(
+        eigenvectors=grid.eigenvectors,
+        volume_prefactor=volume_prefactor,
+        num_threads=num_threads,
+        gamma_acoustic_radius=gamma_acoustic_radius,
+        flexural_bands={int(b) for b in flexural_bands},
+        n_flexural=int(n_flexural),
+        projected_memory_mb=projected_memory_mb,
+    )
+    if grid.dim == 1:
+        r = getattr(_core, f"phonon_{path}_1d")(
+            grid.values,
+            grid.gradients[..., 0],
+            grid.offset[0],
+            points,
+            supercell=supercell[0],
+            **kwargs,
+        )
+    else:
+        r = getattr(_core, f"phonon_{path}_2d")(
+            grid.values,
+            grid.gradients,
+            tuple(grid.offset),
+            points,
+            max_depth=max_depth,
+            velocity_matrices=grid.velocity_matrices,
+            mirror=grid.mirror,
+            supercell=supercell,
+            alpha=alpha,
+            min_overlap=min_overlap,
+            fd_order=fd_order,
+            allowed_pairs=(
+                None
+                if allowed_pairs is None
+                else [tuple(p) for p in allowed_pairs]
+            ),
+            **kwargs,
+        )
+    channels = tuple(tuple(int(b) for b in c) for c in r["channels"])
+    labels = grid.labels or tuple(f"band-{b}" for b in range(grid.n_bands))
+    sectors = tuple(int(s) for s in r.get("sectors", ()))
+    if sectors:
+        # renumbered by sector: the energy-sorted labels no longer apply
+        starts = (0,) + sectors
+        stops = sectors + (grid.n_bands,)
+        names = (
+            ("even", "odd")
+            if len(sectors) == 1
+            else tuple(f"sector{k}" for k in range(len(starts)))
+        )
+        labels = tuple(
+            f"{name}-{b - lo}"
+            for name, lo, hi in zip(names, starts, stops)
+            for b in range(lo, hi)
+        )
+    shared = dict(
+        channels=channels,
+        channel_labels=tuple("+".join(labels[b] for b in c) for c in channels),
+        report=None,
+        plan=None,
+        stats={},
+        warnings=tuple(r["warnings"]),
+        summary_text=r["summary"],
+        acoustic_models=tuple(dict(m) for m in r["acoustic_models"]),
+        acoustic_joint=(
+            None if r["acoustic_joint"] is None else dict(r["acoustic_joint"])
+        ),
+        pair_squares={
+            (int(p[0]), int(p[1])): int(n)
+            for p, n in r["pair_squares"].items()
+        },
+        notes=tuple(r["notes"]),
+        sectors=sectors,
+    )
+    return r, shared
+
+
+def _run(
+    path,
+    grid,
+    points,
+    *,
+    supercell=(1, 1, 1),
+    projected_memory_mb=512.0,
+    flexural_bands=(),
+    n_flexural=0,
+    gamma_acoustic_radius,
+    symmetry,
+    volume_prefactor,
+    max_depth,
+    pair_max_depth,
+    acoustic_max_depth,
+    alpha,
+    max_point_span,
+    min_overlap,
+    fd_order,
+    allowed_pairs,
+    symmetry_dilate,
+    dof_per_atom,
+    num_threads,
+):
+    """The driver's path ("dos", "greens", "pdos", "greens_matrix" or
+    "delta_weights") and
+    the shared parts of its result."""
+    points = np.ascontiguousarray(points, dtype=np.float64)
+    if not isinstance(grid, PhononGrid):  # a plain BandGrid: bands only
+        grid = PhononGrid(grid.values, grid.gradients, grid.labels)
+    if grid.dim < 3:
+        supercell = _low_supercell(supercell, grid.dim)
+        r, shared = _run_low(
+            path,
+            grid,
+            points,
+            supercell,
+            projected_memory_mb,
+            gamma_acoustic_radius,
+            flexural_bands,
+            n_flexural,
+            volume_prefactor,
+            max_depth,
+            num_threads,
+            alpha,
+            min_overlap,
+            fd_order,
+            allowed_pairs,
+        )
+        for w in r["warnings"]:
+            warnings.warn(w, stacklevel=3)
+        return _result(path, r, shared, points, grid.shape, supercell)
+    if len(flexural_bands) > 0 or n_flexural != 0:
+        raise InvalidInput(
+            "flexural_bands and n_flexural apply in one and two dimensions "
+            "only (no flexural branches in a bulk crystal)"
+        )
+    r = getattr(_core, "phonon_" + path)(
+        grid.values,
+        grid.gradients,
+        grid.eigenvectors,
+        grid.velocity_matrices,
+        grid.offset,
+        points,
+        max_depth=max_depth,
+        pair_max_depth=pair_max_depth,
+        acoustic_max_depth=acoustic_max_depth,
+        alpha=alpha,
+        max_point_span=max_point_span,
+        min_overlap=min_overlap,
+        volume_prefactor=volume_prefactor,
+        num_threads=num_threads,
+        fd_order=fd_order,
+        allowed_pairs=(
+            None
+            if allowed_pairs is None
+            else [tuple(p) for p in allowed_pairs]
+        ),
+        symmetry=symmetry,
+        symmetry_dilate=symmetry_dilate,
+        dof_per_atom=dof_per_atom,
+        gamma_acoustic_radius=gamma_acoustic_radius,
+        supercell=tuple(int(s) for s in supercell),
+        projected_memory_mb=projected_memory_mb,
+    )
+    for w in r["warnings"]:
+        warnings.warn(w, stacklevel=3)
+    channels = tuple(tuple(int(b) for b in c) for c in r["channels"])
+    labels = grid.labels or tuple(f"band-{b}" for b in range(grid.n_bands))
+    stats = {p: dict(s) for p, s in r["pair_stats"].items()}
+    if r["gamma_stats"] is not None:
+        stats[(0, 1, 2)] = {
+            k: dict(v) for k, v in dict(r["gamma_stats"]).items()
+        }
+    shared = dict(
+        channels=channels,
+        channel_labels=tuple("+".join(labels[b] for b in c) for c in channels),
+        report=DegeneracyReport._from_core(
+            r["report"], grid.shape, alpha, max_point_span
+        ),
+        plan=ChannelPlan._from_core(r["plan"]),
+        stats=stats,
+        symmetry_summary=r["symmetry_summary"],
+        warnings=tuple(r["warnings"]),
+        summary_text=r["summary"],
+    )
+    return _result(
+        path, r, shared, points, grid.shape, tuple(int(s) for s in supercell)
+    )
+
+
+def _result(path, r, shared, points, shape, supercell):
+    """A path's result from the core's dict and the shared parts (any
+    dimension)."""
+    if path == "greens":
+        return PhononGreens(
+            W=points,
+            re_g=ChannelResolved(r["re_g"]),
+            im_g=ChannelResolved(r["im_g"]),
+            **shared,
+        )
+    if path == "pdos":
+        return PhononPdos(omega=points, pdos=r["pdos"], **shared)
+    if path == "delta_weights":
+        node = np.stack(np.unravel_index(r["node"], shape), axis=-1)
+        return PhononDeltaWeights(
+            W=points,
+            supercell=(1,) * len(shape),
+            gamma_pv=r["gamma_pv"],
+            gamma_delta=r["gamma_delta"],
+            start=r["start"],
+            node=node,
+            row=r["row"],
+            col=r["col"],
+            value=r["value"],
+            **shared,
+        )
+    if path == "greens_matrix":
+        return PhononGreensMatrix(
+            W=points,
+            supercell=supercell,
+            gamma_pv=r["gamma_pv"],
+            gamma_delta=r["gamma_delta"],
+            **shared,
+        )
+    return PhononDos(
+        omega=points,
+        N=ChannelResolved(r["N"]),
+        dos=ChannelResolved(r["dos"]),
+        **shared,
+    )
+
+
+def phonon_dos(
+    grid: PhononGrid,
+    omega,
+    *,
+    gamma_acoustic_radius: int | None = None,
+    flexural_bands: Sequence[int] = (),
+    n_flexural: int = 0,
+    symmetry=None,
+    volume_prefactor: float = 1.0,
+    max_depth: int = 6,
+    pair_max_depth: int = 1,
+    acoustic_max_depth: int = 2,
+    alpha: float = 1.0,
+    max_point_span: int = 5,
+    min_overlap: float = 0.5,
+    fd_order: int = 4,
+    allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    symmetry_dilate: int = 0,
+    dof_per_atom: int = 3,
+    num_threads: int = 0,
+) -> PhononDos:
+    r"""The DOS path: :math:`N(\omega)` and :math:`g(\omega)` of phonon
+    bands at the frequencies ``omega`` (1-D; in the units whose square is
+    :math:`W`'s; negative for imaginary modes, :math:`W = -\omega^2`), with
+    touching bands detected and treated jointly:
+
+    .. math::
+
+        N(\omega) = N_W(\omega^2), \qquad
+        g(\omega) = 2 \lvert\omega\rvert \, g_W(\omega^2).
+
+    Cheaper than :func:`phonon_greens`: no :math:`\re G`, and no work at all
+    at the frequencies a region's bands do not reach.
+    """
+    return _run(
+        "dos",
+        grid,
+        omega,
+        gamma_acoustic_radius=gamma_acoustic_radius,
+        flexural_bands=flexural_bands,
+        n_flexural=n_flexural,
+        symmetry=symmetry,
+        volume_prefactor=volume_prefactor,
+        max_depth=max_depth,
+        pair_max_depth=pair_max_depth,
+        acoustic_max_depth=acoustic_max_depth,
+        alpha=alpha,
+        max_point_span=max_point_span,
+        min_overlap=min_overlap,
+        fd_order=fd_order,
+        allowed_pairs=allowed_pairs,
+        symmetry_dilate=symmetry_dilate,
+        dof_per_atom=dof_per_atom,
+        num_threads=num_threads,
+    )
+
+
+def phonon_greens(
+    grid: PhononGrid,
+    W,
+    *,
+    gamma_acoustic_radius: int | None = None,
+    flexural_bands: Sequence[int] = (),
+    n_flexural: int = 0,
+    symmetry=None,
+    volume_prefactor: float = 1.0,
+    max_depth: int = 6,
+    pair_max_depth: int = 1,
+    acoustic_max_depth: int = 2,
+    alpha: float = 1.0,
+    max_point_span: int = 5,
+    min_overlap: float = 0.5,
+    fd_order: int = 4,
+    allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    symmetry_dilate: int = 0,
+    dof_per_atom: int = 3,
+    num_threads: int = 0,
+) -> PhononGreens:
+    r"""The Green's-function path: :math:`G(W) = \re G(W) + i \im G(W)` of
+    phonon bands at the values ``W`` (1-D) of :math:`\omega^2`, with
+    touching bands detected and treated jointly; :math:`\re G` is computed directly,
+    :math:`\im G = -\pi g_W`.
+    """
+    return _run(
+        "greens",
+        grid,
+        W,
+        gamma_acoustic_radius=gamma_acoustic_radius,
+        flexural_bands=flexural_bands,
+        n_flexural=n_flexural,
+        symmetry=symmetry,
+        volume_prefactor=volume_prefactor,
+        max_depth=max_depth,
+        pair_max_depth=pair_max_depth,
+        acoustic_max_depth=acoustic_max_depth,
+        alpha=alpha,
+        max_point_span=max_point_span,
+        min_overlap=min_overlap,
+        fd_order=fd_order,
+        allowed_pairs=allowed_pairs,
+        symmetry_dilate=symmetry_dilate,
+        dof_per_atom=dof_per_atom,
+        num_threads=num_threads,
+    )
+
+
+def phonon_pdos(
+    grid: PhononGrid,
+    omega,
+    *,
+    gamma_acoustic_radius: int | None = None,
+    flexural_bands: Sequence[int] = (),
+    n_flexural: int = 0,
+    symmetry=None,
+    volume_prefactor: float = 1.0,
+    max_depth: int = 6,
+    pair_max_depth: int = 1,
+    acoustic_max_depth: int = 2,
+    alpha: float = 1.0,
+    max_point_span: int = 5,
+    min_overlap: float = 0.5,
+    fd_order: int = 4,
+    allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    symmetry_dilate: int = 0,
+    dof_per_atom: int = 3,
+    num_threads: int = 0,
+    projected_memory_mb: float = 512.0,
+) -> PhononPdos:
+    r"""The projected DOS path: per mode :math:`a` (a row of the
+    eigenvectors: an atom's Cartesian component), the density of states
+    :math:`g_a(\omega)` weighted by :math:`\lvert U_{an} \rvert^2`, at the
+    frequencies ``omega`` (1-D). The weights are interpolated trilinearly
+    between the nodes (jointly treated bands: their blocks' projections,
+    rotated into each node's eigenvectors). Needs the eigenvectors.
+
+    ``projected_memory_mb`` bounds the per-node weights held at once
+    (energies are processed in chunks).
+    """
+    return _run(
+        "pdos",
+        grid,
+        omega,
+        projected_memory_mb=projected_memory_mb,
+        gamma_acoustic_radius=gamma_acoustic_radius,
+        flexural_bands=flexural_bands,
+        n_flexural=n_flexural,
+        symmetry=symmetry,
+        volume_prefactor=volume_prefactor,
+        max_depth=max_depth,
+        pair_max_depth=pair_max_depth,
+        acoustic_max_depth=acoustic_max_depth,
+        alpha=alpha,
+        max_point_span=max_point_span,
+        min_overlap=min_overlap,
+        fd_order=fd_order,
+        allowed_pairs=allowed_pairs,
+        symmetry_dilate=symmetry_dilate,
+        dof_per_atom=dof_per_atom,
+        num_threads=num_threads,
+    )
+
+
+def phonon_greens_matrix(
+    grid: PhononGrid,
+    W,
+    supercell: int | tuple[int, ...] = (1, 1, 1),
+    *,
+    gamma_acoustic_radius: int | None = None,
+    flexural_bands: Sequence[int] = (),
+    n_flexural: int = 0,
+    symmetry=None,
+    volume_prefactor: float = 1.0,
+    max_depth: int = 6,
+    pair_max_depth: int = 1,
+    acoustic_max_depth: int = 2,
+    alpha: float = 1.0,
+    max_point_span: int = 5,
+    min_overlap: float = 0.5,
+    fd_order: int = 4,
+    allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    symmetry_dilate: int = 0,
+    dof_per_atom: int = 3,
+    num_threads: int = 0,
+    projected_memory_mb: float = 512.0,
+) -> PhononGreensMatrix:
+    r"""The supercell Green's matrix path: :math:`G = (W - D)^{-1}` of the
+    mass-weighted dynamical matrix between the modes of a supercell of
+    ``supercell`` :math:`= (L_1, L_2, L_3)` unit cells, at the values ``W``
+    (1-D) of :math:`\omega^2`, as the Hermitian :math:`\Gamma^{PV}` and
+    :math:`\Gamma^\delta`, :math:`G = \Gamma^{PV} - i \pi \Gamma^\delta`
+    (:class:`PhononGreensMatrix`). The dynamical matrix is in the periodic
+    gauge, :math:`D(\mathbf{q}) = \sum_\mathbf{R} D(0, \mathbf{R})
+    e^{2 \pi i \mathbf{q} \cdot \mathbf{R}}`; the phase
+    :math:`e^{2 \pi i \mathbf{q} \cdot \mathbf{R}}` is integrated exactly,
+    the eigenvector products trilinearly between the nodes. The grid
+    resolves :math:`\lvert R_i \rvert < N_i / 2` only; a warning flags
+    supercells reaching past :math:`N_i / 4`. Needs the eigenvectors. On a
+    two-dimensional grid the supercell has two sizes, on a one-dimensional
+    one a single size (an int).
+
+    ``projected_memory_mb`` bounds the per-node weights held at once
+    (energies are processed in chunks).
+    """
+    return _run(
+        "greens_matrix",
+        grid,
+        W,
+        supercell=supercell,
+        projected_memory_mb=projected_memory_mb,
+        gamma_acoustic_radius=gamma_acoustic_radius,
+        flexural_bands=flexural_bands,
+        n_flexural=n_flexural,
+        symmetry=symmetry,
+        volume_prefactor=volume_prefactor,
+        max_depth=max_depth,
+        pair_max_depth=pair_max_depth,
+        acoustic_max_depth=acoustic_max_depth,
+        alpha=alpha,
+        max_point_span=max_point_span,
+        min_overlap=min_overlap,
+        fd_order=fd_order,
+        allowed_pairs=allowed_pairs,
+        symmetry_dilate=symmetry_dilate,
+        dof_per_atom=dof_per_atom,
+        num_threads=num_threads,
+    )
+
+
+def phonon_delta_weights(
+    grid: PhononGrid,
+    W,
+    *,
+    gamma_acoustic_radius: int | None = None,
+    flexural_bands: Sequence[int] = (),
+    n_flexural: int = 0,
+    symmetry=None,
+    volume_prefactor: float = 1.0,
+    max_depth: int = 6,
+    pair_max_depth: int = 1,
+    acoustic_max_depth: int = 2,
+    alpha: float = 1.0,
+    max_point_span: int = 5,
+    min_overlap: float = 0.5,
+    fd_order: int = 4,
+    allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    symmetry_dilate: int = 0,
+    dof_per_atom: int = 3,
+    num_threads: int = 0,
+    projected_memory_mb: float = 512.0,
+) -> PhononDeltaWeights:
+    r"""The delta-function weights path at the values ``W`` (1-D) of
+    :math:`\omega^2`: the one-cell :math:`\Gamma^{PV}` and
+    :math:`\Gamma^\delta` (as :func:`phonon_greens_matrix` for a single
+    cell) and the quadrature weights of :math:`\delta(W - D)` at the grid's
+    nodes (:class:`PhononDeltaWeights`), with which
+    :math:`\Gamma^\delta = \sum_m U_m \mathrm{Wt}_m U_m^\dagger`. They
+    resolve the delta function's integral by the grid's modes: e.g.
+    transition rates to each mode, with no smearing. Needs the
+    eigenvectors.
+    """
+    return _run(
+        "delta_weights",
+        grid,
+        W,
+        supercell=(1, 1, 1),
+        projected_memory_mb=projected_memory_mb,
+        gamma_acoustic_radius=gamma_acoustic_radius,
+        flexural_bands=flexural_bands,
+        n_flexural=n_flexural,
+        symmetry=symmetry,
+        volume_prefactor=volume_prefactor,
+        max_depth=max_depth,
+        pair_max_depth=pair_max_depth,
+        acoustic_max_depth=acoustic_max_depth,
+        alpha=alpha,
+        max_point_span=max_point_span,
+        min_overlap=min_overlap,
+        fd_order=fd_order,
+        allowed_pairs=allowed_pairs,
+        symmetry_dilate=symmetry_dilate,
+        dof_per_atom=dof_per_atom,
+        num_threads=num_threads,
+    )
+
+
+_FLEXURAL_DOC = r"""    flexural_bands : sequence of int
+        One and two dimensions only, with ``gamma_acoustic_radius``: the
+        flexural acoustic bands (:math:`W \sim q^4` at :math:`\Gamma`),
+        whose model at :math:`\Gamma` then has no :math:`q^2` term. A fit
+        leaves such a band a small one, which dominates at the lowest
+        frequencies (see docs/guide/low_dimensional.md).
+    n_flexural : int
+        Instead of ``flexural_bands``: this many acoustic bands are
+        flexural, chosen as those growing fastest next to :math:`\Gamma`
+        (by :math:`\mathbf x \cdot \nabla W / W` at the nodes next to it, 2
+        for a branch like :math:`q^2` and 4 for one like :math:`q^4`): 1 for
+        a layer, 2 for a nanowire or nanotube.
+"""
+phonon_dos.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
+phonon_greens.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
+phonon_pdos.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
+phonon_greens_matrix.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
+phonon_delta_weights.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC

@@ -1,0 +1,11 @@
+# tricubic with an interior minimum: leaves and uncertified volume per
+# max_depth
+depth leaves fallback
+0 1 1
+1 8 0.25
+2 22 0.015625
+3 29 0.001953125
+4 36 0.000244140625
+5 43 3.051757812e-05
+6 50 3.814697266e-06
+7 57 9.536743164e-07

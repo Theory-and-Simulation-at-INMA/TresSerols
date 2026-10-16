@@ -1,0 +1,430 @@
+// The pair quadrature's far-line rule (Gauss-Legendre with a rigorous error
+// bound for energies outside a line's range) against the root-based line
+// integrals it replaces.
+#include "block3_quadrature.hpp"
+#include "gamma_quadrature.hpp"
+#include "line_tools.hpp"
+#include "pair_quadrature.hpp"
+#include "quadrature.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <random>
+#include <vector>
+
+using namespace tres_serols;
+
+namespace
+{
+
+// A tricubic patch: offset, a slope along x, and random small terms.
+std::array<double, 64> patch(std::mt19937& rng, double offset,
+                             double slope, double noise)
+{
+    std::uniform_real_distribution<double> u(-noise, noise);
+    std::array<double, 64> c{};
+    for (double& x : c)
+        x = u(rng);
+    c[0] = offset;
+    c[16] = slope; // x^1
+    return c;
+}
+
+struct Scan
+{
+    std::vector<double> N, re_g, dos;
+    PairScanStats stats;
+};
+
+Scan scan(const std::vector<PairPatch>& patches,
+          const std::vector<double>& e, bool far_rule)
+{
+    Scan s{std::vector<double>(e.size()),
+           std::vector<double>(e.size()),
+           std::vector<double>(e.size()),
+           {}};
+    scan_pair_patches(patches, e.data(), static_cast<int>(e.size()), 1,
+                      1, s.N.data(), s.re_g.data(), s.dos.data(),
+                      &s.stats, true, far_rule);
+    return s;
+}
+
+double max_rel_dev(const std::vector<double>& a,
+                   const std::vector<double>& b)
+{
+    double dev = 0.0, scale = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        dev = std::max(dev, std::abs(a[i] - b[i]));
+        scale = std::max(scale, std::abs(b[i]));
+    }
+    return dev / scale;
+}
+
+} // namespace
+
+TEST(PairQuadrature, GaussRulesAreExact)
+{
+    for (int r = 0; r < line::N_GAUSS_RULES; ++r) {
+        const auto& g = line::gauss_rule01(r);
+        const int n = line::GAUSS_RULE_SIZES[r];
+        for (int d : {0, 1, 2 * n - 1}) {
+            double s = 0.0;
+            for (int i = 0; i < n; ++i)
+                s += g.w[i] * std::pow(g.x[i], d);
+            EXPECT_NEAR(s, 1.0 / (d + 1), 1e-14)
+                << "n " << n << " d " << d;
+        }
+    }
+}
+
+TEST(PairQuadrature, BernsteinRangeEnclosesThePolynomial)
+{
+    const double a[7] = {0.3, -2.0, 5.0, 1.0, -4.0, 0.5, 0.7};
+    const auto r = line::bernstein_range01(a, 6);
+    for (int i = 0; i <= 200; ++i) {
+        const double v = line::eval_real(a, 6, i / 200.0);
+        EXPECT_GE(v, r[0] - 1e-14);
+        EXPECT_LE(v, r[1] + 1e-14);
+    }
+    // exact at the ends
+    EXPECT_LE(r[0], a[0]);
+    double sum = 0.0;
+    for (double x : a)
+        sum += x;
+    EXPECT_GE(r[1], sum);
+}
+
+TEST(PairQuadrature, FarLineRuleMatchesTheLineIntegrals)
+{
+    std::mt19937 rng(7);
+    std::vector<std::array<double, 64>> S(4);
+    std::vector<std::array<std::array<double, 64>, 3>> V(4);
+    std::vector<PairPatch> patches;
+    for (int c = 0; c < 4; ++c) {
+        // a cube spanning a small part of the spectrum, as on real grids
+        S[c] = patch(rng, 1.0 + c, 0.3, 0.002);
+        for (auto& v : V[c])
+            v = patch(rng, 0.05, 0.05, 0.002);
+        patches.push_back(
+            {S[c].data(),
+             {V[c][0].data(), V[c][1].data(), V[c][2].data()}});
+    }
+    std::vector<double> e;
+    for (int i = 0; i < 400; ++i)
+        e.push_back(-2.0 + 10.0 * i / 399.0);
+    const Scan with = scan(patches, e, true);
+    const Scan without = scan(patches, e, false);
+    EXPECT_GT(with.stats.n_far_lines, 0);
+    EXPECT_EQ(without.stats.n_far_lines, 0);
+    EXPECT_LT(max_rel_dev(with.N, without.N), 1e-13);
+    EXPECT_LT(max_rel_dev(with.re_g, without.re_g), 1e-12);
+    EXPECT_LT(max_rel_dev(with.dos, without.dos), 1e-12);
+}
+
+TEST(Block3Quadrature, FarLineRuleMatchesTheLineIntegrals)
+{
+    // a 3x3 block spanning a small part of the spectrum, as on real grids
+    std::mt19937 rng(11);
+    std::array<std::array<double, 64>, BLOCK3_COMPONENTS> H;
+    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+        H[c] = c < 3 ? patch(rng, 1.0 + c, 0.3, 0.002)
+                     : patch(rng, 0.02, 0.02, 0.002);
+    Block3Patch p;
+    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+        p.H[c] = H[c].data();
+    std::vector<double> e;
+    for (int i = 0; i < 300; ++i)
+        e.push_back(-2.0 + 10.0 * i / 299.0);
+    std::array<std::vector<double>, 3> with, without;
+    Block3ScanStats st_with, st_without;
+    for (auto* out : {&with, &without}) {
+        const bool on = out == &with;
+        for (auto& v : *out)
+            v.assign(e.size(), 0.0);
+        scan_block3_patches({p}, e.data(), static_cast<int>(e.size()),
+                            1, 1, (*out)[0].data(), (*out)[1].data(),
+                            (*out)[2].data(),
+                            on ? &st_with : &st_without, true, on);
+    }
+    EXPECT_GT(st_with.n_far_lines, 0);
+    EXPECT_EQ(st_without.n_far_lines, 0);
+    EXPECT_LT(max_rel_dev(with[0], without[0]), 1e-13); // N
+    EXPECT_LT(max_rel_dev(with[1], without[1]), 1e-12); // Re G
+    EXPECT_LT(max_rel_dev(with[2], without[2]), 1e-12); // g
+}
+
+TEST(GammaQuadrature, FarPanelRuleMatchesThePanelIntegrals)
+{
+    // H(x) = diag(mu_b |x|^2) plus a small coupling 0.3 x y in H12, over the
+    // 8 cubes touching Gamma; energies from inside the spectrum to well
+    // beyond it
+    const int D = 2, n1 = D + 1;
+    std::vector<double> c(BLOCK3_COMPONENTS * n1 * n1 * n1, 0.0);
+    auto at = [&](int comp, int i, int j, int k) -> double& {
+        return c[((comp * n1 + i) * n1 + j) * n1 + k];
+    };
+    const double mu[3] = {2.0, 3.0, 5.0};
+    for (int b = 0; b < 3; ++b) {
+        at(b, 2, 0, 0) = mu[b];
+        at(b, 0, 2, 0) = mu[b];
+        at(b, 0, 0, 2) = mu[b];
+    }
+    at(3, 1, 1, 0) = 0.3;
+    std::vector<int> signs;
+    for (int o = 0; o < 8; ++o)
+        for (int a = 0; a < 3; ++a)
+            signs.push_back((o >> a) & 1 ? 1 : -1);
+    std::vector<double> e;
+    for (int i = 0; i < 120; ++i)
+        e.push_back(0.05 + 40.0 * i / 119.0);
+    std::array<std::vector<double>, 3> with, without;
+    GammaScanStats st_with, st_without;
+    for (auto* out : {&with, &without}) {
+        const bool on = out == &with;
+        for (auto& v : *out)
+            v.assign(e.size(), 0.0);
+        scan_gamma_cubes(GammaModel{c.data(), D}, signs.data(), 8,
+                         e.data(), static_cast<int>(e.size()), 24, 1,
+                         (*out)[0].data(), (*out)[1].data(),
+                         (*out)[2].data(), on ? &st_with : &st_without,
+                         true, on);
+    }
+    EXPECT_GT(st_with.n_far_panels, 0);
+    EXPECT_EQ(st_without.n_far_panels, 0);
+    EXPECT_LT(max_rel_dev(with[0], without[0]), 1e-13); // N
+    EXPECT_LT(max_rel_dev(with[1], without[1]), 1e-12); // Re G
+    EXPECT_LT(max_rel_dev(with[2], without[2]), 1e-12); // g
+}
+
+TEST(BandQuadrature, FarLineRuleMatchesTheLineIntegrals)
+{
+    std::mt19937 rng(5);
+    std::vector<double> e;
+    for (int i = 0; i < 400; ++i)
+        e.push_back(-2.0 + 10.0 * i / 399.0);
+    for (int trial = 0; trial < 4; ++trial) {
+        const auto c = patch(rng, 1.0 + trial, 0.3, 0.002);
+        const auto leaves = build_leaf_decomposition(c.data(), 3);
+        std::array<std::vector<double>, 3> with, without;
+        for (auto* out : {&with, &without}) {
+            for (auto& v : *out)
+                v.assign(e.size(), 0.0);
+            cube_scan(c.data(), leaves, e, (*out)[0], (*out)[1],
+                      (*out)[2], true, out == &with);
+        }
+        EXPECT_LT(max_rel_dev(with[0], without[0]), 1e-13); // N
+        EXPECT_LT(max_rel_dev(with[1], without[1]), 1e-12); // Re G
+        EXPECT_LT(max_rel_dev(with[2], without[2]), 1e-12); // g
+    }
+}
+
+TEST(BlockQuadratures, DosPathMatchesGreensPath)
+{
+    // the DOS path (no Re G; energies outside a leaf's sheets skipped)
+    // gives the Green's-function path's N and g
+    std::mt19937 rng(9);
+    std::vector<double> e;
+    for (int i = 0; i < 300; ++i)
+        e.push_back(-2.0 + 10.0 * i / 299.0);
+    // a pair
+    std::vector<std::array<double, 64>> S(3);
+    std::vector<std::array<std::array<double, 64>, 3>> V(3);
+    std::vector<PairPatch> pairs;
+    for (int c = 0; c < 3; ++c) {
+        S[c] = patch(rng, 1.0 + c, 0.3, 0.02);
+        for (auto& v : V[c])
+            v = patch(rng, 0.05, 0.05, 0.02);
+        pairs.push_back(
+            {S[c].data(),
+             {V[c][0].data(), V[c][1].data(), V[c][2].data()}});
+    }
+    std::array<std::vector<double>, 3> dos_path, greens_path;
+    for (auto* out : {&dos_path, &greens_path}) {
+        for (auto& v : *out)
+            v.assign(e.size(), 0.0);
+        PairScanStats st;
+        scan_pair_patches(pairs, e.data(), static_cast<int>(e.size()),
+                          1, 1, (*out)[0].data(), (*out)[1].data(),
+                          (*out)[2].data(), &st, out == &greens_path);
+    }
+    EXPECT_LT(max_rel_dev(dos_path[0], greens_path[0]), 1e-13); // N
+    EXPECT_LT(max_rel_dev(dos_path[2], greens_path[2]), 1e-12); // g
+    for (double x : dos_path[1])
+        EXPECT_EQ(x, 0.0); // no Re G
+    // a 3x3 block
+    std::array<std::array<double, 64>, BLOCK3_COMPONENTS> H;
+    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+        H[c] = c < 3 ? patch(rng, 1.0 + c, 0.3, 0.02)
+                     : patch(rng, 0.02, 0.02, 0.01);
+    Block3Patch p;
+    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+        p.H[c] = H[c].data();
+    for (auto* out : {&dos_path, &greens_path}) {
+        for (auto& v : *out)
+            v.assign(e.size(), 0.0);
+        Block3ScanStats st;
+        scan_block3_patches({p}, e.data(), static_cast<int>(e.size()),
+                            1, 1, (*out)[0].data(), (*out)[1].data(),
+                            (*out)[2].data(), &st, out == &greens_path);
+    }
+    EXPECT_LT(max_rel_dev(dos_path[0], greens_path[0]), 1e-13);
+    EXPECT_LT(max_rel_dev(dos_path[2], greens_path[2]), 1e-12);
+}
+
+TEST(PairQuadrature, EnergyAtADegenerateCorner)
+{
+    // A pair patch (S, then v) from InAs's TA pair (ShengBTE's Test-VASP
+    // force constants, 12^3 grid), touching along a line through the cube's
+    // first corner, at W equal to the band value at that corner: the edges'
+    // double roots at the corner (found only to ~sqrt(eps)) used to cut
+    // slivers whose lines passed through the apex (g ~ 4e11). g and Re G
+    // must be continuous in W there (to the quadrature's accuracy at the
+    // apex of an uncertified leaf, ~1e-4).
+    static const double coeffs[256] = {
+        171.67988654618216,      -1.5527212583984823e-15,
+        17.526810901707687,      -1.3341633254366236,
+        2.3155120451159782e-14,  0.175485868690271,
+        -2.0452481768832396,     2.0452481768678128,
+        17.526810898748156,      -1.0320098345406667,
+        5.1177131061091661,      -1.450720990999937,
+        -1.3341633224764233,     1.0320098341350219,
+        -4.4904360219590229,     1.6061856645013894,
+        2.3154915356492374e-14,  0.17548586923118131,
+        -2.0452481773248263,     2.0452481771292721,
+        -31.402103549446981,     -1.0132383435654018,
+        -5.4679981051928337,     3.7769826667457735,
+        -8.3710155057176401,     -0.45715811166599019,
+        -7.9441293284777146,     3.8223062468902924,
+        8.3710155060718385,      0.55357723268852199,
+        6.4010327079715381,      -3.4375713452571688,
+        17.52681089955529,       -1.0320098338132908,
+        5.117713096171526,       -1.4507209846261571,
+        -8.3710155045581409,     -0.45715811278926743,
+        -7.9441293223307241,     3.8223062435405382,
+        24.679034981724634,      9.5203340560891938,
+        37.479621397925897,      -37.557129231558079,
+        -19.719651642984587,     -5.4501856540473348,
+        -16.470682800086351,     19.015350796940723,
+        -1.3341633232843817,     1.0320098334749794,
+        -4.490436013189635,      1.6061856588710106,
+        8.3710155051554942,      0.55357723336258191,
+        6.4010327043566946,      -3.4375713432874093,
+        -19.719651639854334,     -5.4501856547131844,
+        -16.470682808670489,     19.015350802640626,
+        13.3914113030526,        2.8953761591049991,
+        5.5660811153578891,      -8.7958990597987992,
+        -5.2716911930348016e-15, 1.4291513570520532e-17,
+        -0.11960829390322193,    0.0074172793228109496,
+        3.8750615600486089e-16,  11.573218521014615,
+        2.1589703806879044,      -2.1609149159952938,
+        0.11960829223332048,     1.9842649477322021,
+        -3.8599952166854754,     3.4211935467090133,
+        -0.0074172776529930137,  -1.9823204125860949,
+        3.9585404890379583,      -2.5990898727828413,
+        1.2843424593443198e-15,  -11.573218520093608,
+        -2.1526890422980909,     2.1507087545072689,
+        -0.22088957326335357,    -1.5602883092213915e-06,
+        0.03627036205227252,     -0.023155755493513841,
+        -0.057972608941381482,   -1.271920433375783,
+        1.4188715665487166,      -1.0554636896386604,
+        0.057972608948901078,    0.67631212814945485,
+        -1.1637129423038353,     0.87980386277485323,
+        0.11960829386643716,     -1.990551632224772,
+        3.8599860867959546,      -3.4536179400246638,
+        -0.057972607841328253,   1.2725368553009773,
+        -1.1716419183215123,     0.89066670512714907,
+        0.18349832621271675,     0.0093884507911422208,
+        -0.63306091897647421,    0.52018064260591756,
+        -0.13992790986656875,    -0.78413923902235538,
+        -0.31560746495266656,    0.046178278163752751,
+        -0.0074172792859116378,  1.9925319196710021,
+        -3.9260844872025373,     2.5990722910257702,
+        0.057972608260595811,    -0.67954181527173674,
+        0.95862420144270999,     -0.73815527001601922,
+        -0.13992790768713589,    0.76449091203474495,
+        1.0101853473423503,      -0.63975361571888278,
+        0.092865035016719027,    0.0089498803446302379,
+        -0.17473162399764686,    0.15842215741004462,
+        -4.2802095944773829e-14, -1.4420653686392092e-13,
+        -1.1556404848890448e-10, 1.1569437332541129e-10,
+        5.1896199260391186e-13,  0.00020602759212373645,
+        -255.30933612937986,     255.17321484926256,
+        -2.2643663229961148e-10, 255.34296248653732,
+        -0.766149612390018,      762.4096432830836,
+        2.2630518018277261e-10,  -255.20684120594132,
+        -761.51013247115259,     -0.25543308574474766,
+        -1.6494710385291986e-13, -0.00020602746829547397,
+        255.30933612879085,      -255.17321484884818,
+        -1.5202091611007013e-11, -3.0897556118563645e-11,
+        1.1082012285072883e-11,  1.6928796375902862e-11,
+        -1.3011549619054074e-10, -763.02331491802624,
+        -8468.2446469322203,     6179.7054012676854,
+        1.0474513448203136e-10,  508.80824518958008,
+        5671.0380402166747,      -4145.5597500558424,
+        2.1217490224323835e-10,  -255.34296248570348,
+        0.76614960901332307,     -762.40964328082021,
+        -1.0827310014718156e-10, 763.02331491871212,
+        8468.2446469312545,      -6179.7054012673643,
+        6.8483368777438981e-10,  -1.9566285163537677e-09,
+        1.1614048039314335e-08,  -6.8091012004397135e-09,
+        -6.5063383877219493e-10, -0.048491616270659454,
+        -585.45938221038,        585.62633514664731,
+        -2.1203521404090223e-10, 255.20684120551903,
+        761.51013247360231,      0.2554330840475299,
+        4.7398630124376263e-11,  -508.80824519006546,
+        -5671.03804021622,       4145.5597500557706,
+        -2.2896696137462246e-10, 0.048491618303887263,
+        585.4593821939352,       -585.62633513683102,
+        2.9597711305694842e-10,  -4.7369248840975165e-10,
+        5.83154164967141e-09,    -3.5503179960091736e-09,
+        -3.1063567872125521e-13, 1.474420394478279e-17,
+        -15.136060349067174,     0.93863366763253242,
+        2.3263324210028339e-14,  -0.091453976647116991,
+        0.38040633061168982,     -0.62874354725545956,
+        15.136060348145977,      -0.41348520775002456,
+        0.029925010720685194,    -2.0787666153534827,
+        -0.93863366671136883,    0.66182242432213922,
+        2.0224501855826107,      0.019426147664597309,
+        2.3255898369329741e-14,  0.091453976610852125,
+        0.41447795998482956,     -0.66281489367874824,
+        -27.952893841091139,     -0.00019745656322811556,
+        4.5899025121880754,      -2.9302894922183711,
+        -7.336254776780418,      0.049056490506697803,
+        15.632839071985785,      -10.419585409767912,
+        7.3362547768250153,      -0.20971053013562196,
+        -12.968288047562382,     8.9562033455335524,
+        15.136060348159377,      -0.38207538217420922,
+        -0.031079888583494295,   -2.0244404238202578,
+        -7.3362547775127993,     0.02894966120742265,
+        15.653309852065405,      -10.43496413933584,
+        23.221147601800531,      1.1880783484149959,
+        -80.111906284863224,     65.827255789424413,
+        -17.707445537103339,     -1.2370979678444969,
+        43.953582817934205,      -37.560274513124504,
+        -0.93863366672404613,    0.63041231597172598,
+        2.0847561320269832,      -0.021650811495671482,
+        7.3362547773847631,      -0.19899629111078068,
+        -12.985059199501578,     8.9689887966638864,
+        -17.707445537740718,     -1.2493355648710229,
+        43.94310613137074,       -37.5548541389946,
+        11.751783951347889,      1.1325791620565924,
+        -22.111748442541071,     20.047835762345443,
+    };
+    const double W0 = 85.839943273091237;
+    const PairPatch patch{coeffs,
+                          {coeffs + 64, coeffs + 128, coeffs + 192}};
+    for (int depth : {0, 1}) {
+        const auto leaves = build_pair_leaf_decomposition(patch, depth);
+        const std::vector<double> W{W0, W0 * (1.0 + 1e-12),
+                                    W0 * (1.0 - 1e-12)};
+        std::vector<double> vol(3), regf(3), dos(3);
+        pair_cube_scan(patch, leaves, W, vol, regf, dos);
+        for (int k = 1; k < 3; ++k) {
+            EXPECT_NEAR(dos[0], dos[k], 5e-3 * std::abs(dos[k]));
+            EXPECT_NEAR(regf[0], regf[k], 5e-3 * std::abs(regf[k]));
+        }
+    }
+}

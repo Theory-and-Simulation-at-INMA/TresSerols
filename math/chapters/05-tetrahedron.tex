@@ -1,0 +1,1060 @@
+\chapter{The tetrahedron method}
+\label{ch:tetrahedron}
+
+The tetrahedron method is the standard way to compute densities of states
+from bands on a grid, and the method against which the library is
+validated. It was introduced by Jepsen and Andersen~\cite{jepsen1971} and
+by Lehmann and Taut~\cite{lehmann1972}, and refined by Blöchl, Jepsen and
+Andersen~\cite{blochl1994}; phonopy's implementation is described
+in~\cite{togo2023phonopy}. It was the first method based on the exact
+integration of a model: each band is replaced, in each small piece of the
+zone, by a function simple enough that the integrals of $\Theta$,
+$\delta$ and the principal value can be evaluated in closed form. The
+library follows the same idea with a more accurate model. This chapter
+derives the method in full, quantifies its accuracy, and identifies its
+two limitations: a small error everywhere, because the model is only
+linear; and a large error near $\GP$, where the isosurfaces are smaller
+than the tetrahedra.
+
+\section{Cutting the zone into tetrahedra}
+\label{sec:tetra-split}
+
+The grid~\eqref{eq:grid} divides the unit cube of reduced coordinates into
+$N_1N_2N_3$ small cubes. A linear function of three variables is fixed by
+its values at four points, and a cube has eight corners, so the cubes are
+cut further, into \emph{tetrahedra}, whose four corners are grid nodes.
+
+\begin{definition}{The six tetrahedra of a cube}{kuhn}
+  Let the cube be $[0, 1]^3$ (scaled to the grid step), with corners
+  $\vb c \in \Bqty{0, 1}^3$. For each of the $3! = 6$ orderings
+  $(a, b, c)$ of the axes, the tetrahedron $T_{abc}$ has the corners
+  \begin{equation*}
+    \vb 0, \quad \hat{\vb e}_a, \quad \hat{\vb e}_a + \hat{\vb e}_b, \quad
+    \hat{\vb e}_a + \hat{\vb e}_b + \hat{\vb e}_c = (1, 1, 1),
+  \end{equation*}
+  a path from $\vb 0$ to $(1, 1, 1)$ along three edges of the cube. It
+  consists of the points with $x_a \ge x_b \ge x_c$.
+\end{definition}
+
+The six tetrahedra fill the cube without overlap, because every point of
+the cube has its coordinates in some order, and (apart from ties, a set of
+zero volume) in only one. They have equal volumes, $\tfrac16$ of the cube,
+since a permutation of the coordinates maps any one onto any other. All
+six share the \emph{main diagonal} from $\vb 0$ to $(1, 1, 1)$
+(\cref{fig:kuhn}). Two neighbouring cubes cut in the same way induce the
+same triangulation on their common face (on the face $x_c = 0$, for
+instance, the
+cut is along the face diagonal from $\vb 0$ to $\hat{\vb e}_a +
+\hat{\vb e}_b$ in both), so the tetrahedra of the whole grid fit together
+face to face, and a function that is linear on each of them and equal to
+the given values at the nodes is continuous.
+
+A cube has four main diagonals, and any of them can be used. In reduced
+coordinates they are equivalent, but the grid cubes are parallelepipeds in
+Cartesian space, and their diagonals have different lengths. The usual
+choice, and phonopy's, is the shortest one, which makes the tetrahedra as
+compact as possible and the linear model as accurate as possible.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x = {(1.9cm, 0cm)}, y = {(0.8cm, 0.55cm)},
+      z = {(0cm, 1.9cm)}, line join = round]
+    \coordinate (O) at (0, 0, 0);
+    \coordinate (A) at (1, 0, 0);
+    \coordinate (B) at (0, 1, 0);
+    \coordinate (C) at (0, 0, 1);
+    \coordinate (AB) at (1, 1, 0);
+    \coordinate (AC) at (1, 0, 1);
+    \coordinate (BC) at (0, 1, 1);
+    \coordinate (ABC) at (1, 1, 1);
+    % hidden edges
+    \draw[slate!60, dashed] (O) -- (B) -- (AB);
+    \draw[slate!60, dashed] (B) -- (BC);
+    % one tetrahedron: 0, e1, e1 + e2, (1, 1, 1)
+    \fill[cerulean, opacity = 0.25] (O) -- (A) -- (ABC) -- cycle;
+    \fill[cerulean, opacity = 0.15] (A) -- (AB) -- (ABC) -- cycle;
+    \draw[cerulean, thick] (O) -- (A) -- (AB) -- (ABC) -- cycle;
+    \draw[cerulean, thick] (A) -- (ABC);
+    \draw[cerulean, thick, dashed] (O) -- (AB);
+    % visible cube edges
+    \draw[ink] (O) -- (A) -- (AB);
+    \draw[ink] (O) -- (C) -- (AC) -- (A);
+    \draw[ink] (C) -- (BC) -- (ABC) -- (AC);
+    \draw[ink] (AB) -- (ABC);
+    % main diagonal
+    \draw[broom, very thick] (O) -- (ABC);
+    \foreach \p/\l/\a in {O/{\vb 0}/below left, A/{\hat{\vb e}_1}/below right,
+        AB/{\hat{\vb e}_1 + \hat{\vb e}_2}/right,
+        ABC/{(1, 1, 1)}/above right} {
+      \fill[ink] (\p) circle (1.2pt);
+      \node[\a, font = \small] at (\p) {$\l$};
+    }
+  \end{tikzpicture}
+  \caption{One of the six tetrahedra of a cube (blue), $T_{123}$, with
+    corners $\vb 0$, $\hat{\vb e}_1$, $\hat{\vb e}_1 + \hat{\vb e}_2$ and
+    $(1, 1, 1)$: the points with $x_1 \ge x_2 \ge x_3$. All six share the
+    main diagonal (yellow).}
+  \label{fig:kuhn}
+\end{figure}
+
+\section{The linear model}
+\label{sec:tetra-linear}
+
+Inside a tetrahedron with corners $\vb v_1, \dots, \vb v_4$, every point
+can be written uniquely as
+\begin{equation}
+  \vb u = \sum_{k=1}^{4} t_k \vb v_k,
+  \qquad t_k \ge 0, \quad \sum_k t_k = 1,
+\end{equation}
+and the numbers $t_k$ are its \emph{barycentric coordinates}. (Uniqueness:
+$\vb u - \vb v_4 = \sum_{k<4} t_k (\vb v_k - \vb v_4)$ is a linear system
+with an invertible matrix, since the three edge vectors are linearly
+independent.) The \emph{linear interpolant} of a band with values
+$\varepsilon_k = W(\vb v_k)$ at the corners is
+\begin{equation}
+  L(\vb u) = \sum_{k=1}^{4} t_k(\vb u)\, \varepsilon_k ,
+\end{equation}
+the only function that is linear in $\vb u$ and takes the given values at
+the corners. Its gradient is constant, and its isosurfaces $L = W$ are
+planes. Intersected with the tetrahedron they are triangles or
+quadrilaterals (\cref{fig:tetra-cuts}).
+
+From here on we number the corners so that
+$\varepsilon_1 \le \varepsilon_2 \le \varepsilon_3 \le \varepsilon_4$, and
+write $\varepsilon_{ij} = \varepsilon_i - \varepsilon_j$. The tetrahedron
+has volume $V_T$ (in reduced coordinates, so that the volumes of all
+tetrahedra add up to 1). Only the vertex values enter what follows, and
+the method uses no gradients.
+
+\begin{figure}[t]
+  \centering
+  % A tetrahedron with corners (0,0,0), (1,-0.25,0), (0.75,0.9,0) and
+  % (0.3,0.25,0.95), projected with x = (3,0), y = (1.3,1), z = (0,3), and
+  % vertex values 0, 1.5, 2.5, 4. A projection is linear, so the cut points
+  % of the plane L = W, at the fractions (W - e_i)/(e_j - e_i) of the edges,
+  % can be placed in the drawing directly. Edges and cuts on the faces
+  % behind (those containing the hidden edge 13) are dashed.
+  \begin{tikzpicture}[line join = round]
+    \foreach \sx/\W/\caseno in {0/0.9/1, 5.4/2.0/2} {
+      \begin{scope}[xshift = \sx cm]
+        \coordinate (P1) at (0, 0);
+        \coordinate (P2) at (2.675, -0.25);
+        \coordinate (P3) at (3.42, 0.9);
+        \coordinate (P4) at (1.225, 3.1);
+        \draw[slate!60, dashed] (P1) -- (P3);
+        \draw[ink] (P1) -- (P2) -- (P3) -- (P4) -- cycle;
+        \draw[ink] (P2) -- (P4);
+        \foreach \k/\a in {1/left, 2/below, 3/right, 4/above}
+          \node[\a, font = \small] at (P\k) {$\varepsilon_{\k}$};
+      \end{scope}
+    }
+    \begin{scope}
+      \coordinate (P1) at (0, 0);
+      \coordinate (P2) at (2.675, -0.25);
+      \coordinate (P3) at (3.42, 0.9);
+      \coordinate (P4) at (1.225, 3.1);
+      % W = 0.9: the cuts of edges 12, 13, 14
+      \coordinate (A) at ($(P1)!0.6!(P2)$);
+      \coordinate (B) at ($(P1)!0.36!(P3)$);
+      \coordinate (C) at ($(P1)!0.225!(P4)$);
+      \fill[cerulean, opacity = 0.35] (A) -- (B) -- (C) -- cycle;
+      \draw[cerulean, thick] (A) -- (C);
+      \draw[cerulean, thick, dashed] (A) -- (B) -- (C);
+      \node[font = \small] at (1.7, -1.0) {$\varepsilon_1 < W < \varepsilon_2$};
+    \end{scope}
+    \begin{scope}[xshift = 5.4cm]
+      \coordinate (P1) at (0, 0);
+      \coordinate (P2) at (2.675, -0.25);
+      \coordinate (P3) at (3.42, 0.9);
+      \coordinate (P4) at (1.225, 3.1);
+      % W = 2: the cuts of edges 13, 23, 24, 14
+      \coordinate (A) at ($(P1)!0.8!(P3)$);
+      \coordinate (B) at ($(P2)!0.5!(P3)$);
+      \coordinate (C) at ($(P2)!0.2!(P4)$);
+      \coordinate (D) at ($(P1)!0.5!(P4)$);
+      \fill[cerulean, opacity = 0.35] (A) -- (B) -- (C) -- (D) -- cycle;
+      \draw[cerulean, thick] (B) -- (C) -- (D);
+      \draw[cerulean, thick, dashed] (D) -- (A) -- (B);
+      \node[font = \small] at (1.7, -1.0) {$\varepsilon_2 < W < \varepsilon_3$};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{The isosurface $L = W$ of the linear model in a tetrahedron is
+    a plane. Left: when only one corner lies below $W$, it cuts the three
+    edges from that corner, and the region below $W$ is a small tetrahedron
+    similar to the whole. Right: when two corners lie below $W$, it cuts
+    four edges in a quadrilateral.}
+  \label{fig:tetra-cuts}
+\end{figure}
+
+\section{The number of states and the DOS of one tetrahedron}
+\label{sec:tetra-n-g}
+
+Let $N_T(W)$ be the volume of the part of the tetrahedron where $L < W$,
+and $g_T(W) = N_T'(W)$. The contributions of all tetrahedra add up to the
+$N$ and $g$ of the band.
+
+\paragraph{One corner below.} For $\varepsilon_1 < W \le \varepsilon_2$,
+the region $L < W$ is the tetrahedron with corner $\vb v_1$ and edges along
+the three edges from $\vb v_1$, each cut where $L$ reaches $W$: at the
+fraction $(W - \varepsilon_1)/\varepsilon_{k1}$ of the edge to $\vb v_k$,
+since $L$ is linear along it. The volume of a tetrahedron is proportional to
+the product of the lengths of three edges from one corner (it is a
+determinant of the three edge vectors), so
+\begin{equation}
+  N_T = V_T\, \frac{(W - \varepsilon_1)^3}{\varepsilon_{21}\varepsilon_{31}
+    \varepsilon_{41}},
+  \qquad
+  g_T = V_T\, \frac{3(W - \varepsilon_1)^2}{\varepsilon_{21}\varepsilon_{31}
+    \varepsilon_{41}} .
+  \label{eq:tetra-1}
+\end{equation}
+
+\paragraph{Three corners below.} For $\varepsilon_3 < W < \varepsilon_4$,
+the same argument applies to the region $L > W$ around $\vb v_4$:
+\begin{equation}
+  N_T = V_T\pqty*{1 - \frac{(\varepsilon_4 - W)^3}{\varepsilon_{41}
+    \varepsilon_{42}\varepsilon_{43}}},
+  \qquad
+  g_T = V_T\, \frac{3(\varepsilon_4 - W)^2}{\varepsilon_{41}\varepsilon_{42}
+    \varepsilon_{43}} .
+  \label{eq:tetra-3}
+\end{equation}
+
+\paragraph{Two corners below.} For $\varepsilon_2 < W \le \varepsilon_3$
+the region is not a tetrahedron, but inclusion and exclusion make it one.
+Extend the three edges from $\vb v_1$ beyond the tetrahedron, and consider
+the tetrahedron $S_1$ with corner $\vb v_1$ and edges along them cut where
+$L = W$, as in the first case; since now $W > \varepsilon_2$, its edge
+along $\vb v_2 - \vb v_1$ reaches beyond $\vb v_2$. $S_1$ contains the
+region we want, plus a piece that sticks out through the face opposite
+$\vb v_1$ near $\vb v_2$. That piece is itself a tetrahedron, with corner
+$\vb v_2$ and edges along $\vb v_3 - \vb v_2$, $\vb v_4 - \vb v_2$ and
+$\vb v_2 - \vb v_1$, of lengths (as fractions of these vectors)
+$(W - \varepsilon_2)/\varepsilon_{32}$, $(W - \varepsilon_2)/\varepsilon_{42}$
+and $(W - \varepsilon_2)/\varepsilon_{21}$. The determinant of these three
+edge vectors equals, up to sign, that of the tetrahedron's own edges, so
+\begin{equation}
+  N_T = V_T\bqty*{\frac{(W - \varepsilon_1)^3}{\varepsilon_{21}\varepsilon_{31}
+      \varepsilon_{41}}
+    - \frac{(W - \varepsilon_2)^3}{\varepsilon_{21}\varepsilon_{32}
+      \varepsilon_{42}}} .
+  \label{eq:tetra-2}
+\end{equation}
+Expanding in powers of $W - \varepsilon_2$ gives the form usually quoted,
+which avoids the cancellation in~\eqref{eq:tetra-2} when $\varepsilon_{21}$
+is small:
+\begin{equation}
+  N_T = \frac{V_T}{\varepsilon_{31}\varepsilon_{41}}\bqty*{
+    \varepsilon_{21}^2 + 3\varepsilon_{21}(W - \varepsilon_2)
+    + 3(W - \varepsilon_2)^2
+    - \frac{\varepsilon_{31} + \varepsilon_{42}}{\varepsilon_{32}
+      \varepsilon_{42}}(W - \varepsilon_2)^3},
+  \label{eq:tetra-2b}
+\end{equation}
+and $g_T$ is its derivative.
+
+\paragraph{All cases at once.} The three cases are the pieces of one
+formula. Write $x_+ = \max(x, 0)$. Then, for distinct
+$\varepsilon_k$,
+\begin{equation}
+  \frac{N_T(W)}{V_T} = \sum_{k=1}^{4}
+    \frac{(W - \varepsilon_k)_+^3}{\prod_{j \ne k}(\varepsilon_j - \varepsilon_k)},
+  \qquad
+  \frac{g_T(W)}{V_T} = \sum_{k=1}^{4}
+    \frac{3(W - \varepsilon_k)_+^2}{\prod_{j \ne k}(\varepsilon_j - \varepsilon_k)} .
+  \label{eq:tetra-compact}
+\end{equation}
+For $W \le \varepsilon_2$ only the term $k = 1$ survives,
+reproducing~\eqref{eq:tetra-1}; for $\varepsilon_2 < W \le \varepsilon_3$ the
+first two terms are exactly~\eqref{eq:tetra-2}. That the sum equals $1$
+for $W \ge \varepsilon_4$, where all four terms are present, and
+reproduces~\eqref{eq:tetra-3} between $\varepsilon_3$ and $\varepsilon_4$,
+follows from an identity that we shall use again.
+
+\begin{theorem}{A partial-fraction identity}{pf-identity}
+  For distinct numbers $\varepsilon_1, \dots, \varepsilon_m$ and any
+  polynomial $p$ of degree at most $m - 1$,
+  \begin{equation}
+    \sum_{k=1}^{m} \frac{p(\varepsilon_k)}{\prod_{j \ne k}(\varepsilon_k -
+      \varepsilon_j)} = \text{the coefficient of $x^{m-1}$ in $p$}.
+    \label{eq:pf-identity}
+  \end{equation}
+  In particular the sum vanishes if $p$ has degree at most $m - 2$.
+\end{theorem}
+\begin{proof}
+  The interpolating polynomial of degree at most $m - 1$ through the points
+  $(\varepsilon_k, p(\varepsilon_k))$ is $p$ itself. In Lagrange's
+  form~\eqref{eq:lagrange} its leading coefficient is the left-hand side,
+  since $\ell_k$ has leading coefficient
+  $1/\prod_{j \ne k}(\varepsilon_k - \varepsilon_j)$.
+\end{proof}
+With $m = 4$ and $p(x) = (W - x)^3$, whose $x^3$ coefficient is $-1$, the
+identity gives $\sum_k (W - \varepsilon_k)^3/\prod_{j \ne k}(\varepsilon_j -
+\varepsilon_k) = 1$ (the sign flips because the product has three factors).
+Subtracting the term $k = 4$ from this sum of all four gives the region
+$\varepsilon_3 < W < \varepsilon_4$, and the term $k = 4$ is
+$-(\varepsilon_4 - W)^3/(\varepsilon_{41}\varepsilon_{42}\varepsilon_{43})$:
+this is~\eqref{eq:tetra-3}.
+
+\Cref{fig:tetra-single} shows $N_T$ and $g_T$ for one tetrahedron. The
+density of states of a tetrahedron is a piecewise quadratic, continuous,
+with kinks at the four vertex values. The DOS of the whole band, a sum of
+such functions, is piecewise quadratic between the values of the band at
+the nodes.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.8\textwidth, height = 0.44\textwidth,
+      xmin = -1, xmax = 5, ymin = -1.3, ymax = 1.3,
+      xlabel = {$W$},
+      xtick = {0, 1, 2.5, 4},
+      xticklabels = {$\varepsilon_1$, $\varepsilon_2$, $\varepsilon_3$, $\varepsilon_4$},
+      xmajorgrids, major grid style = {slate!30},
+      extra y ticks = {0}, extra y tick style = {grid = major, grid style = {slate!40}},
+      legend pos = south east, legend cell align = left,
+    ]
+      \addplot[slate, thick, dashed] table[x = W, y = N] {data/tetra_single.dat};
+      \addlegendentry{$N_T / V_T$}
+      \addplot[cerulean, thick] table[x = W, y = g] {data/tetra_single.dat};
+      \addlegendentry{$g_T / V_T$}
+      \addplot[broom, thick, restrict y to domain = -1.3:1.3, unbounded coords = jump]
+        table[x = W, y = reg] {data/tetra_single.dat};
+      \addlegendentry{$\Re G_T / V_T$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{One tetrahedron with vertex values $0$, $1$, $2.5$ and $4$:
+    the volume below $W$~\eqref{eq:tetra-compact}, the density of states,
+    a continuous piecewise quadratic with kinks at the vertex values, and
+    the real part of the Green's function~\eqref{eq:tetra-reg}, with weak
+    logarithmic singularities there. Data:
+    \file{math/scripts/integration/tetrahedron.py}.}
+  \label{fig:tetra-single}
+\end{figure}
+
+\section{The real part of the Green's function}
+\label{sec:tetra-reg}
+
+The real part of the Green's function of the model is the principal value
+\begin{equation*}
+  \Re G_T(W) = \PV\int_T \frac{\dvol{u}}{W - L(\vb u)}
+  = \PV\int_{-\infty}^{\infty} \frac{g_T(W')}{W - W'} \dl{W'},
+\end{equation*}
+by the same grouping of points by their energy as in~\eqref{eq:hilbert}.
+With~\eqref{eq:tetra-compact}, it is a sum of four integrals of the form
+$\PV\int_{\varepsilon_k}^{\Lambda} (W' - \varepsilon_k)^2/(W - W')\dl{W'}$,
+where the upper limit $\Lambda$ is any number above $\varepsilon_4$ (the
+sum of the four integrands vanishes beyond $\varepsilon_4$, because $g_T$
+does). With $y = W' - \varepsilon_k$ and $b = W - \varepsilon_k$, division
+gives $y^2/(b - y) = -y - b + b^2/(b - y)$, and
+\begin{equation*}
+  \PV\int_0^{Y} \frac{y^2}{b - y}\dl{y}
+  = -\frac{Y^2}{2} - bY - b^2\ln\abs{b - Y} + b^2\ln\abs{b},
+  \qquad Y = \Lambda - \varepsilon_k .
+\end{equation*}
+In the sum over $k$ with the coefficients
+$3/\prod_{j \ne k}(\varepsilon_j - \varepsilon_k)$, the first three terms
+are polynomials of degree at most $2$ in $\varepsilon_k$ (the logarithm's
+argument $b - Y = W - \Lambda$ does not depend on $k$), and they cancel by
+\cref{thm:pf-identity}. What remains is
+\begin{equation}
+  \frac{\Re G_T(W)}{V_T} = \sum_{k=1}^{4}
+    \frac{3(W - \varepsilon_k)^2\ln\abs{W - \varepsilon_k}}{\prod_{j \ne k}
+      (\varepsilon_j - \varepsilon_k)} .
+  \label{eq:tetra-reg}
+\end{equation}
+This is the tetrahedron formula for $\Re G$, valid inside and outside the
+range $[\varepsilon_1, \varepsilon_4]$. The script that draws
+\cref{fig:tetra-single} checks it against a direct numerical principal
+value; they agree to twelve digits.
+
+Formulas~\eqref{eq:tetra-compact} and~\eqref{eq:tetra-reg} have a numerical
+weakness that is easy to overlook: the denominators vanish when two vertex
+values coincide, and the four terms, each large, cancel to a small result.
+On symmetric grids exact ties are common (any two nodes related by a
+symmetry of the crystal have the same band values). For $N$ and $g$ the
+piecewise forms~\eqref{eq:tetra-1}, \eqref{eq:tetra-2b}
+and~\eqref{eq:tetra-3} avoid the problem, since each divides only by
+differences that are positive on its interval. For $\Re G$ the limits of
+coinciding vertices must be worked out separately, or the vertex values
+perturbed; implementations that need $\Re G$ often take the Hilbert
+transform of the tetrahedron $g$ instead (\cref{sec:hilbert-numerics}),
+which is how the reference curves of this book are obtained.
+
+\section{Weights at the nodes}
+\label{sec:tetra-weights}
+
+The contributions of the tetrahedra can be redistributed to the nodes:
+there are \emph{integration weights} $w_j(W)$, one per node and energy,
+such that $g(W) = \sum_j w_j(W)$ and, more usefully, the integral over the
+isosurface of any quantity $F$ known at the nodes is approximated by
+$\sum_j w_j(W) F_j$, with $F$ interpolated linearly like the band. The
+share of corner $k$ of a tetrahedron is $g_T$ times the average of its
+barycentric coordinate $t_k$ over the piece of the isosurface inside the
+tetrahedron ($\abs{\nabla L}$ is constant there, so the coarea
+formula~\eqref{eq:coarea} weights the piece uniformly). In the first case
+of \cref{sec:tetra-n-g}, the piece is the triangle whose corners lie on the
+edges from $\vb v_1$ at the fractions $f_k = (W - \varepsilon_1)/
+\varepsilon_{k1}$, where $t_k = f_k$ and $t_1 = 1 - f_k$; a linear function
+averages over a triangle to the mean of its corner values, so
+\begin{equation*}
+  w_k = \frac{g_T}{3} f_k \quad (k = 2, 3, 4), \qquad
+  w_1 = \frac{g_T}{3}\sum_{k=2}^{4} (1 - f_k),
+\end{equation*}
+and the other cases are similar. Phonopy's \enquote{$I$} functions are
+these weights (divided by $g_T$), and its \enquote{$J$} functions the
+analogous weights for integrals over the region below $W$; projected
+densities of states are computed this way.
+
+Blöchl, Jepsen and Andersen~\cite{blochl1994} observed that the error of
+order $h^2$ of the linear model is mostly due to the curvature of the
+bands, and proposed to correct the weights for integrals over the region
+below $W$ (in their case, the occupied states below the Fermi level) by
+\begin{equation}
+  \Delta w_j = \sum_{T \ni j} \frac{g_T(W)}{40}\sum_{k \in T}
+    (\varepsilon_k - \varepsilon_j),
+\end{equation}
+a curvature estimate built from the vertex values of each tetrahedron. The
+corrections of the four corners of a tetrahedron add up to zero, so $N$
+itself is unchanged; what improves is the integral of other quantities,
+such as the band energy, over the region below $W$. Phonopy's weights are
+those of the plain linear model, without this correction.
+
+\section{Accuracy}
+\label{sec:tetra-accuracy}
+
+\Cref{fig:tetra-sc} shows the tetrahedron method on the simple-cubic band.
+On an $8^3$ grid the density of states is visibly a chain of parabolic
+arcs; on $16^3$ it is close to the exact curve everywhere except at the
+van Hove singularities, which it rounds off.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 2 by 1, horizontal sep = 16mm},
+      width = 0.5\textwidth, height = 0.42\textwidth,
+    ]
+      \nextgroupplot[xmin = -0.5, xmax = 12.5, ymin = 0, ymax = 0.17,
+        xtick = {0, 4, 8, 12}, xlabel = {$W$}, ylabel = {$g(W)$},
+        yticklabel style = {/pgf/number format/fixed},
+        legend style = {at = {(0.5, 1.03)}, anchor = south},
+        legend columns = 3, legend cell align = left]
+        \addplot[slate!50, line width = 2.2pt] table[x = W, y = exact]
+          {data/tetra_sc.dat};
+        \addlegendentry{exact}
+        \addplot[broom, thick] table[x = W, y = g8] {data/tetra_sc.dat};
+        \addlegendentry{$8^3$}
+        \addplot[cerulean, thick] table[x = W, y = g16] {data/tetra_sc.dat};
+        \addlegendentry{$16^3$}
+      \nextgroupplot[xmode = log, ymode = log, xmin = 3, xmax = 80,
+        xlabel = {$n$ (grid $n^3$)}, ylabel = {error},
+        xtick = {4, 8, 16, 32, 64}, xticklabels = {4, 8, 16, 32, 64},
+        legend style = {at = {(0.5, 1.03)}, anchor = south},
+        legend columns = 2, legend cell align = left]
+        \addplot[cerulean, thick, mark = *, mark size = 1.2pt]
+          table[x = n, y = err_N] {data/tetra_convergence.dat};
+        \addlegendentry{$N(2)$}
+        \addplot[broom, thick, mark = square*, mark size = 1.2pt]
+          table[x = n, y = err_g] {data/tetra_convergence.dat};
+        \addlegendentry{$g(2)$}
+        \addplot[slate, thick, mark = triangle*, mark size = 1.2pt]
+          table[x = n, y = err_g_L1] {data/tetra_convergence.dat};
+        \addlegendentry{$\int\abs{\Delta g}\dl{W}$}
+        \addplot[ink, thin, dashed, domain = 6:64] {0.6/x^2};
+        \addlegendentry{$\propto n^{-2}$}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The linear tetrahedron method on the simple-cubic band. Left:
+    the density of states from $8^3$ and $16^3$ grids against the exact one.
+    Right: errors of $N$ and $g$ at $W = 2$, and of $g$ integrated over the
+    band, against the number $n$ of nodes per direction. All fall as
+    $n^{-2}$. Data: \file{math/scripts/integration/tetrahedron.py}.}
+  \label{fig:tetra-sc}
+\end{figure}
+
+The convergence is second order: the errors fall by a factor of four each
+time the grid is refined by two in each direction. The reason is the error
+of linear interpolation. By the one-dimensional argument in the proof of
+\cref{thm:trapezoid-error}, applied along lines, a smooth band differs from
+its linear interpolant on a tetrahedron of size $h$ by $O(h^2)$, with a
+constant set by the second derivatives of the band. The model's isosurface
+is therefore displaced from the true one by $O(h^2)/\abs{\nabla W}$, and
+$N$, the volume it encloses, has an error of $O(h^2)$. That $g$ also converges
+as $h^2$ at a fixed regular energy, as the figure shows, is less obvious:
+differentiating an $O(h^2)$ error in $N$ could cost a power of $h$, and
+does not here because the errors of neighbouring tetrahedra on a regular
+grid vary smoothly from one to the next. We do not prove this. At van Hove
+singularities, where $\nabla W = 0$, the argument fails, and the error
+there decays more slowly.
+
+\section{Small isosurfaces}
+\label{sec:tetra-small}
+
+The linear model breaks down completely where the isosurface is smaller than
+one tetrahedron, which happens at every minimum and maximum of a band, and
+matters most for the acoustic bands at $\GP$ (\cref{sec:small-isosurfaces}).
+
+Take the simple-cubic band near its minimum, $W \approx 4\cpi^2\abs{\vb u}^2$,
+and its square root $\omega = 2\cpi\abs{\vb u}$: an isotropic Debye model
+with $N(\omega) = \omega^3/(6\cpi^2)$ and $g(\omega) = \omega^2/(2\cpi^2)$.
+Let $\omega_1$ be the frequency at the nodes next to $\GP$ and consider
+$\omega < \omega_1$. Only the tetrahedra with a corner at $\GP$ have any
+part below $\omega$, and in each of them only the first case of
+\cref{sec:tetra-n-g} applies, with $\varepsilon_1 = 0$.
+
+\paragraph{Interpolating $W$.} With vertex values $W_k$ of order
+$\omega_1^2$, \eqref{eq:tetra-1} gives $N \propto W^3 = \omega^6$, and
+$g(\omega) = \diff{N}{\omega} \propto \omega^5$, instead of $\omega^2$.
+Below the first node the method captures almost none of the states: the
+linear model
+replaces the parabolic minimum by a cone made of planes, which is far
+steeper near its tip.
+
+\paragraph{Interpolating $\omega$.} This is the choice of phonopy. Now the
+band near $\GP$ is itself a cone, $\omega = c\abs{\vb u}$, linear along
+every ray from $\GP$. The model is exact at the four corners and linear in
+between, so its isosurface $L = \omega$ in each tetrahedron at $\GP$ is the
+flat triangle through the three points where the corner directions cross
+the true isosurface, a sphere. The region $L < \omega$ is a polyhedron
+inscribed in the sphere, with one triangular face per tetrahedron, and its
+volume is proportional to $\omega^3$: the Debye law, but with an incorrect
+coefficient.
+
+\begin{example}{The coefficient of the Debye law}{tetra-debye}
+  Around a node there are $24$ tetrahedra of the
+  triangulation~(\cref{def:kuhn}). In each, the corner at $\GP$ is joined
+  to three neighbours $\vb v_1, \vb v_2, \vb v_3$ whose edge vectors have
+  determinant $\pm 1$ (in units of the grid step); the inscribed tetrahedron
+  with corners $\vb 0$ and $\vb v_k/\abs{\vb v_k}$ has volume
+  $1/\pqty*{6\abs{\vb v_1}\abs{\vb v_2}\abs{\vb v_3}}$. Going through
+  the four positions $\GP$ can occupy on a path of \cref{def:kuhn}, the
+  lengths are $(1, \sqrt2, \sqrt3)$ or $(1, 1, \sqrt2)$, six tetrahedra
+  each, twice. The inscribed polyhedron has volume
+  $2\pqty*{1/\sqrt6 + 1/\sqrt2}$, and the sphere $4\cpi/3$; their ratio,
+  \begin{equation*}
+    \frac{3}{2\cpi}\pqty*{\frac{1}{\sqrt2} + \frac{1}{\sqrt6}} \approx
+    \num{0.533},
+  \end{equation*}
+  is what the tetrahedron method gives for $g(\omega)$ divided by the exact
+  Debye law below the first node. It does not depend on the grid.
+\end{example}
+
+\Cref{fig:tetra-lowfreq} confirms both predictions on the simple-cubic
+band: interpolating $W$, the ratio to the Debye law vanishes as
+$\omega^3$; interpolating $\omega$, it is a constant $\num{0.58}$ on the
+$8^3$ grid and $\num{0.54}$ on the $16^3$ grid, approaching the limit
+$\num{0.533}$ of \cref{ex:tetra-debye} as the grid is refined (the
+coarse-grid values differ because $\omega$ at the nodes is not yet exactly
+linear in $\abs{\vb u}$). Refining the grid does not fix the error; it only
+moves it to lower frequencies. For silicon (\cref{fig:tetra-si}), phonopy's
+tetrahedron method on a $12^3$ grid gives $\num{0.65}$ of the correct
+density of states up to $W \approx \qty{25}{(\rad\per\pico\second)^2}$, and
+even the $64^3$ reference falls below the correct curve under
+$W \approx \qty{10}{(\rad\per\pico\second)^2}$.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.56\textwidth, height = 0.44\textwidth,
+      xmin = 0, xmax = 1.2, ymin = 0, ymax = 1.15,
+      xlabel = {$\omega / \omega_1$},
+      ylabel = {$g(\omega) \big/ \pqty{\omega^2/2\cpi^2}$},
+      legend style = {at = {(1.04, 0.5)}, anchor = west},
+      legend cell align = left,
+    ]
+      \addplot[slate!50, line width = 2.2pt] table[x = x16, y = exact16]
+        {data/tetra_lowfreq.dat};
+      \addlegendentry{exact}
+      \addplot[cerulean, thick] table[x = x8, y = inomega8]
+        {data/tetra_lowfreq.dat};
+      \addlegendentry{interpolating $\omega$, $8^3$}
+      \addplot[cerulean, thick, dashed] table[x = x16, y = inomega16]
+        {data/tetra_lowfreq.dat};
+      \addlegendentry{interpolating $\omega$, $16^3$}
+      \addplot[broom, thick] table[x = x8, y = inW8]
+        {data/tetra_lowfreq.dat};
+      \addlegendentry{interpolating $W$, $8^3$}
+      \addplot[broom, thick, dashed] table[x = x16, y = inW16]
+        {data/tetra_lowfreq.dat};
+      \addlegendentry{interpolating $W$, $16^3$}
+      \addplot[ink, thin, densely dotted, domain = 0:1.2] {0.5326};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The tetrahedron method below the first node next to $\GP$
+    (frequency $\omega_1$), on the simple-cubic band, divided by the exact
+    Debye law. Interpolating $W$ loses the low-frequency modes altogether;
+    interpolating $\omega$ gives the correct power of $\omega$ with an incorrect
+    coefficient, which tends to the value of \cref{ex:tetra-debye} (dotted)
+    as the grid is refined. Data: \file{math/scripts/integration/tetrahedron.py}.}
+  \label{fig:tetra-lowfreq}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.8\textwidth, height = 0.46\textwidth,
+      xmode = log, xmin = 1.5, xmax = 450, ymin = 0, ymax = 1.6,
+      xlabel = {$W$ (\unit{(\rad\per\pico\second)^2})},
+      ylabel = {$10^4\,g(W) / \sqrt{W}$ (\unit{(\rad\per\pico\second)^{-3}})},
+      legend pos = north west, legend cell align = left,
+    ]
+      \addplot[slate!50, line width = 2.2pt] table[x = W,
+        y expr = 1e4*\thisrow{g_ref}/sqrt(\thisrow{W})] {data/si_spectra_low.dat};
+      \addlegendentry{tetrahedron, $64^3$}
+      \addplot[broom, thick] table[x = W,
+        y expr = 1e4*\thisrow{g_t12}/sqrt(\thisrow{W})] {data/si_spectra_low.dat};
+      \addlegendentry{tetrahedron, $12^3$}
+      \addplot[cerulean, thick] table[x = W,
+        y expr = 1e4*\thisrow{g_ts}/sqrt(\thisrow{W})] {data/si_spectra_low.dat};
+      \addlegendentry{TresSerols, $12^3$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Silicon at low $W$, below the first van Hove singularity of the
+    transverse acoustic bands. The density of states is divided by
+    $\sqrt{W}$, so that the Debye law is a constant at the left. The
+    tetrahedron method (phonopy, interpolating $\omega$) on a $12^3$ grid
+    is low by a constant factor up to the frequency of its first nodes, as
+    \cref{ex:tetra-debye} predicts; on $64^3$ the same happens at lower
+    $W$. TresSerols on the $12^3$ grid treats the acoustic bands at $\GP$
+    with the method of \cref{ch:gamma}. Data:
+    \file{math/scripts/problem/si\_spectra.py}.}
+  \label{fig:tetra-si}
+\end{figure}
+
+\section{The Hilbert transform, numerically}
+\label{sec:hilbert-numerics}
+
+When the density of states is known on a grid of energies, as from the
+tetrahedron method, $\Re G$ follows from~\eqref{eq:hilbert}, but the
+principal value requires care: a quadrature rule that simply skips the
+singular point converges slowly and erratically. The remedy is the
+singularity subtraction met in \cref{thm:plemelj}. If $g$ is tabulated on
+$[a, b]$ and $W$ is inside,
+\begin{equation}
+  \PV\int_a^b \frac{g(W')}{W - W'}\dl{W'}
+  = \int_a^b \frac{g(W') - g(W)}{W - W'}\dl{W'}
+  + g(W)\ln\abs*{\frac{W - a}{b - W}} .
+  \label{eq:singularity-subtraction}
+\end{equation}
+The second term is the exact principal value of $g(W)/(W - W')$. The first
+integrand is no longer singular: as $W' \to W$ it tends to $-g'(W)$, and
+it can be integrated with the trapezoid rule, using a derivative estimate
+at the one node where the formula is $0/0$. The error is then
+$O(\Delta W^2)$ in the spacing $\Delta W$ of the table wherever $g$ is
+smooth, and larger near van Hove singularities, where $g'$ is infinite.
+Because $\Re G$ at every energy needs $g$ at every energy, the cost is
+quadratic in the number of energies, and errors anywhere in $g$ leak into
+$\Re G$ everywhere (\cref{sec:two-ways}).
+
+\section{Lessons for the library}
+\label{sec:tetra-lessons}
+
+The library retains three features of the tetrahedron method:
+\begin{itemize}
+  \item a \emph{local model} of each band, piece by piece, determined by
+    the data at the nodes;
+  \item \emph{exact integration} of $\Theta$, $\delta$ and $1/(W - L)$
+    over each piece of the model, with no smearing and no free parameter;
+  \item the same machinery for $N$, $g$ and $\Re G$.
+\end{itemize}
+The method also has three weaknesses, which the library addresses:
+\begin{itemize}
+  \item the model is linear, so the error is $O(h^2)$ and the density of
+    states is a chain of parabolic arcs on coarse grids: \cref{part:interpolation}
+    replaces it by a tricubic model, which uses the gradients as well as the
+    values and is accurate to $O(h^4)$;
+  \item exact integration of a tricubic model is considerably more difficult
+    than of a linear one, since its isosurfaces are curved: \cref{part:engine} shows
+    how to do it;
+  \item no model built from values at the nodes alone can resolve an
+    isosurface smaller than the grid step: \cref{ch:gamma} brings in the
+    shape of the acoustic bands near $\GP$.
+\end{itemize}
+
+\begin{incode}
+  The library does not contain a tetrahedron method; its validation uses
+  phonopy's, through \code{tetrahedron\_dos} in
+  \file{examples/phonopy\_silicon\_demo.py}, and
+  \code{tres\_serols.validation.hilbert\_transform\_re}
+  (\file{src/tres\_serols/validation.py}), which
+  implements~\eqref{eq:singularity-subtraction}. The book's own small
+  implementation, used for the figures of this chapter, is in
+  \file{math/scripts/integration/tetrahedron.py}.
+\end{incode}
+
+\section{An alternative: the kernel polynomial method}
+\label{sec:kpm}
+
+The tetrahedron method, like the library, works in reciprocal space: it
+needs the bands at the nodes of a grid, hence a diagonalization of $D(\vb
+u)$ at every node. The \emph{kernel polynomial method}~\cite{weisse2006}
+works with the dynamical matrix in real space and never diagonalizes
+anything. It expands the density of states in Chebyshev polynomials, whose
+coefficients are traces of polynomials of the matrix, and computes those
+traces with matrix-vector products only. It was developed for matrices
+too large to diagonalize: electrons in large disordered systems, where no
+Brillouin zone exists, and interacting spins, whose Hilbert space grows
+exponentially with the number of sites. chebyoxa~\cite{chebyoxa} is an
+implementation for the spin Hamiltonian of an oxalate-based magnet. Many
+of the spin models it treats are periodic in one or two dimensions (its
+example is a triangular lattice with periodic boundary conditions), so
+that, as for the bands of this book, wavevectors and $\vb k$-point
+sampling apply to them as well. This section explains the method from the
+beginning and measures it on the problems of this book.
+
+\subsection{Chebyshev polynomials}
+
+The Chebyshev polynomials are defined on $[-1, 1]$ by
+\begin{equation}
+  T_n(\cos\theta) = \cos(n\theta), \qquad n = 0, 1, 2, \dots
+  \label{eq:chebyshev}
+\end{equation}
+That the right-hand side is a polynomial in $\cos\theta$ follows from
+$\cos\pqty*{(n + 1)\theta} + \cos\pqty*{(n - 1)\theta} =
+2\cos\theta\cos(n\theta)$, which is the \emph{three-term recurrence}
+\begin{equation}
+  T_0(x) = 1, \qquad T_1(x) = x, \qquad
+  T_{n+1}(x) = 2xT_n(x) - T_{n-1}(x),
+  \label{eq:chebyshev-recurrence}
+\end{equation}
+so that $T_2 = 2x^2 - 1$, $T_3 = 4x^3 - 3x$ and so on. They oscillate
+between $-1$ and $1$ on $[-1, 1]$, and with $x = \cos\theta$ they are
+orthogonal,
+\begin{equation*}
+  \int_{-1}^{1} \frac{T_m(x)T_n(x)}{\sqrt{1 - x^2}}\dl{x}
+  = \int_0^{\cpi} \cos(m\theta)\cos(n\theta)\dl{\theta}
+  = \frac{\cpi}{2}\pqty*{1 + \delta_{n0}}\delta_{mn} .
+\end{equation*}
+An expansion in Chebyshev polynomials is therefore a Fourier cosine series
+in $\theta$, and inherits its properties: rapid convergence for smooth
+functions, Gibbs oscillations at singularities, and fast evaluation by the
+discrete cosine transform. Trefethen's book~\cite{trefethen2013} is a
+readable introduction.
+
+\subsection{The density of states in Chebyshev moments}
+
+The Chebyshev polynomials live on $[-1, 1]$, so the spectrum must first be
+mapped into it. Choose $W_\up{min} < W_\up{max}$ that enclose every
+eigenvalue with some margin, and set
+\begin{equation*}
+  a = \frac{W_\up{max} - W_\up{min}}{2}, \qquad
+  b = \frac{W_\up{max} + W_\up{min}}{2}, \qquad
+  x = \frac{W - b}{a}, \qquad \tilde D = \frac{D - b}{a} .
+\end{equation*}
+Let $\tilde D$ be a real symmetric matrix of dimension $M$ with eigenvalues
+$x_i \in (-1, 1)$, and
+$\rho(x) = M^{-1}\sum_i \delta(x - x_i)$ its density of states, normalized
+to one. The cosine series of $\delta(\theta - \theta')$ on $[0, \cpi]$ is
+$\cpi^{-1}\bqty*{1 + 2\sum_{n \ge 1}\cos(n\theta)\cos(n\theta')}$, and
+$\delta(x - x') = \delta(\theta - \theta')/\sin\theta$ with
+$x = \cos\theta$; therefore
+\begin{equation*}
+  \delta(x - x') = \frac{1}{\cpi\sqrt{1 - x^2}}
+    \bqty*{1 + 2\sum_{n=1}^{\infty} T_n(x)T_n(x')},
+\end{equation*}
+and, summing over the eigenvalues,
+\begin{equation}
+  \rho(x) = \frac{1}{\cpi\sqrt{1 - x^2}}
+    \bqty*{\mu_0 + 2\sum_{n=1}^{\infty} \mu_n T_n(x)},
+  \qquad
+  \mu_n = \frac1M\sum_i T_n(x_i) = \frac1M\tr T_n(\tilde D) .
+  \label{eq:kpm-series}
+\end{equation}
+The \emph{moments} $\mu_n$ are traces of matrix polynomials, and the
+recurrence~\eqref{eq:chebyshev-recurrence} computes their action on a
+vector with one matrix-vector product per step: starting from a vector
+$\ket{r_0}$, the vectors $\ket{r_n} = T_n(\tilde D)\ket{r_0}$ satisfy
+\begin{equation}
+  \ket{r_1} = \tilde D\ket{r_0}, \qquad
+  \ket{r_{n+1}} = 2\tilde D\ket{r_n} - \ket{r_{n-1}} .
+  \label{eq:kpm-recurrence}
+\end{equation}
+Since $T_mT_n = \tfrac12\pqty*{T_{m+n} + T_{\abs{m-n}}}$ (the product of two
+cosines), $\braket{r_n}{r_n}$ and $\braket{r_{n+1}}{r_n}$ give $\mu_{2n}$
+and $\mu_{2n+1}$, and $N$ moments cost $N/2$ products.
+
+\paragraph{The stochastic trace.} The trace of a matrix $A$ needs $M$
+products, one per basis vector, which is prohibitive. Instead, take random
+vectors $\ket{r}$ whose components are independent, with zero mean and
+unit variance (random signs $\pm1$, or complex Gaussians, as in
+chebyoxa). Then the expectation of $\mel{r}{A}{r} =
+\sum_{ij} r_i A_{ij} r_j$ is $\sum_i A_{ii} = \tr A$, because the
+expectation of $r_ir_j$ is $\delta_{ij}$. For random signs its variance is
+$2\sum_{i \ne j}A_{ij}^2$, at most $2\tr A^2$, and since $\abs{T_n} \le 1$
+on the spectrum, the error of $\mu_n$ from $R$ vectors is of order
+$1/\sqrt{RM}$. In a large system a few vectors suffice.
+
+\paragraph{Truncation and kernels.} Only a finite number $N$ of moments can
+be computed, and truncating~\eqref{eq:kpm-series} replaces each
+$\delta(x - x_i)$ by a partial cosine series: the Dirichlet kernel, with
+Gibbs oscillations that make $\rho$ negative in places. The remedy is to
+damp the moments, replacing $\mu_n$ by $g_n\mu_n$ with factors $g_n$ that
+fall smoothly from $g_0 = 1$ to zero at $n = N$. Each eigenvalue is then
+broadened into a smooth peak, the \emph{kernel}. The \emph{Jackson kernel},
+\begin{equation}
+  g_n = \frac{(N - n + 1)\cos\pqty*{\frac{\cpi n}{N + 1}}
+    + \sin\pqty*{\frac{\cpi n}{N + 1}}\cot\pqty*{\frac{\cpi}{N + 1}}}{N + 1},
+  \label{eq:jackson}
+\end{equation}
+is positive everywhere and close to a Gaussian of width
+$\sigma \approx (\cpi/N)\sqrt{1 - x^2}$; it is the usual choice for
+densities of states. The \emph{Lorentz kernel},
+$g_n = \sinh\pqty*{\lambda(1 - n/N)}/\sinh\lambda$ with $\lambda$ of a
+few units (chebyoxa uses $\lambda = 4$), gives a peak close to a
+Lorentzian of width $\lambda/N$ and is preferred for Green's functions,
+since it mimics a small imaginary part of the energy.
+\Cref{fig:kpm-kernel} shows the three on one eigenvalue. In all cases, the
+result is a smeared density of states, with a width fixed by $N$:
+$g_\eta$ of \cref{sec:smearing} with the kernel in place of the Gaussian.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.8\textwidth, height = 0.42\textwidth,
+      xmin = -1, xmax = 1, ymin = -6, ymax = 22,
+      xlabel = {$x$},
+      extra y ticks = {0}, extra y tick style = {grid = major, grid style = {slate!40}},
+      legend pos = north west, legend cell align = left,
+    ]
+      \addplot[slate, thin] table[x = x, y = plain] {data/alt_kpm_kernel.dat};
+      \addlegendentry{truncated}
+      \addplot[cerulean, thick] table[x = x, y = jackson] {data/alt_kpm_kernel.dat};
+      \addlegendentry{Jackson}
+      \addplot[broom, thick] table[x = x, y = lorentz] {data/alt_kpm_kernel.dat};
+      \addlegendentry{Lorentz, $\lambda = 4$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The density of states of a single eigenvalue $x_1 = 0.3$ from
+    $N = 64$ Chebyshev moments, $\mu_n = T_n(0.3)$: the truncated
+    series~\eqref{eq:kpm-series}, with Gibbs oscillations, and the series
+    damped by the Jackson and Lorentz kernels. Data:
+    \file{math/scripts/integration/kpm.py}.}
+  \label{fig:kpm-kernel}
+\end{figure}
+
+\paragraph{Reconstruction.} With the damped moments, $\rho$ can be
+evaluated anywhere from~\eqref{eq:kpm-series}, at a cost of $N$ terms per
+energy. At the $K$ Chebyshev points
+\begin{equation*}
+  x_k = \cos(\phi_k), \qquad \phi_k = \frac{\cpi\pqty*{k + \tfrac12}}{K},
+  \qquad k = 0, \dots, K - 1,
+\end{equation*}
+the sums $\sum_n g_n\mu_n\cos(n\phi_k)$ form a discrete cosine transform
+(of type III), and all $K$ values cost $O(K\log K)$ by the fast Fourier
+transform; chebyoxa does it this way.
+
+\subsection{The Green's function}
+
+The same moments give the whole Green's function. For $z$ off $[-1, 1]$,
+let $t = z - \sqrt{z^2 - 1}$, with the root chosen so that $\abs{t} < 1$;
+then $z = \tfrac12\pqty*{t + 1/t}$ and $\sqrt{z^2 - 1} = \tfrac12\pqty*{1/t
+- t}$. For $y = \cos\theta$, summing two geometric series,
+\begin{equation*}
+  1 + 2\sum_{n=1}^{\infty} t^n\cos(n\theta)
+  = \frac{1 - t^2}{1 - 2t\cos\theta + t^2}
+  = \frac{1 - t^2}{2t(z - y)},
+\end{equation*}
+that is,
+\begin{equation*}
+  \frac{1}{z - y} = \frac{1}{\sqrt{z^2 - 1}}
+    \bqty*{1 + 2\sum_{n=1}^{\infty} t^n T_n(y)} ,
+\end{equation*}
+and, summing over the eigenvalues, with the kernel,
+\begin{equation}
+  G(z) = \int\frac{\rho(y)}{z - y}\dl{y}
+  = \frac{1}{\sqrt{z^2 - 1}}\bqty*{g_0\mu_0 + 2\sum_{n=1}^{N-1}
+    g_n\mu_n t^n} .
+  \label{eq:kpm-green}
+\end{equation}
+As $z \to x + \ii0$ with $x = \cos\phi$, $t \to \ee^{-\ii\phi}$ and
+$\sqrt{z^2 - 1} \to \ii\sin\phi$. The imaginary part of~\eqref{eq:kpm-green}
+is then $-\cpi\rho(x)$ from~\eqref{eq:kpm-series}, as it must be, and the
+real part is
+\begin{equation*}
+  \Re G(x) = -\frac{2}{\sin\phi}\sum_{n=1}^{N-1} g_n\mu_n\sin(n\phi) .
+\end{equation*}
+No Hilbert transform is needed: the moments that give $g$ give $\Re G$,
+with the same kernel. Back in $W$, for a matrix with $n$ bands per cell,
+$g(W) = (n/a)\rho(x)$ and $G(W) = (n/a)G(x)$.
+
+\subsection{Phonons in a supercell}
+
+For phonons, $\tilde D$ is the dynamical matrix of a periodic supercell of
+$L \times L \times L$ cells, built from the force constants of
+\eqref{eq:dynmat} folded into the supercell, of dimension $M = nL^3$ and
+sparse: each row has as many nonzero entries as an atom has neighbours
+within the range of the force constants, times three. Its eigenvalues are
+exactly the bands at the $L^3$ points $\vb u_j$ of an $L^3$ grid, since
+the supercell's periodicity admits only those wavevectors. The moments
+of~\eqref{eq:kpm-series} are therefore
+$\mu_n = (nL^3)^{-1}\sum_{j,\lambda} T_n\pqty*{\tilde W_\lambda(\vb u_j)}$,
+and the kernel polynomial method on a supercell \emph{is} smearing on the
+$L^3$ grid (\cref{sec:smearing}), with the Jackson kernel as the nascent
+delta function: in $W$, a peak of width about
+$(\cpi a/N)\sqrt{1 - x^2}$. The two errors of \cref{sec:smearing} follow:
+a bias that shrinks as $N$ grows, and noise when the kernel becomes
+narrower than the spacing between the bands at neighbouring grid points.
+For each supercell there is an optimal number of moments, roughly
+proportional to $L$, beyond which additional moments do not improve the
+result; the stochastic trace adds a third, random error. The advantage of
+the method is that no diagonalization is required and no eigenvectors or
+gradients are needed: the
+cost is that of $NR/2$ products of a sparse matrix with a vector, and the
+memory that of a few vectors.
+
+\paragraph{The simple-cubic band.} \Cref{fig:kpm-sc} shows the method on
+the band $W = 6 - 2\sum_\alpha\cos(2\cpi u_\alpha)$, the matrix $6 - A$ with
+$A$ the adjacency matrix of a simple-cubic supercell of $64^3$ sites, with
+$8$ random vectors ($\num{4096}$ moments in $\qty{46}{\second}$). With
+$128$ moments the error of $g$ integrated over the band is
+$\num{7.2e-3}$, that of the tetrahedron method on a $24^3$ grid; with more,
+the kernel becomes narrower than the spacing of the $64^3$ eigenvalues and
+the density of states breaks up into noise, exactly as with a narrow
+Gaussian in \cref{fig:smearing}: the error is $\num{4.3e-2}$ with $512$
+moments and $\num{0.31}$ with $4096$.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 2 by 1, horizontal sep = 16mm},
+      width = 0.5\textwidth, height = 0.42\textwidth,
+    ]
+      \nextgroupplot[xmin = -0.5, xmax = 12.5, ymin = 0, ymax = 0.26,
+        xtick = {0, 4, 8, 12}, xlabel = {$W$}, ylabel = {$g(W)$},
+        yticklabel style = {/pgf/number format/fixed},
+        legend style = {at = {(0.5, 1.03)}, anchor = south},
+        legend columns = 2, legend cell align = left]
+        \addplot[slate!50, line width = 2.2pt] table[x = W, y = exact]
+          {data/alt_kpm_sc.dat};
+        \addlegendentry{exact}
+        \addplot[ink!35, thin] table[x = W, y = g2048] {data/alt_kpm_sc.dat};
+        \addlegendentry{$N = 2048$}
+        \addplot[broom, thin] table[x = W, y = g512] {data/alt_kpm_sc.dat};
+        \addlegendentry{$N = 512$}
+        \addplot[cerulean, thick] table[x = W, y = g128] {data/alt_kpm_sc.dat};
+        \addlegendentry{$N = 128$}
+      \nextgroupplot[xmode = log, ymode = log, xmin = 45, xmax = 6000,
+        xlabel = {moments $N$}, ylabel = {$\int\abs{\Delta g}\dl{W}$},
+        xtick = {64, 256, 1024, 4096}, xticklabels = {64, 256, 1024, 4096}]
+        \addplot[cerulean, thick, mark = *, mark size = 1.2pt]
+          table[x = n, y = L1] {data/alt_kpm_sc_err.dat};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The kernel polynomial method (Jackson kernel) on the
+    simple-cubic band, from a supercell of $64^3$ sites and $8$ random
+    vectors. Left: the density of states from $128$, $512$ and $2048$
+    moments. Right: the error of $g$ integrated over the band against the
+    number of moments. Data: \file{math/scripts/integration/kpm.py}.}
+  \label{fig:kpm-sc}
+\end{figure}
+
+\paragraph{Silicon.} For silicon the supercell's dynamical matrix is the
+inverse Fourier transform of~\eqref{eq:dynmat} restricted to the supercell,
+built from phonopy's force constants (its eigenvalues agree with phonopy's
+frequencies at the grid points to $\num{2e-11}$). The spectrum is mapped
+from $[-100, 1.06\,W_\up{max}]$, so $a \approx
+\qty{5070}{(\rad\per\pico\second)^2}$. \Cref{fig:kpm-si} measures $g$
+and $\Re G$ against the reference of this book with the metric of
+\cref{tab:plans}. On a $16^3$ supercell ($\num{24576}$ degrees of
+freedom, $4$ random vectors, $\num{2048}$ moments in $\qty{8}{\second}$)
+the best is $128$ moments, with errors of $\qty{6.9}{\percent}$ in $g$ and
+$\qty{9.0}{\percent}$ in $\Re G$; on a $32^3$ supercell ($2$ vectors,
+$\qty{56}{\second}$) the best is $256$ moments, with $\qty{3.7}{\percent}$
+and $\qty{5.0}{\percent}$. The kernel is then about
+$\qty{12}{(\rad\per\pico\second)^2}$ wide near $W = 0$ and
+$\qty{27}{(\rad\per\pico\second)^2}$ at $W = 400$, and in particular it
+blurs the Debye region at low $W$, overestimating $g$ there by
+a factor of two at $W = \qty{1.5}{(\rad\per\pico\second)^2}$ on $16^3$ by
+spreading the weight of higher modes downwards. For comparison, on a
+$12^3$ grid the tetrahedron method is at $\qty{5.4}{\percent}$ and
+$\qty{6.8}{\percent}$, and the library at $\qty{0.59}{\percent}$ and
+$\qty{0.65}{\percent}$.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 2 by 1, horizontal sep = 18mm},
+      width = 0.48\textwidth, height = 0.44\textwidth,
+    ]
+      \nextgroupplot[xmode = log, ymode = log, xmin = 45, xmax = 2900,
+        ymin = 3e-3, ymax = 1,
+        xtick = {64, 256, 1024}, xticklabels = {64, 256, 1024},
+        xlabel = {moments $N$}, ylabel = {relative $L^2$ error},
+        legend style = {at = {(0.5, 1.03)}, anchor = south},
+        legend columns = 2, legend cell align = left]
+        \addplot[broom, thick, mark = *, mark size = 1.1pt]
+          table[x = n, y = g16] {data/alt_kpm_si_err.dat};
+        \addlegendentry{$g$, $16^3$}
+        \addplot[broom, thick, dashed, mark = o, mark size = 1.1pt]
+          table[x = n, y = reg16] {data/alt_kpm_si_err.dat};
+        \addlegendentry{$\Re G$, $16^3$}
+        \addplot[cerulean, thick, mark = *, mark size = 1.1pt]
+          table[x = n, y = g32] {data/alt_kpm_si_err.dat};
+        \addlegendentry{$g$, $32^3$}
+        \addplot[cerulean, thick, dashed, mark = o, mark size = 1.1pt]
+          table[x = n, y = reg32] {data/alt_kpm_si_err.dat};
+        \addlegendentry{$\Re G$, $32^3$}
+        \addplot[slate, thin, densely dotted, domain = 45:2900] {0.054};
+        \addplot[ink, thin, densely dotted, domain = 45:2900] {0.0059};
+        \node[slate, anchor = north west, font = \footnotesize]
+          at (axis cs:48, 0.054) {tetrahedra, $12^3$};
+        \node[ink, anchor = south east, font = \footnotesize]
+          at (axis cs:2800, 0.0059) {library, $12^3$};
+      \nextgroupplot[xmin = 0, xmax = 9600, ymin = 0, ymax = 3.2,
+        xlabel = {$W$ (\unit{(\rad\per\pico\second)^2})},
+        ylabel = {$10^3\,g(W)$ (\unit{(\rad\per\pico\second)^{-2}})},
+        xtick = {0, 3000, 6000, 9000}, scaled x ticks = false,
+        xticklabel style = {/pgf/number format/fixed,
+          /pgf/number format/1000 sep = {}},
+        legend style = {at = {(0.5, 1.03)}, anchor = south},
+        legend columns = 2, legend cell align = left]
+        \addplot[slate!50, line width = 2.2pt] table[x = W,
+          y expr = 1000*\thisrow{g_ref}] {data/alt_kpm_si.dat};
+        \addlegendentry{reference}
+        \addplot[cerulean, thin] table[x = W, y expr = 1000*\thisrow{g32}]
+          {data/alt_kpm_si.dat};
+        \addlegendentry{$32^3$, $N = 256$}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The kernel polynomial method on silicon. Left: relative $L^2$
+    errors of $g$ and $\Re G$ for $W > \qty{30}{(\rad\per\pico\second)^2}$
+    against the $64^3$ tetrahedron reference, as in \cref{tab:plans}, on
+    supercells of $16^3$ and $32^3$ cells, against the number of moments;
+    the dotted lines are the tetrahedron method and the library on a
+    $12^3$ grid. Right: the density of states at the best setting on
+    $32^3$. Data: \file{math/scripts/integration/kpm.py}.}
+  \label{fig:kpm-si}
+\end{figure}
+
+\paragraph{Assessment.} For a perfect crystal the kernel polynomial method
+is a form of smearing, and it has the accuracy of smearing: a supercell of
+$32^3$ cells, $19$ times as many as the $12^3$ grid, gives errors six
+times those of the library on the $12^3$ grid, and the number of moments
+must be tuned to the supercell. Its strengths, however, lie elsewhere. It
+needs
+neither wavevectors nor eigenvectors, only a sparse matrix and products
+with it, at a cost linear in the size of the system; and that matrix need
+not be periodic. Isotopic disorder, vacancies, dislocations, alloys and
+amorphous materials, which have no bands to interpolate, are treated as
+easily as the perfect crystal, and the same moments give the local densities of states
+(with $\ket{r_0}$ on one atom) and the real part of the Green's function.
+For such systems it is the appropriate tool, and the library is not.
+
+\begin{incode}
+  The library has no kernel polynomial method. chebyoxa~\cite{chebyoxa}
+  implements it in Python for spin Hamiltonians, on the operators of NetKet
+  (complex Gaussian vectors, deflation of known eigenstates,
+  the Jackson and Lorentz kernels, reconstruction by the discrete cosine
+  transform, thermodynamic quantities from the moments). The figures of
+  this section come from a short NumPy implementation in
+  \file{math/scripts/integration/kpm.py}, with the supercell dynamical matrix
+  of silicon built from \code{FourierDynamicalMatrix} of
+  \file{examples/phonopy\_silicon\_low\_frequency\_demo.py}.
+\end{incode}

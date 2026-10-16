@@ -1,0 +1,8 @@
+# Si 12^3 Green's path, max_depth 3; plan 0 per-band, 1 pairs (numerical
+# plan), 2 pairs from symmetry, 3 pairs + Gamma block (radius 2);
+# relative L2 errors against the 64^3 tetrahedron reference for W > 30
+plan err_g err_reg seconds
+0 0.01098472373 0.01715097691 111.620183
+1 0.006087245019 0.006771804744 62.46637989
+2 0.008776825683 0.01157418583 50.63004959
+3 0.00594383149 0.006541940301 91.15176998

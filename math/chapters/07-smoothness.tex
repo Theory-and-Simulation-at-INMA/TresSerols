@@ -1,0 +1,349 @@
+\chapter{Loss of smoothness}
+\label{ch:smoothness}
+
+The $O(h^4)$ accuracy of the tricubic model rests on one assumption: that
+the function being interpolated has bounded fourth derivatives in each
+cube. The dynamical matrix $D(\vb u)$ is analytic (\cref{thm:dynmat}), but
+its eigenvalues, sorted by value, are not always even differentiable. This
+chapter catalogues the ways in which they fail, estimates the loss of
+accuracy each causes, and sets out the remedies, which \cref{part:phonons} develops.
+There are four cases: the choice of variable ($\omega$ or $W$), points and
+lines where two bands touch, crossings of bands sorted by value, and the
+three acoustic bands at $\GP$.
+
+\section{The choice of \texorpdfstring{$W$}{W} rather than \texorpdfstring{$\omega$}{omega}}
+\label{sec:why-w}
+
+The library interpolates $W = \omega^2$. Near $\GP$, an acoustic band
+behaves as
+\begin{equation}
+  W_\lambda(\vb q) \approx c_\lambda(\hat{\vb q})^2\abs{\vb q}^2,
+  \qquad
+  \omega_\lambda(\vb q) \approx c_\lambda(\hat{\vb q})\abs{\vb q},
+  \label{eq:acoustic-near-gamma}
+\end{equation}
+with a sound velocity $c_\lambda$ that depends on the direction
+$\hat{\vb q} = \vb q/\abs{\vb q}$. Both are \emph{homogeneous functions}
+of $\vb q$: scaling $\vb q$ by $t > 0$ multiplies $W$ by $t^2$ and
+$\omega$ by $t$. Homogeneity of degree $p$ has a direct consequence for
+smoothness at the origin: the $k$-th derivatives are homogeneous of degree
+$p - k$, so they are bounded near $\vb q = 0$ only if $k \le p$, and
+continuous there only if $k < p$ or the function is a polynomial.
+\begin{itemize}
+  \item $\omega$, of degree 1, is continuous, but its gradient
+    $\nabla\omega$ has degree $0$: it takes a different value in every
+    direction and has no limit at $\GP$. The graph of $\omega$ is a
+    \emph{cone}.
+  \item $W$, of degree 2, has a gradient of degree 1, which tends to zero:
+    $W$ is continuously differentiable, with a minimum at $\GP$. Its second
+    derivatives are bounded but direction-dependent, unless $c_\lambda$ is
+    constant.
+\end{itemize}
+The chain of \cref{ex:chain} shows the difference in one dimension
+(\cref{fig:chain}): $\omega$ has a corner, $W$ a parabola.
+
+Interpolation error follows smoothness. A Hermite interpolant of a
+function with a corner inside the cube has an error of $O(h)$ times the
+jump of the slope there; that of a $C^1$ function with bounded second
+derivatives, an error of $O(h^2)$. The first panel of \cref{fig:smooth-path} shows the
+consequence for silicon on a $12^3$ grid: within the cubes next to $\GP$,
+the tricubic model of $\omega$ has errors of up to
+$\qty{1.4}{\rad\per\pico\second}$, the model of $W$ of $\num{0.17}$, eight
+times smaller. Away from $\GP$ the two variables are equally suitable
+(where $W$ is smooth and positive, so is $\omega = \sqrt W$).
+
+Two further reasons favour $W$. It is the eigenvalue of the
+analytic matrix $D$, and so inherits whatever smoothness the eigenvalue
+problem allows, while $\omega = \sqrt{W}$ adds a branch point of its own
+at $W = 0$. And it is defined, and smooth, for unstable crystals with
+$W < 0$, where $\omega$ is imaginary.
+
+\section{Smoothness of eigenvalues}
+\label{sec:eigenvalue-smoothness}
+
+\begin{theorem}{Simple eigenvalues are analytic}{simple-analytic}
+  If $D(\vb u)$ is analytic and $W_0$ is a simple eigenvalue of
+  $D(\vb u_0)$, then near $\vb u_0$ there is exactly one eigenvalue
+  $W(\vb u)$ close to $W_0$, and it is an analytic function of $\vb u$.
+\end{theorem}
+\begin{proof}
+  The characteristic polynomial $p(W, \vb u) = \det\pqty*{W - D(\vb u)}$
+  is analytic in both arguments. A simple root has
+  $\partial p/\partial W \ne 0$ at $(W_0, \vb u_0)$, and the implicit
+  function theorem gives a unique analytic solution $W(\vb u)$ of $p = 0$
+  near $\vb u_0$.
+\end{proof}
+
+The difficulties are therefore confined to \emph{degeneracies}, where two
+or more eigenvalues coincide. The simplest case illustrates their nature. A
+Hermitian $2 \times 2$ matrix can be written
+\begin{equation}
+  H = \begin{pmatrix} a + b & c \\ \bar c & a - b \end{pmatrix},
+  \qquad
+  W_\pm = a \pm \sqrt{b^2 + \abs{c}^2},
+  \label{eq:2x2}
+\end{equation}
+with real $a$, $b$ and complex $c$. If $a$, $b$, $c$ are smooth functions
+of $\vb u$, so is the average $a$ of the eigenvalues, but their splitting
+$\sqrt{b^2 + \abs{c}^2}$ is the length of the vector
+$(b, \Re c, \Im c)$, which has a cone wherever that vector vanishes. The
+eigenvalues touch with a conical singularity, the same defect as $\omega$
+at $\GP$.
+
+\paragraph{Codimension of degeneracies.} For the two eigenvalues to coincide,
+three real functions must vanish at once: $b$, $\Re c$ and $\Im c$. In
+three dimensions, three equations in three unknowns have isolated
+solutions, so generic touchings are \emph{points} (the
+\emph{von Neumann--Wigner} rule). If $D$ can be made real, $\Im c = 0$
+identically and only two conditions remain: touchings form \emph{lines}.
+This is the case for phonons in crystals with a centre of inversion, such
+as silicon: time-reversal symmetry gives $D(-\vb q) = \overline{D(\vb q)}$,
+inversion gives $D(-\vb q) = P D(\vb q) P\hc$ for a unitary $P$ that
+permutes the atoms, and the combination is an antiunitary symmetry of each
+$D(\vb q)$ that allows a real basis. Finally, the symmetry of the crystal
+can force degeneracies on whole lines or planes of the zone, regardless of
+these counts: the two transverse acoustic bands of silicon along $\GP$--X
+and $\GP$--L (\cref{fig:si-dispersion}) are an example. How the splitting grows away from such a
+\emph{symmetry-enforced} degeneracy depends on the symmetry of the line. In
+silicon, around the threefold $\GP$--L lines it grows linearly with the
+distance, and the two bands form a cone in the transverse plane; around the
+fourfold $\GP$--X lines a linear term is forbidden by symmetry and it grows
+quadratically, with a coefficient that depends on the transverse direction:
+the bands are then continuously differentiable but, like the acoustic bands
+at $\GP$ (\cref{sec:acoustic-gamma}), not twice.
+
+\begin{figure}[p]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 1 by 2, vertical sep = 16mm,
+        xticklabels at = edge bottom},
+      width = 0.9\textwidth, height = 0.36\textwidth,
+      xmin = 0, xmax = 0.6915663104, ymode = log, ymin = 1e-4, ymax = 5,
+      xtick = {0, 0.182942485, 0.2744137275, 0.3390936634, 0.5331334709, 0.6915663104},
+      xticklabels = {$\GP$, X, W, K, $\GP$, L},
+      xmajorgrids, major grid style = {slate!30},
+      ylabel = {error in $\omega$ (\unit{\rad\per\pico\second})},
+      ytick = {1e-4, 1e-3, 1e-2, 1e-1, 1},
+      title style = {at = {(0, 1)}, anchor = south west},
+      legend style = {at = {(1, 1.03)}, anchor = south east},
+      legend columns = 2, legend cell align = left,
+    ]
+      \nextgroupplot[title = {model built from $W$}]
+        \addplot[cerulean, thick] table[x = s, y expr = {max(1e-5,
+          max(\thisrow{errW1}, \thisrow{errW2}, \thisrow{errW3}))}]
+          {data/smooth_path.dat};
+        \addlegendentry{acoustic bands}
+        \addplot[broom, thick] table[x = s, y expr = {max(1e-5,
+          max(\thisrow{errW4}, \thisrow{errW5}, \thisrow{errW6}))}]
+          {data/smooth_path.dat};
+        \addlegendentry{optical bands}
+      \nextgroupplot[title = {model built from $\omega$}]
+        \addplot[cerulean, thick] table[x = s, y expr = {max(1e-5,
+          max(\thisrow{erro1}, \thisrow{erro2}, \thisrow{erro3}))}]
+          {data/smooth_path.dat};
+        \addplot[broom, thick] table[x = s, y expr = {max(1e-5,
+          max(\thisrow{erro4}, \thisrow{erro5}, \thisrow{erro6}))}]
+          {data/smooth_path.dat};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Errors of the tricubic model of the six bands of silicon, sorted
+    by value, on a $\GP$-centred $12^3$ grid, along the path of
+    \cref{fig:si-dispersion}; the largest error among the acoustic and
+    among the optical bands at each point. The errors vanish at the nodes
+    the path passes through. Top: the model of $W$, the library's choice.
+    Bottom: the model of $\omega$, much worse in the cubes next to $\GP$.
+    Elsewhere both suffer equally where bands touch or cross (along
+    $\GP$--X, near X, and along K--$\GP$), with errors of
+    $\qtyrange{0.1}{2}{\rad\per\pico\second}$ against
+    $10^{-3}$ to $10^{-2}$ where the bands are smooth. Data:
+    \file{math/scripts/interpolation/smoothness.py}.}
+  \label{fig:smooth-path}
+\end{figure}
+
+\section{Crossings}
+\label{sec:crossings}
+
+Sorting by value introduces an additional defect. When two branches of
+different
+symmetry cross, along a line or a plane where symmetry keeps them from
+mixing, the eigenvalues of $D$ are perfectly smooth \emph{as branches}, but
+the sorted bands exchange them at the crossing: the lower band follows one
+branch up to the crossing and the other after it. It has a kink, a jump in
+its gradient, along the whole crossing surface. In two dimensions this
+occurs for graphene's out-of-plane bands, which cross the in-plane ones
+along whole lines (\cref{ch:low-dimensional}).
+
+The resulting error in the integrals can be estimated. A cube that the
+crossing surface passes through has an interpolation error $O(h)$ instead
+of
+$O(h^4)$, since its corner data come from two different branches. The
+fraction of cubes that the surface passes through is $O(h)$: a surface
+meets $O(h^{-2})$ of the $O(h^{-3})$ cubes. So a quantity integrated over
+the whole zone, such as $N$, has an error of $O(h)\cdot O(h) = O(h^2)$. The
+kink reduces the accuracy to that of the tetrahedron method.
+
+\Cref{fig:smooth-crossing} shows the same effect in one dimension, with
+two bands $1 - \cos(2\cpi u)$ and $1.3 + \tfrac12\cos(2\cpi u)$ that cross
+twice per period. The cubic Hermite interpolant of a smooth band converges
+as $h^4$ in the maximum and in the mean. For the lower sorted band, the
+maximum error, set by the interval that contains a crossing, falls only as
+$h$, and erratically, depending on where the crossing falls within its
+interval; the mean error falls as $h^2$ (in one dimension the fraction of
+affected intervals is $O(h)$, as for surfaces in three).
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[
+      width = 0.72\textwidth, height = 0.46\textwidth,
+      xmin = 7, xmax = 140, ymin = 1e-9, ymax = 1,
+      xtick = {8, 16, 32, 64, 128}, xticklabels = {8, 16, 32, 64, 128},
+      xlabel = {number of nodes $n$}, ylabel = {error},
+      legend pos = outer north east, legend cell align = left,
+    ]
+      \addplot[cerulean, thick, mark = *, mark size = 1.2pt]
+        table[x = n, y = smooth_max] {data/smooth_crossing.dat};
+      \addlegendentry{smooth band, max}
+      \addplot[cerulean, thick, dashed, mark = o, mark size = 1.2pt]
+        table[x = n, y = smooth_mean] {data/smooth_crossing.dat};
+      \addlegendentry{smooth band, mean}
+      \addplot[broom, thick, mark = square*, mark size = 1.2pt]
+        table[x = n, y = kink_max] {data/smooth_crossing.dat};
+      \addlegendentry{sorted band, max}
+      \addplot[broom, thick, dashed, mark = square, mark size = 1.2pt]
+        table[x = n, y = kink_mean] {data/smooth_crossing.dat};
+      \addlegendentry{sorted band, mean}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{Cubic Hermite interpolation of a smooth band and of the lower of
+    two crossing bands sorted by value. The kinks at the crossings reduce
+    the maximum error to first order and the mean error to second. Data:
+    \file{math/scripts/interpolation/smoothness.py}.}
+  \label{fig:smooth-crossing}
+\end{figure}
+
+\begin{decision}[: no relabelling of the bands]
+  An alternative would be to undo the sorting: follow each branch through
+  the crossings by comparing eigenvectors at neighbouring nodes, and give
+  the library smooth branches instead of sorted bands. This works for
+  well-separated crossings, but it fails for a cone, where no relabelling
+  makes the bands smooth, and it is unreliable where branches cross at
+  small angles or near near-degeneracies. The library instead treats
+  the two bands of a crossing or touching \emph{together}, through a
+  quantity that is smooth in both situations (\cref{sec:smoothness-remedies}).
+\end{decision}
+
+\section{The acoustic bands at \texorpdfstring{$\GP$}{Gamma}}
+\label{sec:acoustic-gamma}
+
+At $\GP$ the three acoustic bands are degenerate, all equal to zero
+(\cref{thm:dynmat}(d)). Near $\GP$ they are the eigenvalues of a $3\times3$
+matrix that is quadratic in $\vb q$ to leading order: in the continuum
+limit it is the \emph{Christoffel matrix} of elasticity, built from the
+elastic constants and $\vb q$. Its eigenvalues are homogeneous of degree 2,
+as in~\eqref{eq:acoustic-near-gamma}, but the factors $c_\lambda(\hat{\vb
+q})^2$ are the eigenvalues of a direction-dependent $3\times3$ matrix,
+not polynomials in $\hat{\vb q}$. Each band is therefore $C^1$ but not
+$C^2$ at $\GP$: the second derivatives along a line through $\GP$ depend on
+its direction.
+
+\Cref{fig:smooth-gamma} shows $W_\lambda/\abs{\vb q}^2$ for the three
+acoustic bands of silicon on a small sphere around $\GP$, along a great
+circle through $[001]$, $[110]$ and $[00\bar1]$. The lower transverse band
+varies by $\qty{29}{\percent}$ with the direction, the longitudinal one by
+$\qty{7}{\percent}$, and the two transverse bands touch along $[001]$ and
+along $[111]$ (at $\num{54.7}$ degrees from $[001]$), the fourfold and
+threefold axes, where symmetry makes them degenerate. Their sum is constant
+to five digits. The sum is the
+trace of the $3\times3$ block, a quadratic form in $\vb q$ and so a
+polynomial, smooth at $\GP$; in a cubic crystal, a quadratic form invariant
+under the cubic group is a multiple of $\abs{\vb q}^2$.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.72\textwidth, height = 0.44\textwidth,
+      xmin = 0, xmax = 180, ymin = 0, ymax = 37,
+      xtick = {0, 45, 90, 135, 180},
+      xticklabels = {$[001]$, , $[110]$, , $[00\bar1]$},
+      xlabel = {direction of $\vb q$},
+      ylabel = {$W_\lambda / \abs{\vb q}^2$ (\num{e4}\,\unit{(\rad\per\pico\second)^2\angstrom^2})},
+      legend pos = outer north east, legend cell align = left,
+    ]
+      \addplot[cerulean, thick] table[x = theta, y expr = \thisrow{a1}/1e4]
+        {data/smooth_gamma.dat};
+      \addlegendentry{TA$_1$}
+      \addplot[cerulean, thick, dashed] table[x = theta, y expr = \thisrow{a2}/1e4]
+        {data/smooth_gamma.dat};
+      \addlegendentry{TA$_2$}
+      \addplot[broom, thick] table[x = theta, y expr = \thisrow{a3}/1e4]
+        {data/smooth_gamma.dat};
+      \addlegendentry{LA}
+      \addplot[slate, thick, densely dotted] table[x = theta, y expr = \thisrow{sum}/1e4]
+        {data/smooth_gamma.dat};
+      \addlegendentry{sum}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The acoustic bands of silicon near $\GP$, at
+    $\abs{\vb q} = \qty{0.002}{\per\angstrom}$, divided by $\abs{\vb q}^2$, as
+    the direction of $\vb q$ turns from $[001]$ through $[110]$ to
+    $[00\bar1]$. Each band depends on the direction in a way no polynomial
+    can follow; their sum, the trace of the acoustic block, does not depend on
+    it. Data: \file{math/scripts/interpolation/smoothness.py}.}
+  \label{fig:smooth-gamma}
+\end{figure}
+
+Moreover, the isosurfaces of the acoustic bands near $\GP$ are smaller
+than the grid step at low frequency (\cref{sec:small-isosurfaces}), so
+even an exact interpolant of the node values would have too little
+information there, as the tetrahedron method showed
+(\cref{sec:tetra-small}).
+
+In two-dimensional materials the out-of-plane acoustic band (the
+\emph{flexural} band) introduces a further complication: it starts as
+$W \propto
+\abs{\vb q}^4$, much flatter than the in-plane bands, and it crosses them
+(\cref{ch:low-dimensional}).
+
+\section{Remedies}
+\label{sec:smoothness-remedies}
+
+All the failures above share a structure: some bands are not smooth, but
+the matrix they come from is, and so is every quantity that does not
+depend on how the eigenvalues of a group of bands are distinguished. The library
+exploits this in three ways.
+\begin{description}
+  \item[Pairs.] Where two bands touch or cross, and only there, the
+    library interpolates the $2\times2$ block of $D$ in the subspace of the
+    two bands, written as in~\eqref{eq:2x2} as an average and a vector,
+    each smooth. The density of states and the Green's function of the
+    pair are rewritten in terms of $\det(W - H_\up{eff})$, a smooth
+    function, without ever separating the two bands (\cref{ch:pairs}).
+  \item[Symmetry.] Which pairs touch, and where, is partly decided by the
+    symmetry of the crystal, which the library uses to detect contacts the
+    grid alone would miss (\cref{ch:symmetry}).
+  \item[The acoustic block.] Around $\GP$, the three acoustic bands are
+    treated together through their $3\times3$ block, with a model that
+    incorporates their homogeneous form and an integration in radial
+    coordinates
+    that resolves isosurfaces smaller than the grid step (\cref{ch:gamma}).
+\end{description}
+For silicon on the $12^3$ grid of \cref{fig:si-preview}, the library's plan
+is as follows: the acoustic block in the $216$ cubes around $\GP$; the
+pair of the two transverse acoustic bands in $1248$ cubes ($72\%$), the
+pairs of optical bands in up to half of the cubes; and the remaining
+cubes, and places where three bands meet away from $\GP$, band by band.
+\Cref{part:phonons} explains each of these treatments. They all build on
+the per-band machinery of \cref{part:engine}, which integrates one
+smooth tricubic model exactly and is the subject of the next six chapters.
+
+\begin{incode}
+  The per-cube plan is made in \file{src/tres\_serols/phonons.py} and
+  \file{cpp/src/phonons.cpp}; \code{plan.summary()} on the result of
+  \code{phonon\_greens} or \code{phonon\_dos} prints it. Pairs are
+  documented in \file{src/tres\_serols/pairs.py} and
+  \file{docs/change\_of\_basis.md}, the acoustic block in
+  \file{src/tres\_serols/acoustic.py}.
+\end{incode}

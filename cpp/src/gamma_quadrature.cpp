@@ -1,0 +1,1539 @@
+#include "gamma_quadrature.hpp"
+
+#include "block3_quadrature.hpp"
+#include "line_tools.hpp"
+#include "phase_line.hpp"
+
+#include <Eigen/Eigenvalues>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+namespace tres_serols
+{
+
+namespace
+{
+
+using line::C;
+using line::GL6_W;
+using line::GL6_X;
+using Poly = std::vector<double>; // ascending powers
+
+constexpr int MAX_P_DEGREE = POLY_ROOTS_MAX_DEGREE;
+
+// 16-point Gauss-Legendre nodes and weights on [0, 1].
+constexpr double GL16_X[16] = {
+    0.0052995325041750, 0.0277124884633837, 0.0671843988060841,
+    0.1222977958224985, 0.1910618777986781, 0.2709916111713863,
+    0.3591982246103705, 0.4524937450811813, 0.5475062549188188,
+    0.6408017753896295, 0.7290083888286137, 0.8089381222013219,
+    0.8777022041775016, 0.9328156011939159, 0.9722875115366163,
+    0.9947004674958250};
+constexpr double GL16_W[16] = {
+    0.0135762297058770, 0.0311267619693239, 0.0475792558412464,
+    0.0623144856277669, 0.0747979944082884, 0.0845782596975013,
+    0.0913017075224618, 0.0947253052275343, 0.0947253052275343,
+    0.0913017075224618, 0.0845782596975013, 0.0747979944082884,
+    0.0623144856277669, 0.0475792558412464, 0.0311267619693239,
+    0.0135762297058770};
+
+void add_product(const Poly& a, const Poly& b, double f, Poly& out)
+{
+    if (out.size() < a.size() + b.size() - 1)
+        out.resize(a.size() + b.size() - 1, 0.0);
+    for (std::size_t i = 0; i < a.size(); ++i)
+        for (std::size_t j = 0; j < b.size(); ++j)
+            out[i + j] += f * a[i] * b[j];
+}
+
+void add_scaled(const Poly& a, double f, Poly& out)
+{
+    if (out.size() < a.size())
+        out.resize(a.size(), 0.0);
+    for (std::size_t i = 0; i < a.size(); ++i)
+        out[i] += f * a[i];
+}
+
+// p(x0 + h t) as a polynomial in t.
+Poly affine_substitute(const Poly& p, double x0, double h)
+{
+    const int n = static_cast<int>(p.size()) - 1;
+    Poly out(p.size(), 0.0);
+    // Horner in polynomial arithmetic: out = (...(p_n (x0 + h t) + p_{n-1}) (x0 + h t) + ...)
+    Poly acc{p[n]};
+    for (int i = n - 1; i >= 0; --i) {
+        Poly next(acc.size() + 1, 0.0);
+        for (std::size_t k = 0; k < acc.size(); ++k) {
+            next[k] += acc[k] * x0;
+            next[k + 1] += acc[k] * h;
+        }
+        next[0] += p[i];
+        acc.swap(next);
+    }
+    for (std::size_t k = 0; k < out.size() && k < acc.size(); ++k)
+        out[k] = acc[k];
+    return out;
+}
+
+double eval_real(const Poly& a, double t)
+{
+    double r = 0.0;
+    for (int i = static_cast<int>(a.size()) - 1; i >= 0; --i)
+        r = r * t + a[i];
+    return r;
+}
+
+C eval_complex(const Poly& a, C z)
+{
+    C r = 0.0;
+    for (int i = static_cast<int>(a.size()) - 1; i >= 0; --i)
+        r = r * z + a[i];
+    return r;
+}
+
+// Invariants of H along a line: c1 = Tr H, c2 = principal 2x2 minors, c3 = det H.
+struct Invariants
+{
+    Poly c1, c2, c3;
+};
+
+Invariants invariants(const std::array<Poly, BLOCK3_COMPONENTS>& h)
+{
+    const Poly &a = h[0], &b = h[1], &c = h[2];
+    const Poly &x1 = h[3], &y1 = h[4], &x2 = h[5], &y2 = h[6],
+               &x3 = h[7], &y3 = h[8];
+    Invariants L;
+    add_scaled(a, 1.0, L.c1);
+    add_scaled(b, 1.0, L.c1);
+    add_scaled(c, 1.0, L.c1);
+    Poly n12, n13, n23;
+    add_product(x1, x1, 1.0, n12);
+    add_product(y1, y1, 1.0, n12);
+    add_product(x2, x2, 1.0, n13);
+    add_product(y2, y2, 1.0, n13);
+    add_product(x3, x3, 1.0, n23);
+    add_product(y3, y3, 1.0, n23);
+    add_product(a, b, 1.0, L.c2);
+    add_product(a, c, 1.0, L.c2);
+    add_product(b, c, 1.0, L.c2);
+    add_scaled(n12, -1.0, L.c2);
+    add_scaled(n13, -1.0, L.c2);
+    add_scaled(n23, -1.0, L.c2);
+    Poly ab, re, im;
+    add_product(a, b, 1.0, ab);
+    add_product(x1, x3, 1.0, re);
+    add_product(y1, y3, -1.0, re);
+    add_product(x1, y3, 1.0, im);
+    add_product(y1, x3, 1.0, im);
+    add_product(ab, c, 1.0, L.c3);
+    add_product(re, x2, 2.0, L.c3);
+    add_product(im, y2, 2.0, L.c3);
+    add_product(n23, a, -1.0, L.c3);
+    add_product(n13, b, -1.0, L.c3);
+    add_product(n12, c, -1.0, L.c3);
+    return L;
+}
+
+// P = W^3 - W^2 c1 + W c2 - c3, P_W = 3W^2 - 2W c1 + c2, Q2 = P_WW/2 = 3W - c1.
+void characteristic(const Invariants& L, double W, Poly& P, Poly& PW,
+                    Poly& Q2)
+{
+    P.assign(std::max({L.c1.size(), L.c2.size(), L.c3.size(),
+                       std::size_t(1)}),
+             0.0);
+    for (std::size_t i = 0; i < L.c3.size(); ++i)
+        P[i] -= L.c3[i];
+    for (std::size_t i = 0; i < L.c2.size(); ++i)
+        P[i] += W * L.c2[i];
+    for (std::size_t i = 0; i < L.c1.size(); ++i)
+        P[i] -= W * W * L.c1[i];
+    P[0] += W * W * W;
+    PW.assign(std::max({L.c1.size(), L.c2.size(), std::size_t(1)}),
+              0.0);
+    for (std::size_t i = 0; i < L.c2.size(); ++i)
+        PW[i] += L.c2[i];
+    for (std::size_t i = 0; i < L.c1.size(); ++i)
+        PW[i] -= 2.0 * W * L.c1[i];
+    PW[0] += 3.0 * W * W;
+    Q2.assign(std::max(L.c1.size(), std::size_t(1)), 0.0);
+    for (std::size_t i = 0; i < L.c1.size(); ++i)
+        Q2[i] -= L.c1[i];
+    Q2[0] += 3.0 * W;
+}
+
+struct RootCache
+{
+    C z[MAX_P_DEGREE];
+    int n = 0;
+};
+
+int roots_of(const Poly& P, RootCache& cache)
+{
+    const int deg = static_cast<int>(P.size()) - 1;
+    cache.n = poly_roots(P.data(), deg, cache.z, 1e-13, cache.n);
+    return cache.n;
+}
+
+// Real roots of P strictly inside (0, 1), appended as x0 + h t.
+void interior_real_roots(const Poly& P, double x0, double h,
+                         RootCache& cache, std::vector<double>& out)
+{
+    const int n = roots_of(P, cache);
+    for (int i = 0; i < n; ++i)
+        if (line::is_real(cache.z[i]) &&
+            cache.z[i].real() > line::INTERVAL_EPS &&
+            cache.z[i].real() < 1.0 - line::INTERVAL_EPS)
+            out.push_back(x0 + h * cache.z[i].real());
+}
+
+// The model's nine components along the line x(s) = base + s * dir (index
+// units), as polynomials in s. Every direction component is 0 or +-1 except
+// possibly the ray direction, so the monomials are expanded in general.
+std::array<Poly, BLOCK3_COMPONENTS> model_on_line(const GammaModel& m,
+                                                  const double base[3],
+                                                  const double dir[3])
+{
+    const int D = m.degree;
+    // (base_a + s dir_a)^i as polynomials in s, i = 0..D
+    std::array<std::vector<Poly>, 3> pw;
+    for (int a = 0; a < 3; ++a) {
+        pw[a].resize(D + 1);
+        pw[a][0] = {1.0};
+        for (int i = 1; i <= D; ++i) {
+            pw[a][i].assign(i + 1, 0.0);
+            for (int k = 0; k < i; ++k) {
+                pw[a][i][k] += pw[a][i - 1][k] * base[a];
+                pw[a][i][k + 1] += pw[a][i - 1][k] * dir[a];
+            }
+        }
+    }
+    std::array<Poly, BLOCK3_COMPONENTS> out;
+    for (auto& p : out)
+        p.assign(D + 1, 0.0);
+    const int n1 = D + 1;
+    Poly ij;
+    for (int i = 0; i <= D; ++i)
+        for (int j = 0; i + j <= D; ++j) {
+            ij.assign(i + j + 1, 0.0);
+            add_product(pw[0][i], pw[1][j], 1.0, ij);
+            for (int k = 0; i + j + k <= D; ++k) {
+                if (i + j + k < 2)
+                    continue;
+                for (int c = 0; c < BLOCK3_COMPONENTS; ++c) {
+                    const double coef =
+                        m.coeffs[((static_cast<std::size_t>(c) * n1 +
+                                   i) *
+                                      n1 +
+                                  j) *
+                                     n1 +
+                                 k];
+                    if (coef == 0.0)
+                        continue;
+                    for (std::size_t p = 0; p < ij.size(); ++p)
+                        for (std::size_t q = 0; q < pw[2][k].size();
+                             ++q)
+                            out[c][p + q] += coef * ij[p] * pw[2][k][q];
+                }
+            }
+        }
+    return out;
+}
+
+// PV int_0^1 Np/Pp dt on a panel, given the n roots z of Pp.
+// The poles near the panel (roots within
+// distance 1 of [0, 1]) are integrated in closed form, r_i ln((z_i - 1)/z_i)
+// with residues r_i = Np(z_i) / P'(z_i); the rest, Np/Pp minus those pole
+// terms, is smooth on the panel (its singularities are >= 1 away) and is
+// integrated by 16-point Gauss-Legendre. No polynomial division, so a root
+// pushed far away by trimming negligible leading coefficients is harmless.
+double panel_pv_integral(const Poly& Pp, const Poly& Np, const C* z,
+                         int n)
+{
+    C zz[MAX_P_DEGREE], res[MAX_P_DEGREE];
+    std::copy(z, z + n, zz);
+    for (int i = 0; i < n; ++i) // separate exactly coincident roots
+        for (int j = 0; j < i; ++j)
+            if (std::abs(zz[i] - zz[j]) <
+                1e-12 * (1.0 + std::abs(zz[i]))) {
+                const C d = 1e-8 * (1.0 + std::abs(zz[i]));
+                zz[i] += d;
+                zz[j] -= d;
+            }
+    const double lead = n > 0 ? Pp[n] : 0.0;
+    int near[MAX_P_DEGREE], n_near = 0;
+    C sum = 0.0;
+    for (int i = 0; i < n; ++i) {
+        const double x = std::clamp(zz[i].real(), 0.0, 1.0);
+        if (std::abs(zz[i] - x) >= 1.0)
+            continue;
+        C prod = lead; // P'(z_i) = lead * prod_{j != i} (z_i - z_j)
+        for (int j = 0; j < n; ++j)
+            if (j != i)
+                prod *= zz[i] - zz[j];
+        if (std::abs(prod) < 1e-300)
+            prod = 1e-300;
+        res[i] = eval_complex(Np, zz[i]) / prod;
+        C zl = zz[i], zh = zz[i] - 1.0;
+        if (std::abs(zl) < 1e-14)
+            zl = 1e-14;
+        if (std::abs(zh) < 1e-14)
+            zh = 1e-14;
+        sum += res[i] * std::log(zh / zl);
+        near[n_near++] = i;
+    }
+    double smooth = 0.0;
+    for (int g = 0; g < 16; ++g) {
+        const double t = GL16_X[g];
+        double f = eval_real(Np, t) / eval_real(Pp, t);
+        for (int k = 0; k < n_near; ++k)
+            f -= (res[near[k]] / (t - zz[near[k]])).real();
+        smooth += GL16_W[g] * f;
+    }
+    return sum.real() + smooth;
+}
+
+// One panel rho in [a, a + h] of a ray: N, Re G and g from the panel's
+// Pp(t) = P(a + h t) and Np(t) = N(a + h t) (N = rho^2 P_W), with the ray's
+// unrestricted P, P_W and Q2 = P_WW / 2 for counting the sheets.
+void panel_contribution(const Poly& Pp, const Poly& Np, const Poly& P,
+                        const Poly& PW, const Poly& Q2, double a,
+                        double h, double node_w, RootCache& cache,
+                        GammaScanStats& st, line::Lap& lap, double& vol,
+                        double& regf, double& dos, bool want_re_g)
+{
+    ++st.n_panels;
+    const int n = roots_of(Pp, cache);
+    const C* z = cache.z;
+    lap.to(&st.seconds_panel_roots);
+    // --- Re G: h * PV int_0^1 Np/Pp dt. At W = 0 exactly, the apex is a
+    // root of Pp of high multiplicity (every block entry starts at rho^2,
+    // so the low-order coefficients are exact zeros): the common power of t
+    // is divided out of Np/Pp first. If Np vanishes to lower order than Pp
+    // the integral diverges (a branch quadratic in every direction):
+    // Re G(0) is then infinite.
+    if (want_re_g) { // (the DOS path: no Re G)
+        int mP = 0, mN = 0;
+        while (mP < static_cast<int>(Pp.size()) && Pp[mP] == 0.0)
+            ++mP;
+        while (mN < static_cast<int>(Np.size()) && Np[mN] == 0.0)
+            ++mN;
+        if (mP == 0) {
+            regf += node_w * h * panel_pv_integral(Pp, Np, z, n);
+        }
+        else if (mP < static_cast<int>(Pp.size()) &&
+                 mN < static_cast<int>(Np.size())) {
+            if (mN < mP) {
+                regf += (Np[mN] / Pp[mP] > 0.0 ? 1.0 : -1.0) *
+                        std::numeric_limits<double>::infinity();
+            }
+            else {
+                const Poly Pr(Pp.begin() + mP, Pp.end()),
+                    Nr(Np.begin() + mP, Np.end());
+                RootCache reduced;
+                const int nr = roots_of(Pr, reduced);
+                regf += node_w * h *
+                        panel_pv_integral(Pr, Nr, reduced.z, nr);
+            }
+        }
+    }
+    // --- DOS and N from the real roots in [0, 1]
+    double rr[MAX_P_DEGREE];
+    int n_real = 0;
+    for (int i = 0; i < n; ++i)
+        if (line::is_real(z[i]) && z[i].real() >= -line::INTERVAL_EPS &&
+            z[i].real() <= 1.0 + line::INTERVAL_EPS)
+            rr[n_real++] = std::clamp(z[i].real(), 0.0, 1.0);
+    std::sort(rr, rr + n_real);
+    for (int i = 0; i < n_real; ++i) {
+        double dPt = 0.0;
+        for (int d = static_cast<int>(Pp.size()) - 1; d >= 1; --d)
+            dPt = dPt * rr[i] + d * Pp[d];
+        if (std::abs(dPt) > 1e-300)
+            dos += node_w * h * std::abs(eval_real(Np, rr[i])) /
+                   std::abs(dPt);
+    }
+    double prev = 0.0;
+    for (int i = 0; i <= n_real; ++i) {
+        const double next = (i < n_real) ? rr[i] : 1.0;
+        if (next > prev) {
+            const double rho_mid = a + h * 0.5 * (prev + next);
+            const double seq[4] = {1.0, eval_real(Q2, rho_mid),
+                                   eval_real(PW, rho_mid),
+                                   eval_real(P, rho_mid)};
+            int above = 0;
+            double last = seq[0];
+            for (int j = 1; j < 4; ++j)
+                if (seq[j] != 0.0) {
+                    if ((seq[j] > 0.0) != (last > 0.0))
+                        ++above;
+                    last = seq[j];
+                }
+            const double r1 = a + h * prev, r2 = a + h * next;
+            vol += node_w * (3 - above) *
+                   (r2 * r2 * r2 - r1 * r1 * r1) / 3.0;
+        }
+        prev = next;
+    }
+    lap.to(&st.seconds_panel_rest);
+}
+
+// Integrals along one ray (rho in [0, 1], Jacobian rho^2), all W-independent
+// data precomputed in `inv`.
+void accumulate_ray(const Invariants& inv, double W,
+                    const std::vector<double>& edges, double node_w,
+                    std::vector<RootCache>& caches, GammaScanStats& st,
+                    double& vol, double& regf, double& dos,
+                    bool want_re_g)
+{
+    Poly P, PW, Q2;
+    characteristic(inv, W, P, PW, Q2);
+    Poly N; // rho^2 P_W
+    add_product(PW, Poly{0.0, 0.0, 1.0}, 1.0, N);
+    line::Lap lap(true);
+    for (std::size_t k = 0; k + 1 < edges.size(); ++k) {
+        const double a = edges[k], h = edges[k + 1] - a;
+        panel_contribution(affine_substitute(P, a, h),
+                           affine_substitute(N, a, h), P, PW, Q2, a, h,
+                           node_w, caches[k], st, lap, vol, regf, dos,
+                           want_re_g);
+    }
+}
+
+// A ray at fixed base-face nodes, for the energies at which its pyramid
+// has no breakpoint: the invariants restricted to each panel once, so that
+// each energy combines them instead of re-expanding P and N.
+
+// A panel's contribution at energies W outside the range of all three
+// sheets on it, without roots (the far-line rule of block3_quadrature.cpp,
+// for the model along a ray): g = 0, N is 0 or 3 (times the panel's
+// volume), and Re G = h int_0^1 rho^2 P_W / P dt by n-point Gauss-Legendre
+// with a rigorous error bound. The components are polynomials of degree m
+// in t on the panel: on the Bernstein ellipse E_r of [0, 1] each deviates
+// from its centre by at most its half-range times r^m, so (Bauer-Fike, the
+// centre matrix H0 being Hermitian) the eigenvalues stay within F r^m of
+// H0's (F: Frobenius norm of the half-ranges); with delta the distance from
+// W to H0's eigenvalues, |P_W / P| <= 3 / (delta - F r^m) there, and
+// |rho| <= a + h (1/2 + (r + 1/r) / 4). The rule's error must stay below
+// 1e-15 of the panel's integral, which exceeds (a^2 + a h + h^2/3) times
+// 3 / (the largest distance from W to the sheets' range).
+class FarPanel
+{
+public:
+    FarPanel(const std::array<Poly, BLOCK3_COMPONENTS>& comps, double a,
+             double h, bool enabled = true)
+        : a_(a), h_(h)
+    {
+        enabled_ = enabled;
+        double centre[BLOCK3_COMPONENTS], half[BLOCK3_COMPONENTS];
+        m_ = 0;
+        for (int c = 0; c < BLOCK3_COMPONENTS; ++c) {
+            const Poly p = affine_substitute(comps[c], a, h);
+            m_ = std::max(m_, static_cast<int>(p.size()) - 1);
+            const auto r = line::bernstein_range01(
+                p.data(), static_cast<int>(p.size()) - 1);
+            centre[c] = 0.5 * (r[0] + r[1]);
+            half[c] = 0.5 * (r[1] - r[0]);
+        }
+        double f2 = 0.0;
+        for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+            f2 += (c < 3 ? 1.0 : 2.0) * half[c] * half[c];
+        F_ = std::sqrt(f2);
+        using Cd = std::complex<double>;
+        Eigen::Matrix3cd H0;
+        H0 << centre[0], Cd(centre[3], centre[4]),
+            Cd(centre[5], centre[6]), Cd(centre[3], -centre[4]),
+            centre[1], Cd(centre[7], centre[8]),
+            Cd(centre[5], -centre[6]), Cd(centre[7], -centre[8]),
+            centre[2];
+        const Eigen::Vector3d e =
+            Eigen::SelfAdjointEigenSolver<Eigen::Matrix3cd>(
+                H0, Eigen::EigenvaluesOnly)
+                .eigenvalues();
+        const double margin =
+            1e-12 * (e.cwiseAbs().maxCoeff() + F_ + 1e-300);
+        e_lo_ = e.minCoeff() - margin;
+        e_hi_ = e.maxCoeff() + margin;
+        lo_ = e_lo_ - F_;
+        hi_ = e_hi_ + F_;
+    }
+
+    // q: the panel's c1, c2, c3 and rho^2 in t (FixedRay::panel)
+    bool add(double W, const std::array<Poly, 6>& q, double node_w,
+             double& vol, double& regf, bool want_re_g)
+    {
+        const int rule = pick(W, want_re_g);
+        if (rule == NOT_FAR)
+            return false;
+        if (rule == NO_RULE) { // g = 0 and N a step: no rule needed
+            if (W > hi_) {
+                const double b = a_ + h_;
+                vol += node_w * (b * b * b - a_ * a_ * a_);
+            }
+            return true;
+        }
+        const line::GaussRule01& g = line::gauss_rule01(rule);
+        auto& at = at_[rule];
+        if (at[0].empty())
+            for (int j = 0; j < 4; ++j) {
+                at[j].resize(g.x.size());
+                for (std::size_t i = 0; i < g.x.size(); ++i)
+                    at[j][i] = eval_real(q[j], g.x[i]);
+            }
+        double sum = 0.0;
+        for (std::size_t i = 0; i < g.x.size(); ++i) {
+            const double c1 = at[0][i], c2 = at[1][i], c3 = at[2][i];
+            const double PW = (3.0 * W - 2.0 * c1) * W + c2;
+            const double P = ((W - c1) * W + c2) * W - c3;
+            sum += g.w[i] * at[3][i] * PW / P;
+        }
+        regf += node_w * h_ * sum;
+        if (W > hi_) {
+            const double b = a_ + h_;
+            vol += node_w * (b * b * b - a_ * a_ * a_);
+        }
+        return true;
+    }
+
+    static constexpr int NOT_FAR = -2, NO_RULE = -1;
+
+    // The rule for W: NOT_FAR (W within the sheets' range, or no rule
+    // accurate enough), NO_RULE (far, and no Re G wanted) or the index of
+    // the Gauss-Legendre rule. For projected moments, the integrand also
+    // carries e^{i kappa rho} (|kappa| h <= kh) and up to rho^extra_pow:
+    // on E_r they grow by at most e^{kh (r - 1/r) / 4} and max(1,
+    // |rho|)^extra_pow; |adj(W - H)_ij / P| <= ||(W - H)^-1|| is within
+    // the trace's bound.
+    int pick(double W, bool want_re_g, double kh = 0.0,
+             int extra_pow = 0) const
+    {
+        if (!enabled_ || (W >= lo_ && W <= hi_))
+            return NOT_FAR;
+        if (!want_re_g)
+            return NO_RULE;
+        const double delta = W > hi_ ? W - e_hi_ : e_lo_ - W;
+        const double lower =
+            (a_ * a_ + a_ * h_ + h_ * h_ / 3.0) * 3.0 /
+            std::max(std::abs(W - lo_), std::abs(W - hi_));
+        const double tol = 1e-15 * lower;
+        int rule = -1;
+        if (F_ <= 0.0 || m_ == 0)
+            rule =
+                line::N_GAUSS_RULES - 1; // rho^2 P_W / P a polynomial
+        else {
+            const double ratio =
+                delta / F_; // poles outside E_r, r^m < ratio
+            double n_needed = 1e300;
+            for (double frac : {0.25, 0.5, 0.8}) {
+                const double rm = frac * ratio;
+                if (!(rm > 1.01))
+                    continue;
+                const double log_r = std::log(rm) / m_;
+                const double r = std::exp(log_r);
+                const double rho =
+                    a_ + h_ * (0.5 + 0.25 * (r + 1.0 / r));
+                double M = rho * rho * 3.0 / (delta - F_ * rm);
+                if (kh > 0.0)
+                    M *= std::exp(kh * (r - 1.0 / r) / 4.0);
+                if (extra_pow > 0 && rho > 1.0)
+                    M *= std::pow(rho, extra_pow);
+                const double c = (32.0 / 15.0) * M / (r * r - 1.0);
+                n_needed = std::min(n_needed,
+                                    std::log(std::max(c / tol, 1.0)) /
+                                        (2.0 * log_r));
+            }
+            for (int k = 0; k < line::N_GAUSS_RULES; ++k)
+                if (line::GAUSS_RULE_SIZES[k] >= n_needed) {
+                    rule = k;
+                    break;
+                }
+        }
+        return rule < 0 ? NOT_FAR : rule;
+    }
+
+    double a() const
+    {
+        return a_;
+    }
+    double h() const
+    {
+        return h_;
+    }
+
+private:
+    bool enabled_ = true; // false: never applies (tests)
+    double a_, h_, F_ = 0.0, e_lo_ = 0.0, e_hi_ = 0.0, lo_ = 0.0,
+                   hi_ = 0.0;
+    int m_ = 0;
+    // per rule: c1, c2, c3 and rho^2 at the nodes
+    std::array<std::array<std::vector<double>, 4>, line::N_GAUSS_RULES>
+        at_;
+};
+
+struct FixedRay
+{
+    Invariants inv;
+    double weight;
+    // per panel: c1, c2, c3 and rho^2, rho^2 c1, rho^2 c2 in t
+    std::vector<std::array<Poly, 6>> panel;
+    std::vector<FarPanel> far;
+    std::vector<RootCache> caches;
+
+    FixedRay(const std::array<Poly, BLOCK3_COMPONENTS>& comps, double w,
+             const std::vector<double>& edges, bool far_rule)
+        : inv(invariants(comps)), weight(w), caches(edges.size())
+    {
+        const Poly rho2{0.0, 0.0, 1.0};
+        Poly r2c1, r2c2;
+        add_product(inv.c1, rho2, 1.0, r2c1);
+        add_product(inv.c2, rho2, 1.0, r2c2);
+        for (std::size_t k = 0; k + 1 < edges.size(); ++k) {
+            const double a = edges[k], h = edges[k + 1] - a;
+            panel.push_back({affine_substitute(inv.c1, a, h),
+                             affine_substitute(inv.c2, a, h),
+                             affine_substitute(inv.c3, a, h),
+                             affine_substitute(rho2, a, h),
+                             affine_substitute(r2c1, a, h),
+                             affine_substitute(r2c2, a, h)});
+            far.emplace_back(comps, a, h, far_rule);
+        }
+    }
+
+    void add(double W, const std::vector<double>& edges,
+             GammaScanStats& st, double& vol, double& regf, double& dos,
+             bool want_re_g)
+    {
+        Poly P, PW, Q2;
+        characteristic(inv, W, P, PW, Q2);
+        line::Lap lap(true);
+        Poly Pp, Np;
+        for (std::size_t k = 0; k + 1 < edges.size(); ++k) {
+            const auto& q = panel[k];
+            if (W != 0.0 &&
+                far[k].add(W, q, weight, vol, regf, want_re_g)) {
+                ++st.n_far_panels;
+                lap.to(&st.seconds_far_panels);
+                continue;
+            }
+            // P = W^3 - W^2 c1 + W c2 - c3, N = rho^2 (3W^2 - 2W c1 + c2)
+            Pp.assign(std::max({q[0].size(), q[1].size(), q[2].size()}),
+                      0.0);
+            for (std::size_t i = 0; i < q[2].size(); ++i)
+                Pp[i] -= q[2][i];
+            for (std::size_t i = 0; i < q[1].size(); ++i)
+                Pp[i] += W * q[1][i];
+            for (std::size_t i = 0; i < q[0].size(); ++i)
+                Pp[i] -= W * W * q[0][i];
+            Pp[0] += W * W * W;
+            Np.assign(std::max({q[3].size(), q[4].size(), q[5].size()}),
+                      0.0);
+            for (std::size_t i = 0; i < q[5].size(); ++i)
+                Np[i] += q[5][i];
+            for (std::size_t i = 0; i < q[4].size(); ++i)
+                Np[i] -= 2.0 * W * q[4][i];
+            for (std::size_t i = 0; i < q[3].size(); ++i)
+                Np[i] += 3.0 * W * W * q[3][i];
+            const double a = edges[k], h = edges[k + 1] - a;
+            // at W = 0 the apex is a root of high multiplicity: a poor
+            // warm start for the next energy, so kept out of the caches
+            RootCache at_zero;
+            panel_contribution(Pp, Np, P, PW, Q2, a, h, weight,
+                               W == 0.0 ? at_zero : caches[k], st, lap,
+                               vol, regf, dos, want_re_g);
+        }
+    }
+};
+struct Ray
+{
+    std::array<double, 3> dir;
+    double weight;
+};
+
+// The rays of one pyramid (apex at Gamma, base face x_a = sigma_a) at one
+// W, appended to `rays`: Gauss-Legendre over the base face, split where the
+// isosurface crosses it. Returns whether the pyramid has no breakpoint at W
+// (then, with defer_plain, no rays are appended: the caller uses the fixed
+// rays).
+bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
+                  double W, GammaScanStats& st, bool defer_plain,
+                  std::vector<Ray>& rays)
+{
+    int b, c;
+    line::other_axes(a, b, c);
+    std::vector<double> sbp, tbp;
+    RootCache edge_cache[2], face_cache;
+    line::Lap lap(true);
+    // outer breakpoints: the isosurface crossing the base face's edges t = 0, 1
+    for (int e = 0; e < 2; ++e) {
+        double base[3], dir[3];
+        base[a] = sigma[a];
+        base[b] = 0.0;
+        base[c] = sigma[c] * static_cast<double>(e);
+        dir[a] = 0.0;
+        dir[b] = sigma[b];
+        dir[c] = 0.0;
+        Poly P, PW, Q2;
+        characteristic(invariants(model_on_line(m, base, dir)), W, P,
+                       PW, Q2);
+        interior_real_roots(P, 0.0, 1.0, edge_cache[e], sbp);
+    }
+    line::finish_breakpoints(sbp, 0.0, 1.0);
+    lap.to(&st.seconds_breakpoints);
+    // inner breakpoints at every outer node: the isosurface crossing the
+    // base face along t
+    std::vector<double> xs_all, ws_all;
+    std::vector<std::vector<double>> tbp_all;
+    bool plain = sbp.size() == 2;
+    for (std::size_t si = 0; si + 1 < sbp.size(); ++si) {
+        double xs[6], ws[6];
+        line::gauss_legendre_interval(sbp[si], sbp[si + 1], xs, ws);
+        for (int is = 0; is < 6; ++is) {
+            tbp.clear();
+            double base[3], dir[3];
+            base[a] = sigma[a];
+            base[b] = sigma[b] * xs[is];
+            base[c] = 0.0;
+            dir[a] = 0.0;
+            dir[b] = 0.0;
+            dir[c] = sigma[c];
+            Poly P, PW, Q2;
+            characteristic(invariants(model_on_line(m, base, dir)), W,
+                           P, PW, Q2);
+            interior_real_roots(P, 0.0, 1.0, face_cache, tbp);
+            line::finish_breakpoints(tbp, 0.0, 1.0);
+            plain = plain && tbp.size() == 2;
+            xs_all.push_back(xs[is]);
+            ws_all.push_back(ws[is]);
+            tbp_all.push_back(tbp);
+        }
+    }
+    lap.to(&st.seconds_breakpoints);
+    if (plain && defer_plain)
+        return true;
+    for (std::size_t node = 0; node < xs_all.size(); ++node) {
+        const std::vector<double>& t_bp = tbp_all[node];
+        for (std::size_t ti = 0; ti + 1 < t_bp.size(); ++ti) {
+            double xt[6], wt[6];
+            line::gauss_legendre_interval(t_bp[ti], t_bp[ti + 1], xt,
+                                          wt);
+            for (int it = 0; it < 6; ++it) {
+                Ray r;
+                r.dir[a] = sigma[a];
+                r.dir[b] = sigma[b] * xs_all[node];
+                r.dir[c] = sigma[c] * xt[it];
+                r.weight = ws_all[node] * wt[it];
+                rays.push_back(r);
+            }
+        }
+    }
+    return false;
+}
+
+// One pyramid at one W (see pyramid_rays).
+bool pyramid_contribution(const GammaModel& m, const int sigma[3],
+                          int a, double W,
+                          const std::vector<double>& edges,
+                          std::vector<RootCache>& ray_caches,
+                          double& vol, double& regf, double& dos,
+                          long long& n_rays, GammaScanStats& st,
+                          bool defer_plain, bool want_re_g)
+{
+    std::vector<Ray> rays;
+    if (pyramid_rays(m, sigma, a, W, st, defer_plain, rays))
+        return true;
+    line::Lap lap(true);
+    const double base[3] = {0.0, 0.0, 0.0};
+    for (const Ray& r : rays) {
+        const Invariants inv =
+            invariants(model_on_line(m, base, r.dir.data()));
+        lap.to(&st.seconds_ray_setup);
+        accumulate_ray(inv, W, edges, r.weight, ray_caches, st, vol,
+                       regf, dos, want_re_g);
+        double counted_inside = 0.0; // (timed by the ray)
+        lap.to(&counted_inside);
+        ++n_rays;
+    }
+    return false;
+}
+
+// The rays of a pyramid at the fixed base-face Gauss nodes (6 x 6 over the
+// whole face): the rays of every energy without breakpoints.
+Ray fixed_ray_dir(const int sigma[3], int a, int ray)
+{
+    int b, c;
+    line::other_axes(a, b, c);
+    double x[6], w[6];
+    line::gauss_legendre_interval(0.0, 1.0, x, w);
+    const int is = ray / 6, it = ray % 6;
+    Ray r;
+    r.dir[a] = sigma[a];
+    r.dir[b] = sigma[b] * x[is];
+    r.dir[c] = sigma[c] * x[it];
+    r.weight = w[is] * w[it];
+    return r;
+}
+
+FixedRay fixed_ray(const GammaModel& m, const int sigma[3], int a,
+                   int ray, const std::vector<double>& edges,
+                   bool far_rule)
+{
+    const Ray r = fixed_ray_dir(sigma, a, ray);
+    const double base[3] = {0.0, 0.0, 0.0};
+    return FixedRay(model_on_line(m, base, r.dir.data()), r.weight,
+                    edges, far_rule);
+}
+
+// --- Projected moments (scan_gamma_moments) --------------------------------
+//
+// Along a ray x = rho d (Jacobian rho^2), the moments of a monomial x^beta
+// are d^beta times the radial moments int rho^{2 + |beta|} e^{i kappa rho}
+// adj(W - H)_e K drho, kappa = theta . d, for the nine entries e = 3 i + j
+// and K = delta(P) sgn(P_W) or PV 1/P. Per panel (rho = a + h t), with
+// adj = W^2 1 + W B + A0, B = H - c1, A0 = H B + c2 (polynomials in rho):
+// the delta part from the real roots of P in [0, 1]; the PV part as in
+// panel_pv_integral, the poles near the panel split off with residues
+// N(z_i) / P'(z_i) against PhaseLine::J1 (the phase in closed form), the
+// remainder smooth and integrated with the phase by 16-point
+// Gauss-Legendre.
+
+using CPoly = std::vector<C>; // ascending powers
+
+void add_cproduct(const CPoly& a, const CPoly& b, CPoly& out)
+{
+    if (out.size() < a.size() + b.size() - 1)
+        out.resize(a.size() + b.size() - 1, 0.0);
+    for (std::size_t i = 0; i < a.size(); ++i)
+        for (std::size_t j = 0; j < b.size(); ++j)
+            out[i + j] += a[i] * b[j];
+}
+
+template<class Z> C eval_cpoly(const CPoly& a, Z z)
+{
+    C r = 0.0;
+    for (int i = static_cast<int>(a.size()) - 1; i >= 0; --i)
+        r = r * z + a[i];
+    return r;
+}
+
+// B = H - c1 and A0 = H B + c2 along a line, entries e = 3 i + j.
+void adjugate_parts(const std::array<Poly, BLOCK3_COMPONENTS>& h,
+                    const Invariants& inv, std::array<CPoly, 9>& B,
+                    std::array<CPoly, 9>& A0)
+{
+    auto real = [](const Poly& p) { return CPoly(p.begin(), p.end()); };
+    auto cplx = [](const Poly& re, const Poly& im, double sign) {
+        CPoly out(std::max(re.size(), im.size()), 0.0);
+        for (std::size_t i = 0; i < re.size(); ++i)
+            out[i] += re[i];
+        for (std::size_t i = 0; i < im.size(); ++i)
+            out[i] += C(0.0, sign * im[i]);
+        return out;
+    };
+    std::array<CPoly, 9> H;
+    H[0] = real(h[0]);
+    H[4] = real(h[1]);
+    H[8] = real(h[2]);
+    H[1] = cplx(h[3], h[4], 1.0);
+    H[3] = cplx(h[3], h[4], -1.0);
+    H[2] = cplx(h[5], h[6], 1.0);
+    H[6] = cplx(h[5], h[6], -1.0);
+    H[5] = cplx(h[7], h[8], 1.0);
+    H[7] = cplx(h[7], h[8], -1.0);
+    for (int e = 0; e < 9; ++e) {
+        B[e] = H[e];
+        if (e % 4 == 0)
+            for (std::size_t i = 0; i < inv.c1.size(); ++i) {
+                if (B[e].size() <= i)
+                    B[e].resize(i + 1, 0.0);
+                B[e][i] -= inv.c1[i];
+            }
+    }
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            CPoly& out = A0[3 * i + j];
+            out.assign(1, 0.0);
+            for (int k = 0; k < 3; ++k)
+                add_cproduct(H[3 * i + k], B[3 * k + j], out);
+            if (i == j)
+                for (std::size_t n = 0; n < inv.c2.size(); ++n) {
+                    if (out.size() <= n)
+                        out.resize(n + 1, 0.0);
+                    out[n] += inv.c2[n];
+                }
+        }
+}
+
+// B = H - c1 and A0 = H B + c2 at a point rho (real, or complex for the
+// residues: the components' analytic continuation, H_ji = Re - i Im)
+template<class Z>
+void block_parts(const std::array<Poly, BLOCK3_COMPONENTS>& comps,
+                 Z rho, C* B, C* A0, double* cs = nullptr)
+{
+    Z v[BLOCK3_COMPONENTS];
+    for (int k = 0; k < BLOCK3_COMPONENTS; ++k) {
+        Z r = 0.0;
+        for (int i = static_cast<int>(comps[k].size()) - 1; i >= 0; --i)
+            r = r * rho + comps[k][i];
+        v[k] = r;
+    }
+    const C I(0.0, 1.0);
+    C H[9] = {v[0], v[3] + I * v[4], v[5] + I * v[6], v[3] - I * v[4],
+              v[1], v[7] + I * v[8], v[5] - I * v[6], v[7] - I * v[8],
+              v[2]};
+    const C c1 = H[0] + H[4] + H[8];
+    const C c2 = H[0] * H[4] - H[1] * H[3] + H[0] * H[8] - H[2] * H[6] +
+                 H[4] * H[8] - H[5] * H[7];
+    for (int e = 0; e < 9; ++e)
+        B[e] = H[e] - (e % 4 == 0 ? c1 : C(0.0));
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            C s = i == j ? c2 : C(0.0);
+            for (int k = 0; k < 3; ++k)
+                s += H[3 * i + k] * B[3 * k + j];
+            A0[3 * i + j] = s;
+        }
+    if (cs) { // c1, c2 and c3 = det H = (H A0)_00 (Cayley-Hamilton)
+        C c3 = 0.0;
+        for (int k = 0; k < 3; ++k)
+            c3 += H[k] * A0[3 * k];
+        cs[0] = c1.real();
+        cs[1] = c2.real();
+        cs[2] = c3.real();
+    }
+}
+
+// adj(W - H) from B and A0 at a point
+inline void adjugate_at(double W, const C* B, const C* A0, C* adj)
+{
+    for (int e = 0; e < 9; ++e)
+        adj[e] = W * B[e] + A0[e] + (e % 4 == 0 ? W * W : 0.0);
+}
+
+// A panel rho = a + h t of a ray: P's invariants in t, and B, A0 (from the
+// ray's components, in rho) at the Gauss-Legendre nodes the PV part needs,
+// evaluated on first use.
+struct MomentPanel
+{
+    double a, h;
+    Poly c1, c2, c3;                                  // in t
+    const std::array<Poly, BLOCK3_COMPONENTS>* comps; // in rho
+    struct Nodes
+    {
+        std::vector<std::array<C, 9>> B, A0;
+        std::vector<std::array<double, 3>> c;
+    };
+    Nodes gl16; // at gauss_rule01(4) (PhaseLine's nodes)
+    // at the far-panel rules' nodes
+    std::array<Nodes, line::N_GAUSS_RULES> rule;
+
+    MomentPanel(const Invariants& inv,
+                const std::array<Poly, BLOCK3_COMPONENTS>& comps_,
+                double a_, double h_)
+        : a(a_),
+          h(h_),
+          c1(affine_substitute(inv.c1, a_, h_)),
+          c2(affine_substitute(inv.c2, a_, h_)),
+          c3(affine_substitute(inv.c3, a_, h_)),
+          comps(&comps_)
+    {
+    }
+
+    // adj(W - H) at t (real or complex)
+    template<class Z> void adjugate(double W, Z t, C* adj) const
+    {
+        C B[9], A0[9];
+        block_parts(*comps, a + h * t, B, A0);
+        adjugate_at(W, B, A0, adj);
+    }
+
+    const Nodes& nodes(const double* t, std::size_t n, Nodes& out) const
+    {
+        if (out.c.empty()) {
+            out.B.resize(n);
+            out.A0.resize(n);
+            out.c.resize(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                block_parts(*comps, a + h * t[i], out.B[i].data(),
+                            out.A0[i].data(), out.c[i].data());
+            }
+        }
+        return out;
+    }
+    const Nodes& gauss16()
+    {
+        return nodes(line::gauss_rule01(4).x.data(), 16, gl16);
+    }
+    const Nodes& rule_nodes(int r)
+    {
+        const line::GaussRule01& g = line::gauss_rule01(r);
+        return nodes(g.x.data(), g.x.size(), rule[r]);
+    }
+};
+
+// The moments of one ray, accumulated per R, power p = 0 .. A and entry e
+// at [(r (A + 1) + p) 9 + e].
+struct MomentRay
+{
+    Ray ray;
+    int A;
+    std::vector<double> kappa; // theta_r . d
+    double kappa_max = 0.0;
+    std::array<Poly, BLOCK3_COMPONENTS> comps; // in rho (the panels
+                                               // point to them)
+    std::vector<MomentPanel> panels;
+    std::vector<FarPanel> far; // empty: no far-panel rule
+    std::vector<RootCache> caches;
+
+    MomentRay(const MomentRay&) = delete;
+    MomentRay& operator=(const MomentRay&) = delete;
+
+    MomentRay(const GammaModel& m, const Ray& r,
+              const std::vector<double>& edges, int A_,
+              const std::vector<std::array<double, 3>>& theta,
+              bool use_far)
+        : ray(r), A(A_), caches(edges.size())
+    {
+        for (const auto& th : theta) {
+            kappa.push_back(th[0] * r.dir[0] + th[1] * r.dir[1] +
+                            th[2] * r.dir[2]);
+            kappa_max = std::max(kappa_max, std::abs(kappa.back()));
+        }
+        const double base[3] = {0.0, 0.0, 0.0};
+        comps = model_on_line(m, base, r.dir.data());
+        const Invariants inv = invariants(comps);
+        panels.reserve(edges.size());
+        for (std::size_t k = 0; k + 1 < edges.size(); ++k) {
+            const double a = edges[k], h = edges[k + 1] - a;
+            panels.emplace_back(inv, comps, a, h);
+            if (use_far)
+                far.emplace_back(comps, a, h);
+        }
+    }
+
+    void add(double W, bool want_re_g, GammaScanStats& st, C* md, C* mp)
+    {
+        line::Lap lap(true);
+        for (std::size_t k = 0; k < panels.size(); ++k) {
+            MomentPanel& pn = panels[k];
+            if (!far.empty() && W != 0.0) {
+                const int rule =
+                    far[k].pick(W, want_re_g, kappa_max * pn.h, A + 2);
+                if (rule != FarPanel::NOT_FAR) {
+                    if (rule >= 0)
+                        far_panel(pn, rule, W, mp);
+                    ++st.n_far_panels;
+                    lap.to(&st.seconds_far_panels);
+                    continue;
+                }
+            }
+            RootCache at_zero;
+            panel(pn, W, W == 0.0 ? at_zero : caches[k], want_re_g, st,
+                  md, mp);
+            lap.to(&st.seconds_panel_rest);
+        }
+    }
+
+    // rho^{2 + p}, p = 0 .. A
+    template<class Z> void powers(Z rho, Z* pw) const
+    {
+        pw[0] = rho * rho;
+        for (int p = 1; p <= A; ++p)
+            pw[p] = pw[p - 1] * rho;
+    }
+
+    void far_panel(MomentPanel& pn, int rule, double W, C* mp) const
+    {
+        const line::GaussRule01& g = line::gauss_rule01(rule);
+        const MomentPanel::Nodes& n = pn.rule_nodes(rule);
+        const int K = 9 * (A + 1);
+        double pw[16];
+        C adj[9];
+        for (std::size_t i = 0; i < g.x.size(); ++i) {
+            const double rho = pn.a + pn.h * g.x[i];
+            const auto& c = n.c[i];
+            const double P = ((W - c[0]) * W + c[1]) * W - c[2];
+            adjugate_at(W, n.B[i].data(), n.A0[i].data(), adj);
+            powers(rho, pw);
+            const double f = g.w[i] * pn.h / P;
+            for (std::size_t r = 0; r < kappa.size(); ++r) {
+                const C e = f * std::polar(1.0, kappa[r] * rho);
+                C* out = mp + r * K;
+                for (int p = 0; p <= A; ++p) {
+                    const C ep = e * pw[p];
+                    for (int k = 0; k < 9; ++k)
+                        out[9 * p + k] += ep * adj[k];
+                }
+            }
+        }
+    }
+
+    void panel(MomentPanel& pn, double W, RootCache& cache,
+               bool want_re_g, GammaScanStats& st, C* md, C* mp) const
+    {
+        ++st.n_panels;
+        const int K = 9 * (A + 1);
+        const double a = pn.a, h = pn.h;
+        // P = W^3 - W^2 c1 + W c2 - c3, P_W = 3 W^2 - 2 W c1 + c2 in t
+        Poly Pp(std::max({pn.c1.size(), pn.c2.size(), pn.c3.size()}),
+                0.0),
+            PW(std::max(pn.c1.size(), pn.c2.size()), 0.0);
+        for (std::size_t i = 0; i < pn.c3.size(); ++i)
+            Pp[i] -= pn.c3[i];
+        for (std::size_t i = 0; i < pn.c2.size(); ++i) {
+            Pp[i] += W * pn.c2[i];
+            PW[i] += pn.c2[i];
+        }
+        for (std::size_t i = 0; i < pn.c1.size(); ++i) {
+            Pp[i] -= W * W * pn.c1[i];
+            PW[i] -= 2.0 * W * pn.c1[i];
+        }
+        Pp[0] += W * W * W;
+        PW[0] += 3.0 * W * W;
+        const int n = roots_of(Pp, cache);
+        const C* z = cache.z;
+        C adj[9];
+
+        // --- delta part: the real roots in [0, 1]
+        for (int i = 0; i < n; ++i) {
+            if (!(line::is_real(z[i]) &&
+                  z[i].real() >= -line::INTERVAL_EPS &&
+                  z[i].real() <= 1.0 + line::INTERVAL_EPS))
+                continue;
+            const double t = std::clamp(z[i].real(), 0.0, 1.0);
+            double dPt = 0.0;
+            for (int d = static_cast<int>(Pp.size()) - 1; d >= 1; --d)
+                dPt = dPt * t + d * Pp[d];
+            if (!(std::abs(dPt) > 1e-300))
+                continue;
+            const double pw_t = eval_real(PW, t);
+            const double sgn =
+                pw_t > 0.0 ? 1.0 : (pw_t < 0.0 ? -1.0 : 0.0);
+            const double rho = a + h * t;
+            double pw[16];
+            powers(rho, pw);
+            pn.adjugate(W, t, adj);
+            const double base = h * sgn / std::abs(dPt);
+            for (std::size_t r = 0; r < kappa.size(); ++r) {
+                const C e = base * std::polar(1.0, kappa[r] * rho);
+                C* out = md + r * K;
+                for (int p = 0; p <= A; ++p) {
+                    const C ep = e * pw[p];
+                    for (int k = 0; k < 9; ++k)
+                        out[9 * p + k] += ep * adj[k];
+                }
+            }
+        }
+        if (!want_re_g)
+            return;
+
+        // --- PV part. At W = 0 the apex is a root of high multiplicity m
+        // (panel 0, a = 0): Pp = t^m Pr, and the poles are Pr's roots.
+        int mP = 0;
+        while (mP < static_cast<int>(Pp.size()) && Pp[mP] == 0.0)
+            ++mP;
+        if (mP == static_cast<int>(Pp.size()))
+            return; // P identically 0
+        const C* zr = z;
+        int nr = n;
+        RootCache reduced;
+        if (mP > 0) {
+            const Poly Pr(Pp.begin() + mP, Pp.end());
+            nr = roots_of(Pr, reduced);
+            zr = reduced.z;
+        }
+        thread_local std::vector<char> infinite;
+        infinite.assign(K, 0);
+        if (mP > 0) {
+            // N_{p,e} = (h t)^{2 + p} adj_e(h t): finite iff its order in
+            // t (that in rho, a = 0) is at least m
+            std::array<CPoly, 9> Bs, A0s;
+            adjugate_parts(*pn.comps, invariants(*pn.comps), Bs, A0s);
+            for (int e = 0; e < 9; ++e) {
+                const CPoly &Be = Bs[e], &Ae = A0s[e];
+                CPoly ae(std::max(Be.size(), Ae.size()), 0.0);
+                for (std::size_t i = 0; i < Be.size(); ++i)
+                    ae[i] += W * Be[i];
+                for (std::size_t i = 0; i < Ae.size(); ++i)
+                    ae[i] += Ae[i];
+                if (e % 4 == 0)
+                    ae[0] += W * W;
+                int ord = 0;
+                while (ord < static_cast<int>(ae.size()) &&
+                       ae[ord] == 0.0)
+                    ++ord;
+                if (ord == static_cast<int>(ae.size()))
+                    continue; // identically 0
+                for (int p = 0; p <= A; ++p)
+                    if (2 + p + ord < mP) {
+                        infinite[9 * p + e] = 1;
+                        const double s = ae[ord].real() / Pp[mP];
+                        const double inf =
+                            std::numeric_limits<double>::infinity();
+                        for (std::size_t r = 0; r < kappa.size(); ++r)
+                            mp[r * K + 9 * p + e] +=
+                                s > 0.0 ? inf : -inf;
+                    }
+            }
+        }
+        C zz[MAX_P_DEGREE];
+        std::copy(zr, zr + nr, zz);
+        for (int i = 0; i < nr;
+             ++i) // separate exactly coincident roots
+            for (int j = 0; j < i; ++j)
+                if (std::abs(zz[i] - zz[j]) <
+                    1e-12 * (1.0 + std::abs(zz[i]))) {
+                    const C d = 1e-8 * (1.0 + std::abs(zz[i]));
+                    zz[i] += d;
+                    zz[j] -= d;
+                }
+        const double lead = Pp[mP + nr]; // (the effective degree)
+        int near[MAX_P_DEGREE], n_near = 0;
+        thread_local std::vector<C> res;
+        res.clear();
+        for (int i = 0; i < nr; ++i) {
+            const double x = std::clamp(zz[i].real(), 0.0, 1.0);
+            if (std::abs(zz[i] - x) >= 1.0)
+                continue;
+            // P'(z_i) = z_i^m lead prod_{j != i} (z_i - z_j)
+            C prod = lead;
+            for (int j = 0; j < nr; ++j)
+                if (j != i)
+                    prod *= zz[i] - zz[j];
+            for (int k = 0; k < mP; ++k)
+                prod *= zz[i];
+            if (std::abs(prod) < 1e-300)
+                prod = 1e-300;
+            pn.adjugate(W, zz[i], adj);
+            C pw[16];
+            powers(C(a) + h * zz[i], pw);
+            for (int p = 0; p <= A; ++p)
+                for (int k = 0; k < 9; ++k)
+                    res.push_back(pw[p] * adj[k] / prod);
+            near[n_near++] = i;
+        }
+        // the smooth remainder at the Gauss nodes (PhaseLine's). (Not
+        // reduced to its Hermitian part: the separated roots of a cluster
+        // at the apex need not stay conjugate pairs.)
+        const line::GaussRule01& g16r = line::gauss_rule01(4);
+        const MomentPanel::Nodes& g16 = pn.gauss16();
+        thread_local std::vector<C> f;
+        f.resize(16 * static_cast<std::size_t>(K));
+        for (int j = 0; j < 16; ++j) {
+            const double t = g16r.x[j], rho = a + h * t;
+            const auto& c = g16.c[j];
+            const double P = ((W - c[0]) * W + c[1]) * W - c[2];
+            adjugate_at(W, g16.B[j].data(), g16.A0[j].data(), adj);
+            double pw[16];
+            powers(rho, pw);
+            C* fj = f.data() + j * K;
+            for (int p = 0; p <= A; ++p)
+                for (int k = 0; k < 9; ++k)
+                    fj[9 * p + k] = pw[p] * adj[k] / P;
+            for (int q = 0; q < n_near; ++q) {
+                const C inv = 1.0 / (t - zz[near[q]]);
+                const C* rq = res.data() + q * K;
+                for (int k = 0; k < K; ++k)
+                    fj[k] -= rq[k] * inv;
+            }
+        }
+        // per R: the poles against the phase in closed form, plus the
+        // remainder with the phase
+        C J[MAX_P_DEGREE];
+        for (std::size_t r = 0; r < kappa.size(); ++r) {
+            const double kh = kappa[r] * h;
+            const PhaseLine line(0.0, 1.0, kh);
+            for (int q = 0; q < n_near; ++q)
+                J[q] = line.J1(zz[near[q]]);
+            C* out = mp + r * K;
+            const C start = h * std::polar(1.0, kappa[r] * a);
+            C acc[9 * 16];
+            for (int k = 0; k < K; ++k)
+                acc[k] = 0.0;
+            const C* ex = line.node_phases();
+            const double* w = line.weights();
+            for (int j = 0; j < 16; ++j) {
+                const C e = w[j] * ex[j];
+                const C* fj = f.data() + j * K;
+                for (int k = 0; k < K; ++k)
+                    acc[k] += e * fj[k];
+            }
+            for (int q = 0; q < n_near; ++q) {
+                const C* rq = res.data() + q * K;
+                for (int k = 0; k < K; ++k)
+                    acc[k] += rq[k] * J[q];
+            }
+            for (int k = 0; k < K; ++k)
+                if (!infinite[k])
+                    out[k] += start * acc[k];
+        }
+    }
+};
+
+// A ray's radial moments m [(r (A + 1) + p) 9 + e] times its weight and
+// d^beta, into out[((r n_mon + b) 9 + e) n_W + w].
+void spread_ray(const Ray& ray,
+                const std::vector<std::array<int, 3>>& mons, int A,
+                std::size_t n_R, const std::vector<C>& m,
+                std::size_t n_W, std::size_t w, C* out)
+{
+    const std::size_t n_mon = mons.size();
+    for (std::size_t b = 0; b < n_mon; ++b) {
+        const auto& e = mons[b];
+        double db = ray.weight;
+        for (int ax = 0; ax < 3; ++ax)
+            for (int k = 0; k < e[ax]; ++k)
+                db *= ray.dir[ax];
+        const int p = e[0] + e[1] + e[2];
+        for (std::size_t r = 0; r < n_R; ++r) {
+            const C* src = m.data() + (r * (A + 1) + p) * 9;
+            C* dst = out + ((r * n_mon + b) * 9) * n_W + w;
+            for (int k = 0; k < 9; ++k)
+                dst[k * n_W] += db * src[k];
+        }
+    }
+}
+
+} // namespace
+
+std::vector<std::array<int, 3>> gamma_moment_monomials(int degree)
+{
+    std::vector<std::array<int, 3>> out;
+    for (int d = 0; d <= degree; ++d)
+        for (int i = d; i >= 0; --i)
+            for (int j = d - i; j >= 0; --j)
+                out.push_back({i, j, d - i - j});
+    return out;
+}
+
+void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
+                        int n_cubes, const double* W_query, int n_W,
+                        int n_panels, int degree,
+                        const std::vector<std::array<double, 3>>& theta,
+                        int num_threads,
+                        std::vector<std::complex<double>>& pv,
+                        std::vector<std::complex<double>>& delta,
+                        GammaScanStats* stats, bool want_re_g,
+                        bool far_rule)
+{
+    if (degree < 0 || degree > 12)
+        throw std::invalid_argument(
+            "scan_gamma_moments: degree must be in 0 .. 12");
+    std::vector<double> edges{0.0};
+    for (int k = n_panels; k >= 0; --k)
+        edges.push_back(std::ldexp(1.0, -k));
+#ifdef _OPENMP
+    const int nthreads =
+        num_threads > 0 ? num_threads : omp_get_max_threads();
+#else
+    const int nthreads = 1;
+    (void)num_threads;
+#endif
+    auto thread = [] {
+#ifdef _OPENMP
+        return omp_get_thread_num();
+#else
+        return 0;
+#endif
+    };
+    const auto mons = gamma_moment_monomials(degree);
+    const std::size_t n_R = theta.size(), n_mon = mons.size(),
+                      nW = static_cast<std::size_t>(n_W);
+    const std::size_t size = n_R * n_mon * 9 * nW;
+    const int K = 9 * (degree + 1);
+    pv.assign(size, 0.0);
+    delta.assign(size, 0.0);
+    const int n_pyr = 3 * n_cubes;
+    std::vector<GammaScanStats> t_stats(nthreads);
+    long long rays = 0;
+
+    // 1. per energy, the pyramids with breakpoints (each energy owns its
+    //    slice of the output); the plain ones are left to 2.
+    std::vector<unsigned char> plain(nW * n_pyr);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
+    reduction(+ : rays)
+#endif
+    for (int w = 0; w < n_W; ++w) {
+        GammaScanStats& st = t_stats[thread()];
+        std::vector<C> md(n_R * K), mp(n_R * K);
+        for (int p = 0; p < n_pyr; ++p) {
+            std::vector<Ray> list;
+            plain[w * n_pyr + p] =
+                pyramid_rays(model, cube_signs + 3 * (p / 3), p % 3,
+                             W_query[w], st, true, list);
+            for (const Ray& r : list) {
+                line::Lap lap(true);
+                MomentRay mr(model, r, edges, degree, theta, false);
+                lap.to(&st.seconds_ray_setup);
+                std::fill(md.begin(), md.end(), C(0.0));
+                std::fill(mp.begin(), mp.end(), C(0.0));
+                mr.add(W_query[w], want_re_g, st, md.data(), mp.data());
+                spread_ray(r, mons, degree, n_R, md, nW, w,
+                           delta.data());
+                spread_ray(r, mons, degree, n_R, mp, nW, w, pv.data());
+                ++rays;
+            }
+        }
+    }
+
+    // 2. the plain energies ray by ray, into per-thread outputs
+    std::vector<std::vector<C>> t_pv(nthreads), t_delta(nthreads);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
+    reduction(+ : rays)
+#endif
+    for (int task = 0; task < n_pyr * 36; ++task) {
+        const int p = task / 36;
+        const int tid = thread();
+        GammaScanStats& st = t_stats[tid];
+        if (t_pv[tid].empty()) {
+            t_pv[tid].assign(size, 0.0);
+            t_delta[tid].assign(size, 0.0);
+        }
+        line::Lap lap(true);
+        const Ray r =
+            fixed_ray_dir(cube_signs + 3 * (p / 3), p % 3, task % 36);
+        MomentRay mr(model, r, edges, degree, theta, far_rule);
+        lap.to(&st.seconds_ray_setup);
+        std::vector<C> md(n_R * K), mp(n_R * K);
+        for (int w = 0; w < n_W; ++w) {
+            if (!plain[w * n_pyr + p])
+                continue;
+            std::fill(md.begin(), md.end(), C(0.0));
+            std::fill(mp.begin(), mp.end(), C(0.0));
+            mr.add(W_query[w], want_re_g, st, md.data(), mp.data());
+            spread_ray(r, mons, degree, n_R, md, nW, w,
+                       t_delta[tid].data());
+            spread_ray(r, mons, degree, n_R, mp, nW, w,
+                       t_pv[tid].data());
+            ++rays;
+        }
+    }
+    for (int t = 0; t < nthreads; ++t)
+        if (!t_pv[t].empty())
+            for (std::size_t i = 0; i < size; ++i) {
+                pv[i] += t_pv[t][i];
+                delta[i] += t_delta[t][i];
+            }
+    if (stats) {
+        stats->n_rays += rays;
+        for (const GammaScanStats& s : t_stats) {
+            stats->n_panels += s.n_panels;
+            stats->seconds_breakpoints += s.seconds_breakpoints;
+            stats->seconds_ray_setup += s.seconds_ray_setup;
+            stats->seconds_panel_roots += s.seconds_panel_roots;
+            stats->seconds_panel_rest += s.seconds_panel_rest;
+            stats->n_far_panels += s.n_far_panels;
+            stats->seconds_far_panels += s.seconds_far_panels;
+        }
+    }
+}
+
+void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
+                      int n_cubes, const double* W_query, int n_W,
+                      int n_panels, int num_threads, double* N_out,
+                      double* ReG_out, double* dos_out,
+                      GammaScanStats* stats, bool want_re_g,
+                      bool far_rule)
+{
+    std::vector<double> edges{0.0};
+    for (int k = n_panels; k >= 0; --k)
+        edges.push_back(std::ldexp(1.0, -k));
+#ifdef _OPENMP
+    const int nthreads =
+        num_threads > 0 ? num_threads : omp_get_max_threads();
+#else
+    const int nthreads = 1;
+    (void)num_threads;
+#endif
+    const int n_pyr = 3 * n_cubes;
+    auto thread = [] {
+#ifdef _OPENMP
+        return omp_get_thread_num();
+#else
+        return 0;
+#endif
+    };
+    long long rays = 0;
+    std::vector<GammaScanStats> t_stats(nthreads);
+
+    // 1. per energy and pyramid, the breakpoints; pyramids with some are
+    //    integrated here, the others (plain) are left to 2.
+    std::vector<unsigned char> plain(static_cast<std::size_t>(n_W) *
+                                     n_pyr);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
+    reduction(+ : rays)
+#endif
+    for (int w = 0; w < n_W; ++w) {
+        std::vector<RootCache> caches(edges.size());
+        GammaScanStats& st = t_stats[thread()];
+        double vol = 0.0, regf = 0.0, dos = 0.0;
+        long long n_rays = 0;
+        for (int p = 0; p < n_pyr; ++p)
+            plain[static_cast<std::size_t>(w) * n_pyr + p] =
+                pyramid_contribution(model, cube_signs + 3 * (p / 3),
+                                     p % 3, W_query[w], edges, caches,
+                                     vol, regf, dos, n_rays, st, true,
+                                     want_re_g);
+        N_out[w] = vol;
+        ReG_out[w] = regf;
+        dos_out[w] = dos;
+        rays += n_rays;
+    }
+
+    // 2. the plain energies, ray by ray: each fixed ray built once, its
+    //    panels' roots warm-started along the energy axis
+    std::vector<std::vector<double>> t_vol(
+        nthreads, std::vector<double>(n_W, 0.0)),
+        t_regf = t_vol, t_dos = t_vol;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
+    reduction(+ : rays)
+#endif
+    for (int task = 0; task < n_pyr * 36; ++task) {
+        const int p = task / 36, ray = task % 36;
+        const int tid = thread();
+        GammaScanStats& st = t_stats[tid];
+        line::Lap lap(true);
+        FixedRay fr = fixed_ray(model, cube_signs + 3 * (p / 3), p % 3,
+                                ray, edges, far_rule);
+        lap.to(&st.seconds_ray_setup);
+        for (int w = 0; w < n_W; ++w) {
+            if (!plain[static_cast<std::size_t>(w) * n_pyr + p])
+                continue;
+            fr.add(W_query[w], edges, st, t_vol[tid][w], t_regf[tid][w],
+                   t_dos[tid][w], want_re_g);
+            ++rays;
+        }
+    }
+    for (int t = 0; t < nthreads; ++t)
+        for (int w = 0; w < n_W; ++w) {
+            N_out[w] += t_vol[t][w];
+            ReG_out[w] += t_regf[t][w];
+            dos_out[w] += t_dos[t][w];
+        }
+    if (stats)
+        stats->n_rays += rays;
+    if (stats)
+        for (const GammaScanStats& s : t_stats) {
+            stats->n_panels += s.n_panels;
+            stats->seconds_breakpoints += s.seconds_breakpoints;
+            stats->seconds_ray_setup += s.seconds_ray_setup;
+            stats->seconds_panel_roots += s.seconds_panel_roots;
+            stats->seconds_panel_rest += s.seconds_panel_rest;
+            stats->n_far_panels += s.n_far_panels;
+            stats->seconds_far_panels += s.seconds_far_panels;
+        }
+}
+
+} // namespace tres_serols

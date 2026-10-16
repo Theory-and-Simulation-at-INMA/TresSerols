@@ -1,0 +1,52 @@
+\chapter{Floating point}
+\label{app:floating-point}
+
+All of the library's arithmetic is IEEE 754 double precision. This appendix
+states the few facts about it that the book relies on.
+
+\section{Numbers and rounding}
+
+A double-precision number has a sign, an exponent of $11$ bits and a
+significand of $53$ bits, so that every real number $x$ in the normal range
+(about $10^{-308}$ to $10^{308}$) is represented by the nearest double,
+$\mathrm{fl}(x) = x(1 + \delta)$ with $\abs\delta \le u = 2^{-53} \approx
+\num{1.1e-16}$, the \emph{unit roundoff}. (The \emph{machine epsilon}, the
+gap between $1$ and the next double, is $2u = 2^{-52} \approx
+\num{2.2e-16}$.) Each of the four operations is correctly rounded:
+$\mathrm{fl}(a \circ b) = (a \circ b)(1 + \delta)$, $\abs\delta \le u$.
+
+\section{Cancellation}
+
+Subtracting two nearly equal numbers is exact, but it exposes the errors
+they already carry: if $a$ and $b$ have relative errors of order $u$ and
+$a - b$ is much smaller than $a$, the relative error of the difference is of
+order $u\abs a/\abs{a - b}$. This is \emph{cancellation}, and it is the
+reason for the stable quadratic formula (\cref{sec:quadratic}), the sign
+choice in Cardano's formula (\cref{sec:cardano}), the merged double roots
+of the partial fractions (\cref{sec:partial-fractions}), and the functions
+$\ee^w - 1$ and $(\ee^w - 1 - w)/w^2$ evaluated by series for small $w$
+(\cref{sec:phase}).
+
+\section{Conditioning and backward error}
+
+A problem is \emph{ill-conditioned} if small changes of its data change its
+solution substantially; the \emph{condition number} quantifies this
+sensitivity, as the ratio of the relative change of the solution to that of
+the data. No algorithm can overcome ill-conditioning: a double root of a
+polynomial, whose position moves by $\sqrt\delta$ under a perturbation
+$\delta$ of the coefficients, is known to about $10^{-8}$ at best
+(\cref{sec:cardano}). An algorithm is \emph{backward stable} if its result
+is the exact answer to a problem whose data differ from the given ones by a
+few units of roundoff; its error is then at most the condition number times
+$u$. The stopping test of the root finder (\cref{sec:aberth}) requires a
+backward error at the rounding level.
+
+\section{Contraction and reproducibility}
+
+A \emph{fused multiply--add} computes $ab + c$ with a single rounding
+instead of two. Compilers may \emph{contract} a multiplication and an
+addition into one where the processor has the instruction, unless
+instructed otherwise, and the result then depends on the processor and on the compiler's
+choices. The difference is one rounding, but in an ill-conditioned step it
+can change the result noticeably. The library is compiled with
+\code{-ffp-contract=off} for this reason (\cref{sec:reproducibility}).

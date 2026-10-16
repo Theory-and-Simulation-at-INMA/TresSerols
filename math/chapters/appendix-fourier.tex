@@ -1,0 +1,76 @@
+\chapter{Fourier series and periodicity}
+\label{app:fourier}
+
+Every integrand in this book is periodic over the zone. This
+appendix collects the facts about Fourier series that the main text uses:
+what they are, how fast their coefficients decay, and why that decay
+controls the accuracy of grid sums.
+
+\section{Definition}
+
+A function $f$ on $\R$ with period $1$, integrable over a period, has the
+\emph{Fourier coefficients}
+\begin{equation}
+  c_k = \int_0^1 f(u)\,\ee^{-2\cpi\ii ku}\dl{u}, \qquad k \in \Z,
+\end{equation}
+and, under mild conditions, is the sum of its \emph{Fourier series}
+\begin{equation}
+  f(u) = \sum_{k=-\infty}^{\infty} c_k\,\ee^{2\cpi\ii ku} .
+\end{equation}
+The functions $\ee^{2\cpi\ii ku}$ are orthonormal over a period,
+$\int_0^1\ee^{2\cpi\ii(k-l)u}\dl{u} = \delta_{kl}$, which gives the formula
+for $c_k$ by multiplying the series by $\ee^{-2\cpi\ii ku}$ and integrating.
+The constant term $c_0$ is the average of $f$. For a function of $d$
+variables with period $1$ in each, the same holds with $k \in \Z^d$ and
+$ku$ replaced by $\vb k\cdot\vb u$. If $f$ is real, $c_{-k} = \overline{c_k}$.
+
+\section{Smoothness and decay}
+
+\begin{theorem}{Decay of Fourier coefficients}{fourier-decay}
+  \begin{enumerate}[label=(\alph*)]
+    \item If $f$ has $p$ continuous derivatives (periodic), then
+      $\abs{c_k} \le \norm{f^{(p)}}_1/\abs{2\cpi k}^p$ for $k \ne 0$.
+    \item If $f$ extends to an analytic function in the strip
+      $\abs{\Im u} < \alpha$, bounded there by $M$, then
+      $\abs{c_k} \le M\ee^{-2\cpi\alpha'\abs{k}}$ for every $\alpha' < \alpha$.
+  \end{enumerate}
+\end{theorem}
+\begin{proof}
+  (a) Integrate by parts $p$ times; periodicity removes the boundary terms,
+  and each step brings a factor $1/(2\cpi\ii k)$.
+  (b) For $k > 0$, move the path of integration from $[0, 1]$ to
+  $[0, 1] - \ii\alpha'$: the integrand is analytic in between, and the
+  contributions of the two vertical sides cancel by periodicity, so by
+  Cauchy's theorem (\cref{app:complex}) the integral is unchanged. On the new
+  path $\abs{\ee^{-2\cpi\ii ku}} = \ee^{-2\cpi k\alpha'}$. For $k < 0$, move it
+  up instead.
+\end{proof}
+
+A jump in $f$ gives $c_k = O(1/k)$; a kink, $O(1/k^2)$; a smooth function
+decays faster than any power; an analytic one, exponentially, at a rate
+set by the distance of its nearest complex singularity from the real axis.
+
+\section{Grid sums}
+
+The average of $f$ over the $N$ points $j/N$ is the sum of the
+coefficients at multiples of $N$, \cref{thm:aliasing}:
+\begin{equation*}
+  \frac1N\sum_{j=0}^{N-1} f(j/N) = \sum_{m\in\Z} c_{mN} .
+\end{equation*}
+Combined with \cref{thm:fourier-decay}, this gives the accuracy of the
+trapezoid rule for periodic functions: $O(N^{-p})$ for a function with $p$
+derivatives, $O(\ee^{-2\cpi\alpha'N})$ for an analytic one. The same holds in
+$d$ dimensions on an $N_1 \times \dots \times N_d$ grid, with the
+coefficients at $(m_1N_1, \dots, m_dN_d)$. This is why the outer part of the
+reference of \cref{ch:reference}, a smooth periodic integrand, needs only a
+$64^3$ grid for ten digits, and why a grid sum of a delta function or a step
+function, whose coefficients do not decay, requires a different approach.
+
+\section{The phase factor}
+
+A function of $\vb u$ times $\ee^{2\cpi\ii\vb u\cdot\vb R}$, with $\vb R$ a
+vector of integers, has its Fourier coefficients shifted by $-\vb R$. On a
+grid of $N$ points per axis, $\vb R$ and $\vb R + N\vb m$ produce the same
+values at the nodes: they are \emph{aliases}. No method that uses only the
+nodes can distinguish them, which limits the supercell Green's matrices of
+\cref{ch:projected} to $\abs{R_a} < N_a/2$.

@@ -1,0 +1,59 @@
+\chapter{Notation and units}
+\label{app:notation}
+
+\section{Symbols}
+
+\begin{center}
+  \begin{tabular}{@{}p{0.22\textwidth}p{0.7\textwidth}@{}}
+    \toprule
+    symbol & meaning \\
+    \midrule
+    $\vb a_i$, $\vb b_j$ & primitive and reciprocal vectors,
+      $\vb a_i\cdot\vb b_j = \delta_{ij}$ (no $2\cpi$) \\
+    $\vb q$, $\vb k$ & wavevector, in cycles per length ($\vb k$ also used
+      for Cartesian wavevectors in the same units) \\
+    $\vb u = (u_1, u_2, u_3)$ & reduced coordinates, $\vb q = \sum_a u_a\vb b_a$;
+      the zone is $[0, 1)^3$ with volume $1$ \\
+    $N_a$, $h_a = 1/N_a$ & nodes per axis and grid step \\
+    $\vb x$ & local coordinates of a cube or leaf, in $[0, 1]^3$ \\
+    $D(\vb q)$ & mass-weighted dynamical matrix, periodic gauge \\
+    $n$, $n_\up{at}$ & number of bands, $3n_\up{at}$, and of atoms \\
+    $\lambda$, $\lambda'$, $\mu$ & band (mode) labels \\
+    $W_\lambda = \omega_\lambda^2$ & band, the squared angular frequency \\
+    $\vb e_\lambda$, $U$ & eigenvectors, as columns of $U$ \\
+    $V_a = U\hc(\partial_aD)U$ & velocity matrices \\
+    $N(W)$, $g(W)$ & number of states below $W$, density of states \\
+    $G(z)$ & trace of the lattice Green's function per cell;
+      $\Im G = -\cpi g$ on the real axis \\
+    $\GP$ & the centre of the zone \\
+    $P$, $P_W$ & characteristic polynomial of a block and its derivative
+      in $W$ \\
+    $S$, $\vb v$ & trace and Pauli vector of a pair's block \\
+    $\delta$, $\Theta$, $\PV$ & Dirac delta, Heaviside step, principal
+      value \\
+    $\ee$, $\ii$, $\cpi$ & the constants, upright \\
+    \bottomrule
+  \end{tabular}
+\end{center}
+
+Inner products and matrix elements are written in Dirac's notation:
+$\braket{\vb x}{\vb y} = \vb x\hc\vb y$ and
+$\mel{\vb x}{A}{\vb y} = \vb x\hc A\vb y$.
+
+\section{Units}
+
+The library takes no units of its own: the results are in the units of the
+input. The phonon examples follow phonopy's conventions:
+\begin{itemize}
+  \item ordinary frequencies $f$ in \unit{\tera\hertz};
+  \item angular frequencies $\omega = 2\cpi f$ in \unit{\rad\per\pico\second};
+    the symbol $\omega$ always denotes an angular frequency;
+  \item $W = \omega^2$ in \unit{(\rad\per\pico\second)^2};
+  \item wavevectors in \unit{\per\angstrom}, without the factor $2\cpi$;
+  \item densities of states per unit of the variable and per unit cell,
+    with one state per band: $g(\omega)$ in \unit{(\rad\per\pico\second)^{-1}},
+    $g(W)$ in \unit{(\rad\per\pico\second)^{-2}};
+  \item $G$ in the units of $1/W$.
+\end{itemize}
+Thermal conductivities, where they appear, are written in
+\unit{\watt\per\meter\per\kelvin}.

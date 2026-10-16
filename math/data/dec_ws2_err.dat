@@ -1,0 +1,8 @@
+# WS2 (6,6) nanotube, decimation against the library on 64 nodes: mean
+# relative differences of g (inside the spectrum) and Re G, and the mean
+# number of decimation steps, against eta / W_max
+eta g reg steps
+0.01 0.3960163109 0.418480573 7.1275
+0.001 0.2016814902 0.2228106654 9.71625
+0.0001 0.07881906081 0.103822152 12.26
+1e-05 0.03593221698 0.06265430079 14.90625

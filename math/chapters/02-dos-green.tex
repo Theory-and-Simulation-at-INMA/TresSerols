@@ -1,0 +1,475 @@
+\chapter{Densities of states and Green's functions}
+\label{ch:what}
+
+The library computes three functions of an energy variable: the number of
+states below it, the density of states, and the Green's function. This
+chapter defines them, evaluates them in closed form for the monatomic
+chain, and explains why the real part of the Green's function, the most
+difficult of the three, justifies the additional effort.
+
+Throughout this chapter the bands $W_\lambda(\vb u)$ are given exactly, as
+functions of the reduced coordinates $\vb u \in [0, 1)^3$. Grids and
+interpolation are introduced in later chapters.
+
+\section{Counting states}
+\label{sec:counting}
+
+A crystal of $N_\up{c}$ unit cells with periodic boundary conditions has
+exactly $N_\up{c}$ allowed wavevectors, uniformly spread over the zone, and
+$n$ modes at each. In the limit of a large crystal, the fraction of
+wavevectors in a region of the zone becomes the fraction of its volume. So
+the number of modes of band $\lambda$ with $W_\lambda < W$, per unit cell,
+is the fraction of the zone in which $W_\lambda(\vb u) < W$. In reduced
+coordinates, where the zone has volume 1, this is
+\begin{equation}
+  N_\lambda(W) = \int_{[0,1)^3} \Theta\pqty*{W - W_\lambda(\vb u)} \dvol{u},
+  \label{eq:n-band}
+\end{equation}
+where $\Theta$ is the Heaviside step function ($\Theta(x) = 1$ for $x > 0$,
+$0$ for $x < 0$). The total is $N(W) = \sum_\lambda N_\lambda(W)$. We call
+$N$ the \emph{cumulative density of states}, or the \emph{integrated DOS}.
+
+\begin{definition}{Normalization}{normalization}
+  Each band holds one state per unit cell: $N_\lambda(W)$ rises from $0$
+  below the band's minimum to $1$ above its maximum, and $N(W)$ from $0$ to
+  $n$, the number of bands. Other normalizations are obtained by
+  multiplying every result by a constant: the library's
+  \code{volume\_prefactor} (for instance $1/V_\up{cell}$ to count states
+  per unit volume instead of per cell) and \code{degeneracy} (for instance
+  $2$ for spin-degenerate electrons).
+\end{definition}
+
+$N_\lambda$ is non-decreasing. It is continuous if the band has no flat
+pieces (a set of positive volume where $W_\lambda$ is constant), which is
+the case for phonons except in contrived models.
+
+\section{The density of states}
+\label{sec:dos}
+
+The \emph{density of states} (DOS) is the derivative
+\begin{equation}
+  g(W) = \diff{N}{W}, \qquad
+  g_\lambda(W) = \diff{N_\lambda}{W}
+  = \int_{[0,1)^3} \delta\pqty*{W - W_\lambda(\vb u)} \dvol{u},
+  \label{eq:dos}
+\end{equation}
+so that $g(W)\,\dl{W}$ is the number of modes per cell with $W_\lambda$
+between $W$ and $W + \dl{W}$. The second expression follows from the first
+formally, by differentiating the step function under the integral; it
+involves the Dirac delta function, which requires some explanation.
+
+\subsection{The delta function}
+
+$\delta$ is not a function but a rule for integrating: for every continuous
+$f$,
+\begin{equation}
+  \int_{-\infty}^{\infty} \delta(x - a) f(x) \dl{x} = f(a).
+\end{equation}
+It is best understood as the limit of ordinary functions that become ever
+narrower and taller while keeping unit area. Two families of such
+\emph{nascent delta functions} appear in this book,
+\begin{equation}
+  \delta_\eta^\up{G}(x) = \frac{1}{\sqrt{2\cpi}\,\eta}\, \ee^{-x^2/2\eta^2},
+  \qquad
+  \delta_\eta^\up{L}(x) = \frac{1}{\cpi}\, \frac{\eta}{x^2 + \eta^2},
+  \label{eq:nascent}
+\end{equation}
+a Gaussian and a Lorentzian of width $\eta$. For continuous bounded $f$,
+$\int \delta_\eta(x) f(x) \dl{x} \to f(0)$ as $\eta \to 0^+$: substitute
+$x = \eta s$ to get $\int \delta_1(s) f(\eta s) \dl{s}$, and let
+$\eta \to 0$ under the integral.
+
+The step function is the integral of the delta function,
+$\Theta(x) = \int_{-\infty}^{x} \delta(s) \dl{s}$, which is how
+\eqref{eq:dos} follows from \eqref{eq:n-band}.
+
+The most important property for this book is the rule for the composition
+of the delta function with another function. If $h(x)$ is differentiable
+and has simple zeros $x_i$
+($h(x_i) = 0$, $h'(x_i) \ne 0$), then
+\begin{equation}
+  \delta\pqty*{h(x)} = \sum_i \frac{\delta(x - x_i)}{\abs{h'(x_i)}} .
+  \label{eq:delta-composition}
+\end{equation}
+To prove it, integrate against $f$ near one zero and change variables to
+$y = h(x)$, $\dl{y} = \abs{h'(x)}\dl{x}$ (the absolute value because the
+orientation of the integral flips if $h$ decreases):
+$\int \delta(h(x)) f(x) \dl{x} = \int \delta(y) f(x(y)) \dl{y} /
+\abs{h'(x(y))} = f(x_i)/\abs{h'(x_i)}$. Equation
+\eqref{eq:delta-composition} is the one-dimensional basis of the method of
+this book; \cref{ch:isosurfaces} generalizes it to three dimensions.
+
+\section{Frequencies instead of squared frequencies}
+\label{sec:change-of-variable}
+
+The library integrates in $W = \omega^2$, but densities of states are
+usually wanted per unit of $\omega$ or of $f = \omega/2\cpi$. Counting is
+independent of the variable: the number of modes with frequency below
+$\omega > 0$ is the number with $W$ below $\omega^2$, so
+$N(\omega) = N_W(\omega^2)$. Imaginary frequencies are conventionally
+reported as negative numbers, $\omega = -\sqrt{-W}$ for $W < 0$; with
+that convention
+\begin{equation}
+  N(\omega) = N_W\pqty*{\sgn(\omega)\,\omega^2},
+  \qquad
+  g(\omega) = \diff{N}{\omega} = 2\abs{\omega}\, g_W\pqty*{\sgn(\omega)\,\omega^2},
+  \label{eq:dos-omega}
+\end{equation}
+by the chain rule, and $g(f) = 2\cpi\, g(\omega)$. Subscripts are dropped
+when the variable is clear from the argument.
+
+\section{The Green's function}
+\label{sec:green}
+
+\subsection{Definition}
+
+For a complex number $z$ that is not on the real axis, define
+\begin{equation}
+  G(z) = \sum_\lambda \int_{[0,1)^3} \frac{1}{z - W_\lambda(\vb u)}
+  \dvol{u}
+  = \int_{[0,1)^3} \tr\bqty*{\pqty*{z - D(\vb u)}^{-1}} \dvol{u} .
+  \label{eq:green}
+\end{equation}
+The two forms are equal because $D = U\Lambda U\hc$ gives
+$(z - D)^{-1} = U (z - \Lambda)^{-1} U\hc$, whose trace is
+$\sum_\lambda 1/(z - W_\lambda)$. The matrix $(z - D)^{-1}$ is the
+\emph{resolvent} of the dynamical matrix, and $G$ is the trace of the
+\emph{lattice Green's function} per unit cell. Its physical meaning is that
+of a response function: the diagonal elements of the lattice Green's
+function give the displacement of an atom in response to an oscillating
+force applied to the same atom, and the trace collects them over the cell.
+Its significance is discussed in \cref{sec:why-re-g}.
+
+$G(z)$ is an analytic function of $z$ away from the real interval that the
+bands cover: the integrand is, and it is bounded there. It satisfies
+$G(\bar z) = \overline{G(z)}$, and for large $\abs{z}$, expanding
+$1/(z - W) = z^{-1} + W z^{-2} + \dots$,
+\begin{equation}
+  G(z) = \frac{n}{z} + \frac{M_1}{z^2} + \frac{M_2}{z^3} + \cdots,
+  \qquad
+  M_k = \sum_\lambda \int W_\lambda^k \dvol{u}
+  = \int W^k g(W) \dl{W},
+  \label{eq:moments}
+\end{equation}
+so in particular $zG(z) \to n$: a sum rule.
+
+\subsection{The real axis}
+
+On the real axis the integrand has poles where $W_\lambda(\vb u) = W$, and
+$G$ is defined as the limit from above,
+\begin{equation}
+  G(W) = \lim_{\eta\to 0^+} G(W + \ii\eta) .
+\end{equation}
+(This is the \emph{retarded} Green's function. The limit from below gives
+its complex conjugate, the advanced one.) To evaluate the limit we need one
+of the most useful identities of mathematical physics.
+
+\begin{theorem}{Sokhotski--Plemelj}{plemelj}
+  For every continuously differentiable $f$ that decays at infinity,
+  \begin{equation}
+    \lim_{\eta\to 0^+} \int_{-\infty}^{\infty} \frac{f(x)}{x + \ii\eta} \dl{x}
+    = \PV \int_{-\infty}^{\infty} \frac{f(x)}{x} \dl{x} - \ii\cpi f(0),
+  \end{equation}
+  where the \emph{principal value} is
+  \begin{equation}
+    \PV \int_{-\infty}^{\infty} \frac{f(x)}{x} \dl{x}
+    = \lim_{\epsilon\to 0^+} \pqty*{\int_{-\infty}^{-\epsilon} + \int_{\epsilon}^{\infty}}
+      \frac{f(x)}{x} \dl{x} .
+    \label{eq:pv}
+  \end{equation}
+  Symbolically, $1/(x + \ii 0) = \PV(1/x) - \ii\cpi\delta(x)$.
+\end{theorem}
+\begin{proof}
+  Split $1/(x + \ii\eta) = x/(x^2 + \eta^2) - \ii\eta/(x^2 + \eta^2)$. The
+  imaginary part is $-\cpi\delta^\up{L}_\eta(x)$, the Lorentzian
+  of~\eqref{eq:nascent}, and tends to $-\ii\cpi f(0)$. For the real part,
+  write $f(x) = f(0) + [f(x) - f(0)]$. The term with $f(0)$ vanishes by
+  symmetry, since $x/(x^2 + \eta^2)$ is odd. In the other, $[f(x) -
+  f(0)]/x$ is continuous (it tends to $f'(0)$) and
+  $x^2/(x^2 + \eta^2) \to 1$, so the integral tends to
+  $\int [f(x) - f(0)]/x \dl{x}$. That is the principal value: in
+  \eqref{eq:pv} the term $f(0)/x$ integrates to zero over the symmetric
+  pair of intervals for every $\epsilon$.
+\end{proof}
+
+The principal value exists because the two sides of the pole cancel: the
+integrand is large and positive on one side and large and negative on the
+other. The proof also suggests how to compute it in practice
+(\emph{singularity subtraction}): subtract $f(0)/x$, which integrates to
+something known, and integrate the regular remainder.
+
+Applying the theorem with $x = W - W_\lambda(\vb u)$ (in the form that
+\cref{ch:isosurfaces} makes precise) gives
+\begin{equation}
+  \Im G(W) = -\cpi g(W),
+  \qquad
+  \Re G(W) = \PV \sum_\lambda \int_{[0,1)^3}
+  \frac{\dvol{u}}{W - W_\lambda(\vb u)} .
+  \label{eq:im-re-g}
+\end{equation}
+The imaginary part is the density of states; the real part is a new
+quantity, the principal-value integral of $1/(W - W_\lambda)$ over the zone.
+
+\subsection{The Hilbert transform}
+
+Group the points of the zone by the value of $W_\lambda$: by the definition
+of the density of states,
+\begin{equation*}
+  \sum_\lambda \int_{[0,1)^3} F\pqty{W_\lambda(\vb u)} \dvol{u}
+  = \int_{-\infty}^{\infty} F(W') g(W') \dl{W'}
+\end{equation*}
+for any function $F$. With
+$F(W') = 1/(z - W')$,
+\begin{equation}
+  G(z) = \int_{-\infty}^{\infty} \frac{g(W')}{z - W'} \dl{W'},
+  \qquad
+  \Re G(W) = \PV \int_{-\infty}^{\infty} \frac{g(W')}{W - W'} \dl{W'} .
+  \label{eq:hilbert}
+\end{equation}
+The real part is the \emph{Hilbert transform} of the density of states
+(up to the conventional factor $1/\cpi$). The whole Green's function is
+therefore determined by $g$ alone. This relation follows from analyticity
+in the upper half plane, which in turn expresses causality (the response
+cannot precede the force), so it holds for every retarded Green's function.
+
+\section{The monatomic chain in closed form}
+\label{sec:chain-complete}
+
+All the quantities defined above can be computed in closed form for the
+chain of
+\cref{ex:chain}, $W(u) = W_\up{m} \sin^2(\cpi u)$ with $W_\up{m} = 4K/m$.
+
+\begin{example}{The number of states}{chain-n}
+  $W(u) < W$ (for $0 < W < W_\up{m}$) where $\abs{\sin(\cpi u)} <
+  \sqrt{W/W_\up{m}}$, that is for $u$ within
+  $\arcsin\pqty*{\sqrt{W/W_\up{m}}}/\cpi$ of $0$ or of $1$. Hence
+  \begin{equation*}
+    N(W) = \frac{2}{\cpi} \arcsin\pqty*{\sqrt{\frac{W}{W_\up{m}}}},
+    \qquad
+    g(W) = \diff{N}{W} = \frac{1}{\cpi\sqrt{W(W_\up{m} - W)}} .
+  \end{equation*}
+  The density of states diverges at both band edges, as $W^{-1/2}$ and
+  $(W_\up{m} - W)^{-1/2}$: these are \emph{van Hove singularities}
+  (\cref{ch:isosurfaces}). They are integrable, and $N$ is continuous. In
+  frequency, by~\eqref{eq:dos-omega},
+  $g(\omega) = 2/\pqty*{\cpi\sqrt{\omega_\up{m}^2 - \omega^2}}$: the
+  singularity at the bottom has disappeared (the acoustic modes of a chain
+  have a constant density of states in $\omega$), and the one at the top
+  remains.
+\end{example}
+
+\begin{example}{The Green's function}{chain-g}
+  With $\sin^2(\cpi u) = (1 - \cos\theta)/2$, $\theta = 2\cpi u$,
+  \begin{equation*}
+    G(z) = \frac{1}{2\cpi}\int_0^{2\cpi}
+    \frac{\dl{\theta}}{(z - W_\up{m}/2) + (W_\up{m}/2)\cos\theta} .
+  \end{equation*}
+  The standard integral $\int_0^{2\cpi} \dl{\theta}/(a + b\cos\theta) =
+  2\cpi/\sqrt{a^2 - b^2}$ (\cref{app:complex} derives it by residues)
+  gives, with $a^2 - b^2 = z(z - W_\up{m})$,
+  \begin{equation*}
+    G(z) = \frac{1}{\sqrt{z(z - W_\up{m})}},
+  \end{equation*}
+  where the branch of the square root is the one for which $G(z) \approx
+  1/z$ at large $\abs{z}$, as~\eqref{eq:moments} requires. On the real
+  axis this means
+  \begin{equation*}
+    G(W) = \begin{cases}
+      -1/\sqrt{W(W - W_\up{m})} & W < 0, \\
+      -\ii/\sqrt{W(W_\up{m} - W)} & 0 < W < W_\up{m}, \\
+      +1/\sqrt{W(W - W_\up{m})} & W > W_\up{m} .
+    \end{cases}
+  \end{equation*}
+  Inside the band, $G$ is purely imaginary, with $-\Im G/\cpi$ equal to
+  the $g$ of \cref{ex:chain-n}: the identity $\Im G = -\cpi g$ holds. The
+  real part vanishes inside the band (a peculiarity of the chain, where the
+  density of states is symmetric about the band centre) and is nonzero
+  outside, negative below and positive above, decaying as $1/W$ far away.
+  (\Cref{fig:chain-green}.)
+\end{example}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.8\textwidth, height = 0.42\textwidth,
+      xmin = -1, xmax = 2, ymin = -3.2, ymax = 3.2,
+      xlabel = {$W / W_\up{m}$},
+      ylabel = {$W_\up{m}\, G$},
+      legend pos = north west, legend cell align = left,
+      extra y ticks = {0}, extra y tick style = {grid = major, grid style = {slate!40}},
+    ]
+      \addplot[cerulean, thick, domain = 0.0005:0.9995, samples = 400]
+        {-1/sqrt(x*(1 - x))};
+      \addlegendentry{$\Im G = -\cpi g$}
+      \addplot[broom, thick, domain = -1:-0.0005, samples = 200, forget plot]
+        {-1/sqrt(x*(x - 1))};
+      \addplot[broom, thick, domain = 0:1, samples = 2, forget plot] {0};
+      \addplot[broom, thick, domain = 1.0005:2, samples = 200]
+        {1/sqrt(x*(x - 1))};
+      \addlegendentry{$\Re G$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The Green's function of the monatomic chain (\cref{ex:chain-g}),
+    in units of $1/W_\up{m}$. Inside the band $[0, W_\up{m}]$ it is purely
+    imaginary; outside, purely real. Both parts diverge at the band edges.}
+  \label{fig:chain-green}
+\end{figure}
+
+\section{The physical significance of the real part}
+\label{sec:why-re-g}
+
+The density of states answers \enquote{how many modes are there at this
+frequency?}. The Green's function answers \enquote{how does the crystal
+respond at this frequency?}, and its real part is needed as soon as that
+response feeds back on itself. The classic example is a point defect.
+
+\begin{example}{A light atom in the chain}{mass-defect}
+  Replace the atom at site $0$ of the monatomic chain by one of mass
+  $m(1 - \epsilon)$. In mass-weighted coordinates
+  $x_l = \sqrt{m}\, u_l$, Newton's equation at frequency $\omega$ for the
+  defect reads $m(1 - \epsilon)\omega^2 u_0 = \sum_{l'}\Phi(l' - 0)u_{l'}$,
+  which differs from the perfect crystal only by the term
+  $-\epsilon m\omega^2 u_0$. In matrix form,
+  \begin{equation*}
+    (W - D)\,\vb x = \epsilon W\, P_0\, \vb x,
+  \end{equation*}
+  where $D$ is the (real-space) dynamical matrix of the perfect chain and
+  $P_0$ projects on site 0. Multiply by the resolvent $(W - D)^{-1}$ and
+  take the component on site $0$:
+  $x_0 = \epsilon W\, [(W - D)^{-1}]_{00}\, x_0$. The site-diagonal element
+  of the resolvent is, by translation symmetry and~\eqref{eq:green}, the
+  Green's function $G(W)$ itself (one atom per cell, one direction). A
+  vibration localized on the defect therefore exists where
+  \begin{equation*}
+    1 = \epsilon W\, G(W) .
+  \end{equation*}
+  Outside the band $G$ is real, and with \cref{ex:chain-g} the condition
+  $\epsilon W = \sqrt{W(W - W_\up{m})}$ has the solution
+  $W_\up{loc} = W_\up{m}/(1 - \epsilon^2)$ for $0 < \epsilon < 1$: a
+  light atom produces a vibration above the band, localized around it.
+  This is entirely a statement about $\Re G$.
+\end{example}
+
+Inside the bands, the same algebra describes the scattering of phonons by
+the defect. The exact solution is the \emph{t-matrix}
+\begin{equation}
+  T(W) = \frac{V}{1 - G_{00}(W)\, V}, \qquad V = \epsilon W,
+\end{equation}
+and scattering rates are proportional to $\abs{T}^2$. If the defect is weak,
+$T \approx V$ (the Born approximation), and the rates need only the density
+of states, through Fermi's golden rule. Beyond it, the denominator
+$1 - G_{00}V$ involves $\Re G$ and $\Im G$ on an equal footing, and
+resonances (near zeros of $1 - V\Re G_{00}$) can enhance the scattering by
+orders of magnitude. For isotopes, vacancies and substitutions in real
+crystals, with several atoms per cell and three directions, $G_{00}$ becomes
+a matrix of local Green's functions; \cref{ch:projected} explains how the
+library computes those.
+
+The acoustic modes at low frequency dominate heat transport, which is why
+the accuracy of $\Re G$ at small $W$ receives special attention in this
+book (\cref{ch:gamma,ch:reference}).
+
+\section{Direct evaluation and the Hilbert transform}
+\label{sec:two-ways}
+
+Equation~\eqref{eq:hilbert} suggests computing $g$ first and $\Re G$ from
+it. The library does not do this; it computes $\Re G$ directly from its
+definition~\eqref{eq:im-re-g}, as a principal-value integral over the zone,
+with the same machinery and from the same data as $g$. There are three
+reasons.
+\begin{enumerate}
+  \item The Hilbert transform is \emph{non-local}: $\Re G$ at one energy
+    depends on $g$ at all energies, so an error in $g$ anywhere (at a van
+    Hove singularity, for instance) propagates to all energies. Computed
+    directly, $\Re G$
+    at $W$ depends on the bands near the isosurface $W_\lambda = W$ and,
+    smoothly, on the rest.
+  \item It needs $g$ on a fine grid of energies over the whole spectrum,
+    and its numerical evaluation needs care at the singularity of the
+    kernel (\cref{sec:hilbert-numerics}); the direct computation gives
+    $\Re G$ at exactly the energies requested.
+  \item The direct integral extends to quantities that have no simple
+    Hilbert-transform shortcut, such as the matrix elements of the lattice
+    Green's function between different atoms (\cref{ch:projected}).
+\end{enumerate}
+The Hilbert transform is still useful as an independent check: the library
+provides it as \code{tres\_serols.validation.hilbert\_transform\_re}, and
+agreement between the two routes is strong evidence that both are correct.
+
+\section{The output of the library}
+\label{sec:returns}
+
+The library offers the computation along two \emph{paths}, each returning
+only what it computes, because the costs are very different
+(\cref{ch:assembly}).
+\begin{description}
+  \item[The DOS path] (\code{band\_dos}, \code{phonon\_dos}) returns $N$ and
+    $g$. For phonons it takes frequencies $\omega$ and applies
+    \eqref{eq:dos-omega}.
+  \item[The Green's-function path] (\code{band\_greens},
+    \code{phonon\_greens}) returns $\Re G$ and $\Im G$, as functions of $W$.
+\end{description}
+Results come per band (or, for phonons, per \emph{channel}: a band on its
+own, or a group of bands treated together; \cref{part:phonons}) and in
+total. \Cref{fig:si-preview} shows them for silicon; the remainder of the
+book explains how they are obtained.
+
+\begin{figure}[p]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 1 by 3, vertical sep = 16mm},
+      width = 0.9\textwidth, height = 0.36\textwidth,
+      legend cell align = left, legend pos = north west,
+    ]
+      \nextgroupplot[xmin = 0, xmax = 100, ymin = 0,
+        xlabel = {$\omega$ (\unit{\rad\per\pico\second})},
+        ylabel = {$g(\omega)$ (\unit{\per(\rad\per\pico\second)})},
+        axis y line* = left]
+        \addplot[slate!50, line width = 2.2pt] table[x = omega, y = g_ref]
+          {data/si_spectra_omega.dat};
+        \addlegendentry{reference (tetrahedron, $64^3$)}
+        \addplot[cerulean, thick] table[x = omega, y = g_ts]
+          {data/si_spectra_omega.dat};
+        \addlegendentry{TresSerols, $12^3$}
+      \nextgroupplot[xmin = 0, ymin = 0,
+        xlabel = {$W$ (\unit{(\rad\per\pico\second)^2})},
+        ylabel = {$-\Im G(W) = \cpi g(W)$},
+        scaled y ticks = base 10:3]
+        \addplot[slate!50, line width = 2.2pt] table[x = W, y expr = pi*\thisrow{g_ref}]
+          {data/si_spectra_W.dat};
+        \addplot[cerulean, thick] table[x = W, y expr = pi*\thisrow{g_ts}]
+          {data/si_spectra_W.dat};
+      \nextgroupplot[xmin = 0,
+        xlabel = {$W$ (\unit{(\rad\per\pico\second)^2})},
+        ylabel = {$\Re G(W)$},
+        scaled y ticks = base 10:3,
+        extra y ticks = {0}, extra y tick style = {grid = major, grid style = {slate!40}}]
+        \addplot[slate!50, line width = 2.2pt] table[x = W, y = reg_ref]
+          {data/si_spectra_W.dat};
+        \addplot[cerulean, thick] table[x = W, y = reg_ts]
+          {data/si_spectra_W.dat};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Silicon. Top: the density of states per unit $\omega$, from the
+    DOS path. Middle and bottom: the imaginary and real parts of the
+    Green's function as functions of $W$, from the Green's-function path.
+    Thin lines: TresSerols from the bands on a $\GP$-centred $12^3$ grid.
+    Thick grey lines: the reference, the tetrahedron method on a $64^3$
+    grid (its $\Re G$ by the Hilbert transform), which uses $150$ times as
+    many wavevectors. The six bands give $N = 6$ at the top of the
+    spectrum. Data: \file{math/scripts/problem/si\_spectra.py}.}
+  \label{fig:si-preview}
+\end{figure}
+
+\begin{incode}
+  The public functions are in \file{src/tres\_serols/spectra.py}
+  (\code{band\_dos}, \code{band\_greens}) and
+  \file{src/tres\_serols/phonons.py} (\code{phonon\_dos},
+  \code{phonon\_greens}); their C++ counterparts are declared in
+  \file{cpp/include/tres\_serols/bands.hpp} and
+  \file{cpp/include/tres\_serols/phonons.hpp}. The conversion
+  \eqref{eq:dos-omega} is applied in \code{phonon\_dos}, with
+  $W = -\omega^2$ for negative $\omega$.
+\end{incode}

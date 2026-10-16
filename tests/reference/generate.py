@@ -1,0 +1,216 @@
+"""
+The reference regression data: N, g and Re G for fixed inputs.
+
+tests/test_reference.py recomputes each case with the current
+implementation and compares at rounding level. The case definitions below
+follow the current API; the inputs they use must stay the same. Each case
+runs both paths: N from the DOS path (for phonons at omega = sign(W)
+sqrt|W|), g = -Im G / pi and Re G from the Green's-function path at the
+stored W. (The tests check the paths against each other: tests/fixtures.py,
+band_both, phonon_both.)
+
+History of the stored tests/reference/<case>.npz:
+
+- generated from revision 6e78f0a (the Python implementation);
+- re-baselined when the per-band patches moved to C++ (phase 1): the new
+  patches equal the old ones to 4e-14 relative, and the old patches
+  integrated by the new code reproduce the old data to 1e-15; the new
+  rounding moves N by up to 2e-6 and g by up to 2.5e-4 of its maximum
+  (single energies next to van Hove points, where g is ill-conditioned);
+- re-baselined when the block patches moved to C++ (phase 2): frames and
+  window data equal the Python ones to 1e-14, pair and 3x3 patches to
+  1e-13, overlaps to 1e-15; the cases with blocks moved by up to 7e-8
+  (N, Re G), those without are unchanged;
+- re-baselined when the Gamma treatment moved to C++ (phase 4): the model's
+  coefficients equal the Python ones to 7e-13 (the same minimum-norm least
+  squares), the rule-4 checks to 2e-16, the radial integrals to 8e-12;
+  CsCl moved by 3e-9 (g) and the tetragonal crystal by 9e-8 (Re G);
+- silicon and tinisn re-baselined when the pair quadrature started
+  building its lines from per-leaf polynomials in the transverse
+  coordinates (the same coefficients summed in a different order): on the
+  Si 12^3 pairs alone N stays within 6e-15 and g, Re G within 5e-9 of
+  their maxima; the stored totals moved by 1.3e-9 (Si, g) and 1.2e-9
+  (TiNiSn, Re G); the other cases are unchanged;
+- cscl, silicon and tetragonal re-baselined when the root finder began
+  exploiting the real coefficients (updating only the real roots and one
+  member of each conjugate pair; the same roots, converged in a different
+  order) and the pair quadrature summed conjugate partial fractions once:
+  on the Si 12^3 pairs N stays within 1e-14 and g, Re G within 6e-9 of
+  their maxima; the stored totals moved by 1.2e-9 (CsCl and Si, g) and
+  3.7e-8 (tetragonal, Re G); the other cases are unchanged;
+- cscl, flexural, silicon, tetragonal and tinisn re-baselined for a
+  CORRECTION: the per-band far-line rule (energies outside a line's
+  range: g = 0, N a step, Re G by a Gauss rule with a rigorous error
+  bound) replaced the closed-form line integrals where they were wrong.
+  Checked against exact or independent values: Si (a patch 5000 below W's
+  range: the rule matches a dense long-double 128^3 Gauss reference to
+  1e-16, the old value was 4.3% off; totals moved by 7e-7 of Re G's
+  maximum); tetragonal (the rule 32.05926, dense reference 32.05942, old
+  31.50151; 7e-4); flexural (exactly flat optical bands: Cardano on a
+  constant cubic gave Re G(4.9) = +18474, the rule -11.28, as sum 1 / (W -
+  W_n) says); CsCl (spurious crossings above a patch's range: old N
+  0.99946 and g 2.2e-3 where the exact values are 1 and 0; 4e-7 in N).
+  sixband is unchanged;
+- cscl, flexural, silicon, tetragonal and tinisn re-baselined for a
+  CORRECTION found by checking the new DOS path against the
+  Green's-function path: Cardano's formula (cardano.cpp) took the root of the discriminant with
+  the sign that cancels, so for cubics with a small depressed coefficient p
+  (a2^2 ~ 3 a1 a3) all three roots were rounding noise (on a CsCl line:
+  0.367 and 1.314 +- 0.546i instead of -0.0747 and 1.535 +- 0.929i; a
+  "real root" inside the line where the band does not reach W). On that
+  CsCl cube g was 2.5% off, now equal to the DOS path (which skipped the
+  leaf by its Bernstein range) and to brute-force sampling. The stored
+  totals moved by up to 3.6e-4 (CsCl, g and Re G), 2.9e-4 (tetragonal),
+  1e-5 (Si), 3e-7 (TiNiSn) and 7e-10 (flexural) of their maxima; sixband is
+  unchanged.
+- all cases re-baselined for two per-band quadrature changes, checked
+  against references from cubes split into 3^3 and 4^3 sub-cubes: outer
+  breakpoints at the turning points of the face-crossing curves, with the
+  smoothstep substitution on segments that end at breakpoints; and a
+  CORRECTION, near-double roots merged only when their separation is
+  negligible next to their distance from the interval's ends (a fixed
+  threshold of 1e-3 merged a close conjugate pair next to an end -- a line
+  grazing the isosurface on a mirror-plane face -- and lost its 1/sqrt
+  behaviour: on a CsCl band-5 cube Re G 8.9 with the substitution, 1.67
+  without, 1.724 exact). On the InAs (ShengBTE Test-VASP) 12^3 bands the
+  per-band Re G error fell from 4.1e-3 to 4.2e-4 of its maximum and N's
+  from 5.4e-6 to 2.7e-6; CsCl band 5 at W = 7.995 went from 1.6058 to
+  1.6226 (exact 1.6228). The stored totals moved by up to 7.8e-6 (N),
+  1.8e-3 (g) and 5.4e-3 (Re G) of their maxima.
+
+    python tests/reference/generate.py [repository root] [case ...]
+
+regenerates the files; do it only after such a check, or when a change of
+results is intended.
+"""
+
+import os
+import sys
+import time
+
+import numpy as np
+
+OUT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(
+    sys.argv[1]
+    if __name__ == "__main__" and len(sys.argv) > 1
+    else os.path.join(OUT, "..", "..")
+)
+sys.path[:0] = [os.path.join(ROOT, "tests"), os.path.join(ROOT, "examples")]
+
+from fixtures import (  # noqa: E402
+    FlexuralModel,
+    band_both,
+    cscl_crystal,
+    make_six_band_model,
+    sample_on_grid,
+    tetragonal_crystal,
+)
+
+from tres_serols import (  # noqa: E402
+    BandGrid,
+    PhononGrid,
+    phonon_dos,
+    phonon_greens,
+)
+
+
+def sixband():
+    """The per-band path (as for any band structure), shifted 8^3 grid."""
+    W, gW = sample_on_grid(make_six_band_model(), 8, delta=0.037)
+    Wq = np.linspace(W.min() - 0.1, W.max() + 0.1, 150)
+    r = band_both(BandGrid(W, gW), Wq)
+    return dict(
+        W_query=Wq,
+        N=r.N.per_band,
+        dos=r.dos.per_band,
+        Re_G=r.re_g.per_band,
+    )
+
+
+def _auto(W, gW, U, V, Wq, **kw):
+    grid = PhononGrid(W, gW, eigenvectors=U, velocity_matrices=V)
+    g = phonon_greens(grid, Wq, max_depth=3, **kw)
+    d = phonon_dos(grid, np.sign(Wq) * np.sqrt(np.abs(Wq)), max_depth=3, **kw)
+    return dict(
+        W_query=Wq,
+        N=d.N.total,
+        dos=-g.im_g.total / np.pi,
+        Re_G=g.re_g.total,
+    )
+
+
+def cscl():
+    W, gW, U, V = cscl_crystal().grid_data(6)
+    Wq = np.linspace(-0.05, W.max() * 1.05, 60)
+    return _auto(W, gW, U, V, Wq, gamma_acoustic_radius=1)
+
+
+def flexural():
+    W, gW, U, V = FlexuralModel().grid_data(12)
+    Wq = np.concatenate(
+        [np.geomspace(1e-6, 1e-2, 20), np.linspace(0.02, W.max() * 1.05, 40)]
+    )
+    return _auto(W, gW, U, V, Wq, gamma_acoustic_radius=0)
+
+
+def tetragonal():
+    from tres_serols.symmetry import CrystalSymmetry
+
+    crystal = tetragonal_crystal()
+    W, gW, U, V = crystal.grid_data((8, 8, 6))
+    Wq = np.linspace(-0.05, W.max() * 1.05, 40)
+    sym = CrystalSymmetry.from_cell(
+        crystal.lattice, crystal.positions, crystal.numbers
+    )
+    return _auto(W, gW, U, V, Wq, gamma_acoustic_radius=0, symmetry=sym)
+
+
+def _phonopy_case(ph, grid, radius, W_low_max):
+    from phonopy_silicon_demo import (
+        grid_eigenvectors_and_velocity_matrices,
+        sample_bands_on_grid,
+    )
+
+    W, gW = sample_bands_on_grid(ph, grid)
+    U, V = grid_eigenvectors_and_velocity_matrices(ph, grid)
+    Wq = np.concatenate(
+        [
+            np.geomspace(1e-4, W_low_max, 30),
+            np.linspace(0.0, W.max() * 1.05, 120),
+        ]
+    )
+    return _auto(W, gW, U, V, Wq, gamma_acoustic_radius=radius)
+
+
+def silicon():
+    from phonopy_silicon_demo import load_silicon_calculator
+
+    return _phonopy_case(load_silicon_calculator(), 12, 2, 25.0)
+
+
+def tinisn():
+    from phonopy_tinisn_demo import load_tinisn_calculator
+
+    return _phonopy_case(load_tinisn_calculator(), 12, 2, 25.0)
+
+
+CASES = dict(
+    sixband=sixband,
+    cscl=cscl,
+    flexural=flexural,
+    tetragonal=tetragonal,
+    silicon=silicon,
+    tinisn=tinisn,
+)
+
+if __name__ == "__main__":
+    for name in sys.argv[2:] or CASES:
+        t0 = time.perf_counter()
+        try:
+            data = CASES[name]()
+        except FileNotFoundError as e:
+            print(f"{name}: skipped ({e})")
+            continue
+        np.savez_compressed(os.path.join(OUT, f"{name}.npz"), **data)
+        print(f"{name}: {time.perf_counter() - t0:.0f} s")

@@ -1,0 +1,431 @@
+\chapter{Polynomial interpolation}
+\label{ch:interpolation}
+
+The tetrahedron method models each band, piece by piece, by the linear
+function through its values at the nodes. The library uses a more accurate
+model:
+in each cube of the grid, a polynomial of degree three in each variable,
+fixed by the values \emph{and the gradients} at the eight corners. This
+chapter builds that model, the tricubic Hermite patch, from
+one-dimensional interpolation, and proves its two essential properties:
+it is continuous with its first derivatives across the faces of the cubes,
+and its error is $O(h^4)$ instead of the $O(h^2)$ of the linear model.
+
+\section{Interpolation on a line}
+\label{sec:interp-1d}
+
+\subsection{Lagrange interpolation and its error}
+
+\Cref{sec:interpolatory} introduced the polynomial $p$ of degree at most
+$n - 1$ through $n$ points $(x_i, f(x_i))$, in Lagrange's
+form~\eqref{eq:lagrange}. Its deviation from $f$ between the nodes is
+given by the following theorem.
+
+\begin{theorem}{Interpolation error}{interp-error}
+  If $f$ has $n$ continuous derivatives on an interval containing the
+  nodes $x_1, \dots, x_n$ and the point $x$, then
+  \begin{equation}
+    f(x) - p(x) = \frac{f^{(n)}(\xi)}{n!}\prod_{i=1}^{n}(x - x_i)
+    \label{eq:interp-error}
+  \end{equation}
+  for some $\xi$ in that interval.
+\end{theorem}
+\begin{proof}
+  If $x$ is a node, both sides vanish. Otherwise let
+  $\pi(t) = \prod_i(t - x_i)$ and consider
+  $\phi(t) = f(t) - p(t) - \bqty*{f(x) - p(x)}\pi(t)/\pi(x)$. It vanishes at
+  the $n$ nodes and at $x$: $n + 1$ points. By Rolle's theorem $\phi'$
+  vanishes at $n$ points, $\phi''$ at $n - 1$, and $\phi^{(n)}$ at one
+  point $\xi$. Since $p$ has degree at most $n - 1$ and $\pi$ is monic of
+  degree $n$, $\phi^{(n)}(\xi) = f^{(n)}(\xi) - [f(x) - p(x)]\,n!/\pi(x) =
+  0$.
+\end{proof}
+
+For two nodes $x_0$, $x_1 = x_0 + h$ (linear interpolation) the product
+$(x - x_0)(x - x_1)$ is at most $h^2/4$ in absolute value, so the error is
+at most $\tfrac{h^2}{8}\max\abs{f''}$: second order, as found for the
+tetrahedron method. This is the proof promised in \cref{thm:trapezoid-error}.
+
+It is tempting to conclude that more nodes, and a polynomial of higher
+degree, always give a better approximation. This is not the case, because
+the product in~\eqref{eq:interp-error} and the derivative $f^{(n)}$ can
+both grow with $n$. The classical example is Runge's function
+$1/(1 + 25x^2)$ on $[-1, 1]$ (\cref{fig:runge}): interpolation on equally
+spaced nodes oscillates strongly near the ends, and the oscillations grow
+without bound as the degree increases. Nodes clustered towards the ends
+(such as the Chebyshev nodes $\cos\pqty{\cpi(i + \tfrac12)/n}$) remedy
+this, but a grid in the Brillouin zone is equally spaced by nature. The
+appropriate strategy is therefore to keep the degree low and to improve
+accuracy by refining the grid:
+\emph{piecewise} interpolation of low degree.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.72\textwidth, height = 0.42\textwidth,
+      xmin = -1, xmax = 1, ymin = -0.5, ymax = 2.0,
+      xlabel = {$x$},
+      legend pos = north east, legend cell align = left,
+    ]
+      \addplot[slate!50, line width = 2.2pt] table[x = x, y = f]
+        {data/interp_runge.dat};
+      \addlegendentry{$1/(1 + 25x^2)$}
+      \addplot[broom, thick] table[x = x, y = equi] {data/interp_runge.dat};
+      \addlegendentry{degree 10, equally spaced nodes}
+      \addplot[cerulean, thick] table[x = x, y = cheb] {data/interp_runge.dat};
+      \addlegendentry{degree 10, Chebyshev nodes}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Runge's phenomenon: interpolation by a single polynomial of high
+    degree on equally spaced nodes diverges near the ends of the interval.
+    Data: \file{math/scripts/interpolation/interpolation.py}.}
+  \label{fig:runge}
+\end{figure}
+
+\subsection{Hermite interpolation}
+
+If the derivatives $f'(x_i)$ are known as well as the values, they can be
+interpolated too. With two nodes this gives the \emph{cubic Hermite
+interpolant}: the cubic $H$ with $H(x_0) = f(x_0)$, $H'(x_0) = f'(x_0)$,
+$H(x_1) = f(x_1)$ and $H'(x_1) = f'(x_1)$. On $[0, 1]$ (map any interval
+of length $h$ to it by $x = x_0 + ht$, which multiplies derivatives with
+respect to $t$ by $h$) it is
+\begin{equation}
+  H(t) = f_0\, h_{00}(t) + f'_0\, h_{10}(t) + f_1\, h_{01}(t) + f'_1\, h_{11}(t),
+  \label{eq:hermite-1d}
+\end{equation}
+with the four \emph{Hermite basis polynomials}
+\begin{equation}
+  \begin{aligned}
+    h_{00}(t) &= 2t^3 - 3t^2 + 1, & h_{10}(t) &= t^3 - 2t^2 + t, \\
+    h_{01}(t) &= -2t^3 + 3t^2, & h_{11}(t) &= t^3 - t^2,
+  \end{aligned}
+  \label{eq:hermite-basis}
+\end{equation}
+where $f'_0$, $f'_1$ are now the derivatives with respect to $t$. Each
+basis polynomial has one of the four quantities equal to $1$ and the other
+three equal to $0$ (for instance, $h_{10}(0) = h_{10}(1) = 0$,
+$h'_{10}(0) = 1$, $h'_{10}(1) = 0$), which proves the interpolation
+property (\cref{fig:hermite-basis}). The cubic is unique, because a cubic with
+double roots at both $0$ and $1$ is zero.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.66\textwidth, height = 0.4\textwidth,
+      xmin = 0, xmax = 1, ymin = -0.2, ymax = 1.05, domain = 0:1, samples = 101,
+      xlabel = {$t$},
+      legend pos = outer north east, legend cell align = left,
+    ]
+      \addplot[cerulean, thick] {2*x^3 - 3*x^2 + 1};
+      \addlegendentry{$h_{00}$}
+      \addplot[broom, thick] {-2*x^3 + 3*x^2};
+      \addlegendentry{$h_{01}$}
+      \addplot[cerulean, thick, dashed] {x^3 - 2*x^2 + x};
+      \addlegendentry{$h_{10}$}
+      \addplot[broom, thick, dashed] {x^3 - x^2};
+      \addlegendentry{$h_{11}$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The cubic Hermite basis~\eqref{eq:hermite-basis}. The solid
+    curves carry the values at the ends, the dashed ones the slopes.}
+  \label{fig:hermite-basis}
+\end{figure}
+
+\begin{theorem}{Hermite interpolation error}{hermite-error}
+  If $f$ has four continuous derivatives on $[x_0, x_0 + h]$, then
+  \begin{equation}
+    f(x) - H(x) = \frac{f^{(4)}(\xi)}{4!}(x - x_0)^2(x - x_0 - h)^2,
+    \qquad
+    \abs{f - H} \le \frac{h^4}{384}\max\abs*{f^{(4)}} .
+    \label{eq:hermite-error}
+  \end{equation}
+  The derivative error is $O(h^3)$.
+\end{theorem}
+\begin{proof}
+  As for \cref{thm:interp-error}, with
+  $\pi(t) = (t - x_0)^2(t - x_0 - h)^2$: the auxiliary function now has
+  double roots at the ends and a simple one at $x$, five roots counted with
+  multiplicity, and Rolle's theorem applied four times (taking care of the
+  double roots, at which $\phi'$ also vanishes) leaves a root of
+  $\phi^{(4)}$. The maximum of $\pi$ is $(h/2)^4$, at the midpoint. For
+  the derivative, $f' - H'$ vanishes at both ends and, by Rolle, at some
+  interior point; it is the derivative of a function that is $O(h^4)$ on an
+  interval of length $h$, and a similar argument bounds it by
+  $O(h^3)\max\abs{f^{(4)}}$.
+\end{proof}
+
+\Cref{fig:interp-1d} illustrates both bounds on the chain band
+$W = 4\sin^2(\cpi u)$. The bound~\eqref{eq:hermite-error} with
+$\max\abs{W^{(4)}} = 2(2\cpi)^4$ predicts $\num{1.98e-3}$ for $8$ nodes;
+the measured error is $\num{1.81e-3}$. Piecewise Hermite interpolation
+needs twice as much data per node as linear interpolation (a value and a
+slope), but the additional cost is amply repaid: with the same $16$ nodes
+it is $300$
+times more accurate, and its slope is $400$ times more accurate than the
+slopes of the linear interpolant.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[
+      width = 0.72\textwidth, height = 0.46\textwidth,
+      xmin = 3.5, xmax = 72, ymin = 1e-7, ymax = 20,
+      xtick = {4, 8, 16, 32, 64}, xticklabels = {4, 8, 16, 32, 64},
+      xlabel = {number of nodes $n$}, ylabel = {maximum error},
+      legend pos = outer north east, legend cell align = left,
+    ]
+      \addplot[broom, thick, mark = square*, mark size = 1.2pt]
+        table[x = n, y = linear] {data/interp_1d.dat};
+      \addlegendentry{linear, $W$}
+      \addplot[broom, thick, dashed, mark = square, mark size = 1.2pt]
+        table[x = n, y = linear_d] {data/interp_1d.dat};
+      \addlegendentry{linear, $W'$}
+      \addplot[cerulean, thick, mark = *, mark size = 1.2pt]
+        table[x = n, y = hermite] {data/interp_1d.dat};
+      \addlegendentry{Hermite, $W$}
+      \addplot[cerulean, thick, dashed, mark = o, mark size = 1.2pt]
+        table[x = n, y = hermite_d] {data/interp_1d.dat};
+      \addlegendentry{Hermite, $W'$}
+      \addplot[ink, thin, densely dotted, domain = 4:64] {3117.6/384/x^4};
+      \addlegendentry{bound~\eqref{eq:hermite-error}}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{Piecewise interpolation of the chain band $4\sin^2(\cpi u)$ on $n$
+    equally spaced nodes: the linear interpolant is accurate to $O(h^2)$ and
+    its slope to $O(h)$; the cubic Hermite interpolant to $O(h^4)$ and
+    $O(h^3)$. Data: \file{math/scripts/interpolation/interpolation.py}.}
+  \label{fig:interp-1d}
+\end{figure}
+
+Piecewise Hermite interpolation has a further important property: the
+interpolant is continuous \emph{with its first derivative} across the
+nodes, because the pieces on both sides of a node are given the same value
+and the same slope there. It is $C^1$, while the piecewise linear
+interpolant is only $C^0$, with a kink at every node.
+
+\section{The tricubic Hermite patch}
+\label{sec:tricubic}
+
+\subsection{Tensor products}
+
+In two or three dimensions, the one-dimensional basis can be multiplied
+along the axes, in the same way as the quadrature rules of
+\cref{sec:tensor}. In the cube $[0, 1]^3$ with local coordinates
+$\vb x = (x, y, z)$, the products
+\begin{equation}
+  h_{a_1 b_1}(x)\, h_{a_2 b_2}(y)\, h_{a_3 b_3}(z),
+  \qquad a_i, b_i \in \Bqty{0, 1},
+\end{equation}
+are $4^3 = 64$ polynomials of degree at most three in each variable. The
+index $b_i$ selects the corner along axis $i$, and $a_i$ selects a value
+($a_i = 0$) or a derivative ($a_i = 1$) along that axis. So the $64$
+products correspond one to one to the following data: at each of the $8$
+corners $\vb c \in \Bqty{0, 1}^3$, the $8$ quantities
+\begin{equation}
+  f, \quad \partial_x f, \quad \partial_y f, \quad \partial_z f, \quad
+  \partial_{xy} f, \quad \partial_{yz} f, \quad \partial_{zx} f, \quad
+  \partial_{xyz} f,
+  \label{eq:hermite-data}
+\end{equation}
+each derivative taken once at most along each axis. A product of
+one-dimensional basis polynomials is $1$ for its own datum at its own
+corner and $0$ for all the others, as in one dimension.
+
+\begin{definition}{Tricubic Hermite patch}{tricubic}
+  Given the $64$ data~\eqref{eq:hermite-data} at the corners of a cube, the
+  \emph{tricubic Hermite patch} is
+  \begin{equation}
+    P(\vb x) = \sum_{\vb c,\, \vb a}
+      \partial^{\vb a} f(\vb c)\;
+      h_{a_1 c_1}(x)\, h_{a_2 c_2}(y)\, h_{a_3 c_3}(z)
+    = \sum_{i,j,k=0}^{3} c_{ijk}\, x^i y^j z^k,
+    \label{eq:tricubic}
+  \end{equation}
+  the sum running over the $8$ corners $\vb c$ and the $8$ derivative
+  orders $\vb a \in \Bqty{0, 1}^3$. Expanded in the power basis, it has
+  $64$ coefficients $c_{ijk}$.
+\end{definition}
+
+The coefficients can be obtained from the data by multiplying out the
+basis polynomials. Equivalently, the $64$ conditions \enquote{the
+$\partial^{\vb a}$ derivative of $\sum c_{ijk}x^iy^jz^k$ at corner $\vb c$
+equals the datum} form a $64 \times 64$ linear system $A\vb c = \vb d$, and
+$A$ is invertible because the tensor-product construction exhibits a
+solution for every right-hand side. The library builds $A$ once, inverts
+it, and obtains the coefficients of every patch by a matrix--vector
+product. This form of the tricubic interpolant was popularized by Lekien
+and Marsden~\cite{lekien2005} for interpolating fields in three
+dimensions.
+
+\subsection{Continuity across faces}
+
+\begin{theorem}{The patches form a $C^1$ function}{c1}
+  If neighbouring cubes are given the same data at their common corners,
+  their patches agree on the common face, and so do their gradients.
+\end{theorem}
+\begin{proof}
+  Take the face $x = 1$ of one cube, which is the face $x = 0$ of its
+  neighbour. On it, $h_{a0}(1) = 0$ for both $a$, $h_{01}(1) = 1$ and
+  $h_{11}(1) = 0$, so the restriction of~\eqref{eq:tricubic} to the face
+  involves only the data $f$, $\partial_y f$, $\partial_z f$ and
+  $\partial_{yz} f$ at the four corners of the face. It is the bicubic
+  Hermite interpolant of these data, the same on both sides. The
+  derivative $\partial_x P$ on the face likewise involves only
+  $\partial_x f$, $\partial_{xy} f$, $\partial_{zx} f$ and $\partial_{xyz}
+  f$ at the face's corners (now $h'_{11}(1) = 1$ and the others vanish), so
+  it too is the same on both sides. The derivatives along the face follow
+  from the agreement of the values.
+\end{proof}
+
+The patches of all cubes thus form one function over the whole zone that is
+continuous with its gradient; the script for this chapter measures the
+jumps across faces of the library's patches at $10^{-13}$ for the values
+and $10^{-12}$ for the gradients, at the level of rounding errors. Second
+derivatives do jump across faces in general. This $C^1$ property is
+essential in
+\cref{part:engine}: the isosurfaces of the model have no kinks where they
+pass from cube to cube, and their normals, which determine $g$ through
+$1/\abs{\nabla W}$, are continuous.
+
+\subsection{Accuracy}
+
+Applying \cref{thm:hermite-error} along each axis in turn shows that the
+tricubic patch reproduces every polynomial of degree at most three in each
+variable, and that its error for a smooth function is $O(h^4)$: write
+$f - P$ as the sum of the errors of interpolating along $x$, then along
+$y$ the result, then along $z$, each bounded by~\eqref{eq:hermite-error}
+with a fourth derivative along that axis (of $f$ or of its one-dimensional
+interpolants, which are bounded by those of $f$). Its gradient is accurate
+to $O(h^3)$.
+
+\section{Mixed partials from finite differences}
+\label{sec:finite-differences}
+
+The library is given values and gradients at the nodes
+(\cref{sec:input}), but the patch needs the mixed partials
+$\partial_{uv}W$, $\partial_{vw}W$, $\partial_{wu}W$ and $\partial_{uvw}W$
+too. They are estimated from the gradients at the neighbouring nodes by
+\emph{finite differences}.
+
+\subsection{Central differences}
+
+For a smooth function $\phi$ of one variable, Taylor's theorem gives
+\begin{equation*}
+  \phi(u \pm h) = \phi(u) \pm h\phi'(u) + \frac{h^2}{2}\phi''(u)
+    \pm \frac{h^3}{6}\phi'''(u) + O(h^4),
+\end{equation*}
+and subtracting the two,
+\begin{equation}
+  \frac{\phi(u + h) - \phi(u - h)}{2h} = \phi'(u) + \frac{h^2}{6}\phi'''(u)
+    + O(h^4) .
+  \label{eq:central-difference}
+\end{equation}
+The \emph{central difference} is accurate to second order: the even powers
+cancel. The one-sided difference $[\phi(u + h) - \phi(u)]/h$ is only first
+order.
+
+\subsection{The mixed partials}
+
+Applied to the gradient component $\partial_v W$ along the axis $u$, the
+central difference estimates $\partial_u\partial_v W$; applied to
+$\partial_u W$ along $v$, it estimates the same quantity. The library takes
+their average,
+\begin{equation}
+  \partial_{uv} W \approx \frac12\bqty*{
+    \frac{\partial_v W(\vb u + h_u\hat{\vb e}_u) - \partial_v W(\vb u - h_u\hat{\vb e}_u)}{2h_u}
+    + \frac{\partial_u W(\vb u + h_v\hat{\vb e}_v) - \partial_u W(\vb u - h_v\hat{\vb e}_v)}{2h_v}},
+  \label{eq:mixed-fd}
+\end{equation}
+and similarly for $\partial_{vw}W$ and $\partial_{wu}W$; the third-order
+$\partial_{uvw}W$ is the central difference along $w$ of the estimated
+$\partial_{uv}W$. Neighbours are found with periodic wrapping of the node
+indices, so that the stencil works across the boundary of $[0, 1)^3$ like
+anywhere else: this is where the periodicity of the bands enters the
+construction.
+
+\paragraph{Preservation of the order.} The estimate~\eqref{eq:mixed-fd} has
+an error $O(h^2)$. In the patch, however, the mixed partials enter in
+cube-local units: $\partial_{xy} = h_uh_v\,\partial_{uv}$. An error of
+$O(h^2)$ in $\partial_{uv}W$ becomes an error of $O(h^4)$ in the local
+datum, and hence in the patch. The third partial, with error $O(h^2)$, is
+multiplied by $h^3$. The finite differences therefore do not spoil the
+$O(h^4)$ accuracy. The values and gradients, which carry most of the
+weight, are used exactly as given.
+
+\begin{decision}[: mixed partials by differences, not as input]
+  The library could ask the caller for the mixed partials, but phonon codes
+  do not provide them (they give group velocities, that is gradients, from
+  the Hellmann--Feynman theorem; second derivatives of the bands would need
+  second-order perturbation theory and are singular at degeneracies). The
+  differences are inexpensive and preserve the order.
+\end{decision}
+
+\section{Accuracy of the tricubic model}
+\label{sec:interp-errors}
+
+\Cref{tab:interp-3d} measures the maximum interpolation error, over random
+points of the zone, for the band
+\begin{equation}
+  W(\vb u) = 3 - (c_1c_2 + c_2c_3 + c_3c_1) + \tfrac12(1 - c_1c_2c_3),
+  \qquad c_a = \cos(2\cpi u_a),
+  \label{eq:test-band}
+\end{equation}
+chosen because it is not separable: its mixed partials are not zero, so
+that their estimation is genuinely tested. Three models are compared: the
+trilinear interpolant of the values (the cube analogue of the tetrahedron
+method's linear model), the library's tricubic patches, and tricubic patches
+built with the exact mixed partials.
+
+\begin{table}[t]
+  \centering
+  \caption{Maximum errors of interpolating the test band~\eqref{eq:test-band}
+    (range $[0, 4.5]$) on $n^3$ grids, over $400$ random points. Data:
+    \file{math/scripts/interpolation/interpolation.py}.}
+  \label{tab:interp-3d}
+  \begin{tabular}{@{}r S[table-format = 1.2e-1] S[table-format = 1.2e-1]
+      S[table-format = 1.2e-1] S[table-format = 1.2e-1]@{}}
+    \toprule
+    $n$ & {trilinear} & {tricubic} & {tricubic, exact mixed} & {tricubic gradient} \\
+    \midrule
+    4  & 1.06e0  & 1.08e-1 & 5.38e-2 & 1.20e0 \\
+    6  & 5.78e-1 & 1.94e-2 & 1.25e-2 & 3.36e-1 \\
+    8  & 3.12e-1 & 5.82e-3 & 3.35e-3 & 1.01e-1 \\
+    12 & 1.60e-1 & 9.64e-4 & 7.80e-4 & 2.53e-2 \\
+    16 & 1.16e-1 & 4.11e-4 & 3.67e-4 & 1.20e-2 \\
+    24 & 4.66e-2 & 5.96e-5 & 6.05e-5 & 3.11e-3 \\
+    32 & 2.25e-2 & 1.74e-5 & 1.62e-5 & 1.10e-3 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The numbers confirm the theory. The trilinear error falls by about four
+per doubling of $n$, the tricubic one by about sixteen; the gradient error
+by about eight. Estimated and exact mixed partials give nearly the same
+accuracy once the grid resolves the band ($n \gtrsim 12$). On a $12^3$
+grid the tricubic model is $170$ times more accurate than the trilinear
+one, and as accurate as a trilinear model would be on a grid about $13$
+times finer in each direction, that is, with two thousand times more
+nodes.
+
+This is the motivation for the approach. The density of states will
+inherit the accuracy of the model wherever the integration of the model is
+exact, so $O(h^4)$ in the model should mean errors in $N$ and $g$ that
+fall as $h^4$, not $h^2$, provided two conditions hold: the band must be
+smooth, so that the error bounds apply (\cref{ch:smoothness} examines
+where it is not), and the model must be integrated exactly, which is
+considerably more difficult for a tricubic than for a linear function
+(\cref{part:engine}).
+
+\begin{incode}
+  The $64 \times 64$ Hermite system and its inverse are in
+  \file{cpp/src/hermite.cpp} (\code{basis\_inverse},
+  \code{coefficients}); the corner and derivative orders are listed in
+  \file{cpp/src/hermite.hpp}. The finite differences~\eqref{eq:mixed-fd} and
+  the assembly of the corner data in cube-local units are in
+  \file{cpp/src/band\_patches.cpp}. The Python function
+  \code{tres\_serols.band\_patches} returns the coefficients $c_{ijk}$ of
+  any patch.
+\end{incode}

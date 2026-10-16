@@ -1,0 +1,653 @@
+\chapter{Phonons and the Brillouin zone}
+\label{ch:phonons}
+
+This chapter fixes the setting of the whole book: what a crystal is, what
+its reciprocal space looks like, where the phonon bands come from and in
+which form they reach the library. Much of it is standard material, but it
+also fixes the conventions, which are those of the code and differ in a few
+places (factors of $2\cpi$, the choice of the cell of reciprocal space, the
+phases of the eigenvectors) from those of many textbooks.
+
+\section{Crystals}
+\label{sec:crystals}
+
+A crystal is a periodic arrangement of atoms. Its periodicity is described
+by a \emph{lattice}: the set of all vectors
+\begin{equation}
+  \vb R_{\vb l} = l_1 \vb a_1 + l_2 \vb a_2 + l_3 \vb a_3,
+  \qquad \vb l = (l_1, l_2, l_3) \in \Z^3,
+  \label{eq:lattice}
+\end{equation}
+where the three linearly independent vectors $\vb a_1$, $\vb a_2$, $\vb a_3$
+are the \emph{primitive vectors}. Translating the whole crystal by any
+$\vb R_{\vb l}$ leaves it unchanged. The parallelepiped spanned by the
+primitive vectors is the \emph{unit cell}; its volume is
+\begin{equation}
+  V_\up{cell} = \abs{\vb a_1 \cdot (\vb a_2 \times \vb a_3)}.
+\end{equation}
+The unit cell contains $n_\up{at}$ atoms, the \emph{basis}. Atom $\kappa$
+($\kappa = 1, \dots, n_\up{at}$) has mass $m_\kappa$ and sits at
+$\vb r_\kappa$ inside the cell; its copy in the cell $\vb l$ sits at
+$\vb R_{\vb l} + \vb r_\kappa$.
+
+\begin{example}{Silicon}{si-structure}
+  Silicon has the diamond structure. Its lattice is face-centred cubic
+  (fcc) with cubic lattice parameter $a \approx \qty{5.4}{\angstrom}$; one
+  choice of primitive vectors is
+  \begin{equation*}
+    \vb a_1 = \tfrac{a}{2}(0, 1, 1), \quad
+    \vb a_2 = \tfrac{a}{2}(1, 0, 1), \quad
+    \vb a_3 = \tfrac{a}{2}(1, 1, 0),
+  \end{equation*}
+  with $V_\up{cell} = a^3/4$. The basis has two atoms, at $\vb r_1 = 0$ and
+  $\vb r_2 = \tfrac{a}{4}(1, 1, 1)$. This crystal is the main real example of
+  the book: its force constants come from the phonopy example
+  data~\cite{togo2023phonopy} that ships with the library.
+\end{example}
+
+\section{Reciprocal space}
+\label{sec:reciprocal}
+
+\subsection{The reciprocal lattice}
+
+The \emph{reciprocal vectors} $\vb b_1$, $\vb b_2$, $\vb b_3$ are defined by
+\begin{equation}
+  \vb a_i \cdot \vb b_j = \delta_{ij},
+  \label{eq:reciprocal}
+\end{equation}
+that is, the matrix whose rows are the $\vb b_j$ is the inverse transpose of
+the matrix whose rows are the $\vb a_i$. Explicitly,
+$\vb b_1 = (\vb a_2 \times \vb a_3)/[\vb a_1 \cdot (\vb a_2 \times \vb a_3)]$
+and cyclic permutations. They span the \emph{reciprocal lattice}
+$\vb G_{\vb m} = m_1 \vb b_1 + m_2 \vb b_2 + m_3 \vb b_3$, $\vb m \in \Z^3$.
+
+\begin{decision}[: no $2\cpi$ in the reciprocal vectors]
+  Solid-state textbooks usually define $\vb a_i \cdot \vb b_j =
+  2\cpi\delta_{ij}$ and write plane waves as $\ee^{\ii\vb k\cdot\vb r}$.
+  This book, the library and phonopy use the crystallographers'
+  convention~\eqref{eq:reciprocal} and write plane waves as
+  $\ee^{2\cpi\ii\vb q\cdot\vb r}$. The two are related by $\vb k = 2\cpi\vb
+  q$. With this choice $\vb q$ is measured in cycles per length (for
+  instance \unit{\per\angstrom}), and the important identity is
+  \begin{equation}
+    \ee^{2\cpi\ii\vb G\cdot\vb R} = 1
+    \quad\text{for every lattice vector $\vb R$ and reciprocal vector $\vb
+    G$},
+    \label{eq:GR}
+  \end{equation}
+  since $\vb G_{\vb m}\cdot\vb R_{\vb l} = \sum_i m_i l_i$ is an integer.
+\end{decision}
+
+\subsection{Reduced coordinates}
+
+Every wavevector can be written in the basis of the reciprocal vectors,
+\begin{equation}
+  \vb q = u_1 \vb b_1 + u_2 \vb b_2 + u_3 \vb b_3,
+  \label{eq:reduced}
+\end{equation}
+and the numbers $\vb u = (u_1, u_2, u_3)$ are its \emph{reduced coordinates}.
+In the code and in the rest of the book they are also called $(u, v, w)$.
+The change of variables from $\vb q$ to $\vb u$ is linear, with constant
+Jacobian
+\begin{equation}
+  \dvol{q} = \abs{\vb b_1 \cdot (\vb b_2 \times \vb b_3)} \dvol{u}
+  = \frac{\dvol{u}}{V_\up{cell}}.
+  \label{eq:jacobian-q-u}
+\end{equation}
+(The volume of the reciprocal cell is the inverse of the volume of the direct
+cell; this follows from $\det(\mat B) = 1/\det(\mat A)$ for the matrices of
+the two sets of vectors.)
+
+Translating $\vb q$ by a reciprocal vector $\vb G_{\vb m}$ adds the integers
+$\vb m$ to $\vb u$. A function of $\vb q$ that is unchanged under such
+translations is therefore, in reduced coordinates, a function of period 1 in
+each of $u_1$, $u_2$, $u_3$.
+
+Derivatives transform as follows. If $f(\vb q)$ is a function of the
+wavevector, then by the chain rule and~\eqref{eq:reduced},
+\begin{equation}
+  \diffp{f}{u_a} = \vb b_a \cdot \nabla_{\vb q} f .
+  \label{eq:reduced-gradient}
+\end{equation}
+The library is given, and works with, these \emph{reduced gradients}
+$\partial f/\partial u_a$, never with Cartesian ones. The conversion is left
+to the caller and requires only~\eqref{eq:reduced-gradient}.
+
+\subsection{The Brillouin zone and the unit cell of reciprocal space}
+
+Every function we shall integrate (bands, densities, Green's functions) is
+periodic in reciprocal space: it takes the same value at $\vb q$ and at
+$\vb q + \vb G$. To integrate such a function over \enquote{all distinct
+wavevectors} we need a region that contains exactly one representative of
+each class $\vb q + \Bqty{\vb G}$: a \emph{primitive cell} of the reciprocal
+lattice. There are infinitely many choices.
+\begin{itemize}
+  \item The \emph{first Brillouin zone} (BZ) is the Wigner--Seitz cell of the
+    reciprocal lattice: the points closer to $\vb G = 0$ than to any other
+    reciprocal lattice point. It has the full point symmetry of the crystal,
+    which is why band structures are plotted along its high-symmetry lines.
+  \item The \emph{reciprocal parallelepiped} is the set of $\vb q$ whose
+    reduced coordinates lie in $[0, 1)^3$. It has no particular symmetry,
+    but it is a cube in reduced coordinates.
+\end{itemize}
+
+\begin{theorem}{Independence of the primitive cell}{any-cell}
+  Let $f$ be periodic over the reciprocal lattice and integrable, and let
+  $C_1$ and $C_2$ be two primitive cells of the reciprocal lattice. Then
+  $\int_{C_1} f \dvol{q} = \int_{C_2} f \dvol{q}$.
+\end{theorem}
+\begin{proof}
+  The translates $C_2 + \vb G$ of $C_2$ tile space without overlap, so they
+  cut $C_1$ into pieces $C_1 \cap (C_2 + \vb G)$. Translating each piece by
+  $-\vb G$ leaves the integral of the periodic $f$ unchanged and maps it to
+  $(C_1 - \vb G) \cap C_2$. These images do not overlap (they are pieces of
+  the translates $C_1 - \vb G$, which tile space) and they fill $C_2$. Hence
+  $\int_{C_1} f = \sum_{\vb G} \int_{C_1 \cap (C_2 + \vb G)} f =
+  \sum_{\vb G} \int_{(C_1 - \vb G) \cap C_2} f = \int_{C_2} f$.
+\end{proof}
+
+\Cref{fig:cells} shows both cells for a two-dimensional hexagonal lattice.
+The library always integrates over the reciprocal parallelepiped, because
+in reduced coordinates it is the unit cube $[0, 1)^3$, which a regular grid
+divides into equal small cubes. We shall nevertheless keep calling it
+\enquote{the zone} and writing $\int_\BZ$: by \cref{thm:any-cell} the
+integrals are the same.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.55, >=Stealth]
+    % hexagonal reciprocal lattice: b1 = (1, 0), b2 = (1/2, sqrt3/2)
+    \def\bx{1.0}\def\by{0.0}\def\cx{0.5}\def\cy{0.8660254}
+    % Wigner-Seitz cell (first Brillouin zone): a hexagon
+    \fill[cerulean, opacity=0.18]
+      (30:0.57735) -- (90:0.57735) -- (150:0.57735) -- (210:0.57735)
+      -- (270:0.57735) -- (330:0.57735) -- cycle;
+    \draw[cerulean, thick]
+      (30:0.57735) -- (90:0.57735) -- (150:0.57735) -- (210:0.57735)
+      -- (270:0.57735) -- (330:0.57735) -- cycle;
+    % reciprocal parallelogram [0,1)^2
+    \fill[broom, opacity=0.18] (0, 0) -- (\bx, \by) -- (\bx+\cx, \by+\cy)
+      -- (\cx, \cy) -- cycle;
+    \draw[broom, thick] (0, 0) -- (\bx, \by) -- (\bx+\cx, \by+\cy)
+      -- (\cx, \cy) -- cycle;
+    \draw[->, thick, ink] (0, 0) -- (\bx, \by)
+      node[below right=-1pt] {$\vb b_1$};
+    \draw[->, thick, ink] (0, 0) -- (\cx, \cy)
+      node[above left=-1pt] {$\vb b_2$};
+    \begin{scope}
+      \clip (-2.1, -1.5) rectangle (2.3, 1.95);
+      \foreach \i in {-4,...,4}
+        \foreach \j in {-3,...,3}
+          \fill[ink] ({\i*\bx + \j*\cx}, {\i*\by + \j*\cy}) circle (0.05);
+    \end{scope}
+    \node[below left=-1pt, ink] at (0, 0) {$\GP$};
+    \draw[cerulean, thin] (-0.25, -0.45) -- (-0.75, -1.15)
+      node[below, font=\small] {first Brillouin zone};
+    \draw[broom!80!black, thin] (1.2, 0.6) -- (1.75, 1.15)
+      node[above right=-2pt, font=\small] {$\vb u \in [0, 1)^2$};
+  \end{tikzpicture}
+  \caption{Two primitive cells of a hexagonal reciprocal lattice (dots): the
+    first Brillouin zone (the hexagon) and the parallelogram of reduced
+    coordinates $[0, 1)^2$ that the library integrates over. Both contain
+    exactly one copy of every distinct wavevector, and by
+    \cref{thm:any-cell} the integral of any periodic function over either is
+    the same.}
+  \label{fig:cells}
+\end{figure}
+
+With~\eqref{eq:jacobian-q-u}, the integral over the zone of a periodic
+function becomes
+\begin{equation}
+  \int_\BZ f(\vb q) \dvol{q}
+  = \frac{1}{V_\up{cell}} \int_{[0,1)^3} f(\vb u) \dvol{u},
+\end{equation}
+and averages over the zone, the quantities needed in most of this book, are
+integrals over the unit cube:
+\begin{equation}
+  \frac{\int_\BZ f \dvol{q}}{\int_\BZ \dvol{q}}
+  = \int_{[0,1)^3} f(\vb u) \dvol{u} .
+  \label{eq:zone-average}
+\end{equation}
+
+\section{The harmonic crystal}
+\label{sec:harmonic}
+
+\subsection{Force constants}
+
+Let $u_{\vb l\kappa\alpha}(t)$ be the displacement of atom $\kappa$ in cell
+$\vb l$ from its equilibrium position, along the Cartesian direction
+$\alpha \in \Bqty{x, y, z}$. Expanding the potential energy of the crystal in
+powers of the displacements around equilibrium,
+\begin{equation}
+  E_\up{pot} = E_0
+  + \frac12 \sum_{\vb l\kappa\alpha} \sum_{\vb l'\kappa'\beta}
+    \Phi_{\kappa\alpha,\kappa'\beta}(\vb l, \vb l')\,
+    u_{\vb l\kappa\alpha} u_{\vb l'\kappa'\beta}
+  + O(u^3),
+\end{equation}
+where the linear term is absent because the forces vanish at equilibrium.
+The \emph{harmonic approximation} keeps only the quadratic term. The
+coefficients
+\begin{equation}
+  \Phi_{\kappa\alpha,\kappa'\beta}(\vb l, \vb l')
+  = \diffp{E_\up{pot}}{{u_{\vb l\kappa\alpha}},{u_{\vb l'\kappa'\beta}}}
+  \bigg|_{u = 0}
+\end{equation}
+are the \emph{(second-order, or harmonic) force constants}. They have three
+properties that matter here.
+\begin{enumerate}
+  \item \emph{Symmetry}: $\Phi_{\kappa\alpha,\kappa'\beta}(\vb l, \vb l') =
+    \Phi_{\kappa'\beta,\kappa\alpha}(\vb l', \vb l)$, since second
+    derivatives commute.
+  \item \emph{Lattice periodicity}: they depend on $\vb l$ and $\vb l'$ only
+    through $\vb l' - \vb l$, because the crystal looks the same from every
+    cell. We write $\Phi_{\kappa\alpha,\kappa'\beta}(\vb l' - \vb l)$.
+  \item \emph{Translational invariance} (the \emph{acoustic sum rule}):
+    displacing the whole crystal rigidly costs no energy and produces no
+    force, so
+    \begin{equation}
+      \sum_{\vb l'\kappa'} \Phi_{\kappa\alpha,\kappa'\beta}(\vb l' - \vb l) = 0
+      \quad\text{for all } \kappa, \alpha, \beta.
+      \label{eq:asr}
+    \end{equation}
+\end{enumerate}
+In practice the force constants come from a first-principles calculation:
+either from the forces on the atoms of a supercell in which one atom has been
+displaced (the finite-displacement method, used by phonopy) or from
+density-functional perturbation theory. The library does not use them
+directly.
+
+\subsection{The equations of motion and the dynamical matrix}
+
+Newton's equations for the displacements are
+\begin{equation}
+  m_\kappa \ddot u_{\vb l\kappa\alpha}
+  = - \diffp{E_\up{pot}}{u_{\vb l\kappa\alpha}}
+  = - \sum_{\vb l'\kappa'\beta}
+      \Phi_{\kappa\alpha,\kappa'\beta}(\vb l' - \vb l)\,
+      u_{\vb l'\kappa'\beta}.
+  \label{eq:newton}
+\end{equation}
+Because the coefficients depend only on $\vb l' - \vb l$, the system is
+diagonalized by plane waves. We seek solutions of the form
+\begin{equation}
+  u_{\vb l\kappa\alpha}(t) = \frac{1}{\sqrt{m_\kappa}}\,
+  e_{\kappa\alpha}\, \ee^{2\cpi\ii\vb q\cdot\vb R_{\vb l}}\, \ee^{-\ii\omega t},
+  \label{eq:ansatz}
+\end{equation}
+with a wavevector $\vb q$, an angular frequency $\omega$ and a vector of
+$3n_\up{at}$ complex amplitudes $e_{\kappa\alpha}$. The factor
+$1/\sqrt{m_\kappa}$ is a convenience that will make the matrix below
+Hermitian. Substituting into~\eqref{eq:newton} and dividing by
+$\sqrt{m_\kappa}\,\ee^{2\cpi\ii\vb q\cdot\vb R_{\vb l}}\,\ee^{-\ii\omega t}$,
+\begin{equation}
+  \omega^2 e_{\kappa\alpha} = \sum_{\kappa'\beta} D_{\kappa\alpha,\kappa'\beta}(\vb q)\,
+    e_{\kappa'\beta},
+\end{equation}
+with the \emph{dynamical matrix}
+\begin{equation}
+  D_{\kappa\alpha,\kappa'\beta}(\vb q) = \frac{1}{\sqrt{m_\kappa m_{\kappa'}}}
+  \sum_{\vb R} \Phi_{\kappa\alpha,\kappa'\beta}(\vb R)\,
+  \ee^{2\cpi\ii\vb q\cdot\vb R},
+  \label{eq:dynmat}
+\end{equation}
+where the sum runs over all lattice vectors $\vb R = \vb R_{\vb l'} -
+\vb R_{\vb l}$. $D(\vb q)$ is a $3n_\up{at} \times 3n_\up{at}$ matrix; its
+rows and columns are labelled by the pair (atom, Cartesian direction). We
+write $n = 3n_\up{at}$ for its dimension: the number of phonon bands.
+
+\begin{theorem}{Properties of the dynamical matrix}{dynmat}
+  \begin{enumerate}[label=(\alph*)]
+    \item $D(\vb q)$ is Hermitian: $D(\vb q)\hc = D(\vb q)$.
+    \item $D(\vb q + \vb G) = D(\vb q)$ for every reciprocal vector $\vb G$.
+    \item $D(\vb q)$ is an infinitely differentiable (indeed analytic)
+      function of $\vb q$ if the force constants decay fast enough with
+      $\abs{\vb R}$; in particular if they have finite range.
+    \item At $\vb q = 0$ the three vectors $e_{\kappa\alpha} =
+      \sqrt{m_\kappa}\,\delta_{\alpha\beta}$, $\beta = x, y, z$, are
+      eigenvectors with eigenvalue $0$.
+  \end{enumerate}
+\end{theorem}
+\begin{proof}
+  (a) By the symmetry of the force constants and lattice periodicity,
+  $\Phi_{\kappa'\beta,\kappa\alpha}(-\vb R) =
+  \Phi_{\kappa\alpha,\kappa'\beta}(\vb R)$, so
+  $\overline{D_{\kappa'\beta,\kappa\alpha}(\vb q)} =
+  (m_\kappa m_{\kappa'})^{-1/2} \sum_{\vb R}
+  \Phi_{\kappa'\beta,\kappa\alpha}(\vb R)\, \ee^{-2\cpi\ii\vb q\cdot\vb R}$,
+  which after $\vb R \to -\vb R$ is $D_{\kappa\alpha,\kappa'\beta}(\vb q)$.
+  (b) Follows from~\eqref{eq:GR}. (c) A finite sum of exponentials is
+  analytic; an infinite one is too if its terms decay exponentially, and
+  remains $p$ times differentiable if
+  $\sum_{\vb R} \abs{\vb R}^p \abs{\Phi(\vb R)} < \infty$. (d) By the
+  acoustic sum rule~\eqref{eq:asr},
+  $\sum_{\kappa'\beta'} D_{\kappa\alpha,\kappa'\beta'}(0)
+  \sqrt{m_{\kappa'}}\,\delta_{\beta'\beta} = m_\kappa^{-1/2}
+  \sum_{\vb R\kappa'} \Phi_{\kappa\alpha,\kappa'\beta}(\vb R) = 0$.
+\end{proof}
+
+Property (c) underlies every method in this book: the matrix $D(\vb q)$ is
+smooth. Its eigenvalues, as will be shown, are not always smooth.
+
+\subsection{Bands}
+
+For each $\vb q$, the Hermitian matrix $D(\vb q)$ has $n$ real eigenvalues
+and an orthonormal basis of eigenvectors,
+\begin{equation}
+  D(\vb q)\, \vb e_\lambda(\vb q) = W_\lambda(\vb q)\, \vb e_\lambda(\vb q),
+  \qquad \lambda = 1, \dots, n,
+\end{equation}
+which we collect into the unitary matrix $U(\vb q)$ whose columns are the
+$\vb e_\lambda$, so that $D = U \Lambda U\hc$ with
+$\Lambda = \diag(W_1, \dots, W_n)$. For inner products and matrix elements
+we use Dirac's notation: $\ket{\vb e_\lambda}$ is the column vector
+$\vb e_\lambda$, $\bra{\vb e_\lambda}$ its conjugate transpose
+$\vb e_\lambda\hc$, so that $\braket{\vb e_\mu}{\vb e_\lambda} =
+\vb e_\mu\hc\vb e_\lambda = \delta_{\mu\lambda}$ and
+$\mel{\vb e_\mu}{A}{\vb e_\lambda} = \vb e_\mu\hc A\, \vb e_\lambda$ for any
+$n \times n$ matrix $A$. The eigenvalues are the squared
+frequencies,
+\begin{equation}
+  W_\lambda = \omega_\lambda^2 ,
+\end{equation}
+and the functions $\vb q \mapsto W_\lambda(\vb q)$ are the \emph{phonon
+bands}. A crystal is \emph{dynamically stable} if all $W_\lambda \ge 0$; a
+negative eigenvalue means an imaginary frequency, a mode that grows instead
+of oscillating. The library does not assume stability: $W$ may be negative.
+
+The label $\lambda$ needs a rule, since an eigenvalue solver returns
+eigenvalues as an unordered set. The rule used throughout, and the one that
+phonon codes use by default, is to \emph{sort by value}:
+$W_1(\vb q) \le W_2(\vb q) \le \dots \le W_n(\vb q)$ at every $\vb q$. This
+choice is simple and unambiguous, but it has a consequence that occupies a
+substantial part of this book: where two physical branches cross, the sorted bands
+exchange identity and develop kinks (\cref{ch:smoothness}).
+
+\begin{decision}[: the library works with $W = \omega^2$]
+  The library integrates the bands $W_\lambda = \omega_\lambda^2$, the
+  eigenvalues of $D$, not the frequencies $\omega_\lambda$. The reason (a
+  matter of smoothness at $\GP$) is explained in \cref{sec:why-w}; in
+  short, $\omega \approx c\abs{\vb q}$ has a cone at $\GP$, where its
+  gradient jumps, while $W \approx c^2\abs{\vb q}^2$ has a minimum with a
+  continuous gradient (and, for a single isotropic band, an ordinary smooth
+  one). Results in
+  $\omega$ are obtained from results in $W$ by an exact change of variables
+  (\cref{sec:change-of-variable}).
+\end{decision}
+
+\subsection{Units}
+
+The code follows the conventions of phonopy. Phonopy reports
+\emph{ordinary frequencies} $f$ in \unit{\tera\hertz}; the angular frequency
+is $\omega = 2\cpi f$, in \unit{\rad\per\pico\second}, and $W = \omega^2$ is
+in \unit{(\rad\per\pico\second)^2}. Thus $f = \qty{1}{\tera\hertz}$
+corresponds to $\omega = \qty{6.283}{\rad\per\pico\second}$ and
+$W = \qty{39.48}{(\rad\per\pico\second)^2}$. The symbol $\omega$ always
+denotes an angular frequency in this book; ordinary frequencies are always
+called $f$.
+
+\section{Two exactly solvable examples}
+\label{sec:chain-examples}
+
+\begin{example}{The monatomic chain}{chain}
+  Atoms of mass $m$ on a line with spacing $a$, each joined to its two
+  neighbours by springs of stiffness $K$. Then $n_\up{at} = 1$, the motion
+  is along the line only ($n = 1$), the reciprocal \enquote{vector} is
+  $b = 1/a$, and the only nonzero force constants are $\Phi(0) = 2K$ and
+  $\Phi(\pm a) = -K$ (the sum is zero, as~\eqref{eq:asr} demands). By
+  \eqref{eq:dynmat}, with $q = u/a$,
+  \begin{equation*}
+    W(u) = \frac{1}{m}\pqty*{2K - K\ee^{2\cpi\ii u} - K\ee^{-2\cpi\ii u}}
+    = \frac{2K}{m}\pqty*{1 - \cos(2\cpi u)}
+    = \frac{4K}{m}\sin^2(\cpi u) .
+  \end{equation*}
+  The band has period 1 in $u$, a minimum $W = 0$ at $u = 0$ (the acoustic
+  mode), and a maximum $W_\up{max} = 4K/m$ at the zone boundary
+  $u = \tfrac12$. The frequency is $\omega(u) = \sqrt{W_\up{max}}\,
+  \abs{\sin(\cpi u)}$: note the absolute value. Near $u = 0$,
+  $\omega \approx \cpi\sqrt{W_\up{max}}\,\abs{u}$ has a corner, while
+  $W \approx \cpi^2 W_\up{max} u^2$ is a smooth parabola (\cref{fig:chain}).
+\end{example}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 2 by 1, horizontal sep = 18mm},
+      width = 0.47\textwidth, height = 0.36\textwidth,
+      xmin = -0.5, xmax = 1.0, xtick = {-0.5, 0, 0.5, 1},
+      xlabel = {$u$},
+      domain = -0.5:1.0, samples = 301,
+    ]
+      \nextgroupplot[ylabel = {$\omega / \sqrt{W_\up{max}}$}, ymin = 0, ymax = 1.1]
+        \addplot[cerulean, thick] {abs(sin(180*x))};
+      \nextgroupplot[ylabel = {$W / W_\up{max}$}, ymin = 0, ymax = 1.1]
+        \addplot[cerulean, thick] {sin(180*x)^2};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The monatomic chain of \cref{ex:chain}, over one and a half
+    periods. The frequency (left) has a corner at every acoustic minimum
+    $u \in \Z$; its square $W$ (right) is smooth everywhere.}
+  \label{fig:chain}
+\end{figure}
+
+\begin{example}{The diatomic chain}{diatomic}
+  Consider now two alternating masses $m_1$ and $m_2$, with the same springs $K$
+  between neighbours, and a cell of length $a$ that contains one atom of
+  each kind. The dynamical matrix is $2 \times 2$. Atom 1 of cell $l$ is
+  bound to atom 2 of cells $l$ and $l-1$; collecting the force constants as
+  before,
+  \begin{equation*}
+    D(u) = \begin{pmatrix}
+      \dfrac{2K}{m_1} & -\dfrac{K}{\sqrt{m_1 m_2}}\pqty*{1 + \ee^{-2\cpi\ii u}} \\[2ex]
+      -\dfrac{K}{\sqrt{m_1 m_2}}\pqty*{1 + \ee^{2\cpi\ii u}} & \dfrac{2K}{m_2}
+    \end{pmatrix}.
+  \end{equation*}
+  It is Hermitian and has period 1 in $u$. Its eigenvalues are
+  \begin{equation*}
+    W_\mp(u) = K\pqty*{\frac{1}{m_1} + \frac{1}{m_2}}
+      \mp K\sqrt{\pqty*{\frac{1}{m_1} + \frac{1}{m_2}}^2
+      - \frac{4\sin^2(\cpi u)}{m_1 m_2}},
+  \end{equation*}
+  an acoustic band $W_-$ that vanishes at $u = 0$ and an optical band $W_+$
+  that starts at $2K(1/m_1 + 1/m_2)$. At the zone boundary they are
+  $2K/m_1$ and $2K/m_2$, separated by a gap unless $m_1 = m_2$. When the
+  masses are equal the gap closes and the two bands touch at
+  $u = \tfrac12$: indeed, the chain is then the monatomic chain described
+  with a doubled cell, and its single band has been \emph{folded} into two.
+  At the touching point both bands have kinks (one has a maximum with a
+  corner, the other a minimum with a corner) even though $D(u)$ is perfectly
+  smooth. This is the simplest instance of the problem treated in
+  \cref{ch:pairs}.
+\end{example}
+
+\section{Silicon}
+\label{sec:silicon}
+
+\Cref{fig:si-dispersion} shows the six phonon bands of silicon along a path
+through the high-symmetry points of its Brillouin zone, computed from the
+force constants of the example data with phonopy. The lowest three bands
+are acoustic; near $\GP$ they are the two \emph{transverse acoustic} (TA)
+bands and the \emph{longitudinal acoustic} (LA) band, with displacements
+perpendicular and parallel to $\vb q$. The upper three are optical (TO and
+LO); at $\GP$ they are degenerate, at
+$\omega \approx \qty{95}{\rad\per\pico\second}$ ($f \approx
+\qty{15.1}{\tera\hertz}$).
+
+Several degeneracies are apparent. Along $\GP$--X and $\GP$--L, the two TA
+bands coincide over the whole line, and so do the two TO bands: these
+degeneracies are imposed by symmetry, and they play an important role in
+what follows (\cref{ch:pairs,ch:symmetry}). At X, the LA and LO bands meet. At $\GP$
+all three acoustic bands vanish together (\cref{ch:gamma}).
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.9\textwidth, height = 0.5\textwidth,
+      xmin = 0, xmax = 0.6915663104, ymin = 0, ymax = 105,
+      xtick = {0, 0.182942485, 0.2744137275, 0.3390936634, 0.5331334709, 0.6915663104},
+      xticklabels = {$\GP$, X, W, K, $\GP$, L},
+      xmajorgrids, major grid style = {slate!30},
+      ylabel = {$\omega$ (\unit{\rad\per\pico\second})},
+      ytick = {0, 20, 40, 60, 80, 100},
+    ]
+      \foreach \n in {1, ..., 6} {
+        \addplot[cerulean, thick] table[x = s, y = w\n] {data/si_dispersion.dat};
+      }
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Phonon dispersion of silicon from the example force constants,
+    along $\GP$--X--W--K--$\GP$--L. The horizontal coordinate is the
+    distance along the path in reciprocal space. Bands are sorted by value
+    at each point; where two of them are degenerate, the curves coincide.}
+  \label{fig:si-dispersion}
+\end{figure}
+
+\section{Gradients of the bands}
+\label{sec:gradients}
+
+The library needs, at every grid point, the gradient of every band. Phonon
+codes provide it through the \emph{group velocities}, from an identity that
+deserves a derivation.
+
+\begin{theorem}{Hellmann--Feynman}{hellmann-feynman}
+  Let $D(\vb u)$ be a differentiable Hermitian matrix and $\vb e_\lambda$ a
+  normalized eigenvector of a \emph{non-degenerate} eigenvalue $W_\lambda$.
+  Then $W_\lambda$ is differentiable and
+  \begin{equation}
+    \diffp{W_\lambda}{u_a} = \mel*{\vb e_\lambda}{\diffp{D}{u_a}}{\vb e_\lambda} .
+    \label{eq:hellmann-feynman}
+  \end{equation}
+\end{theorem}
+\begin{proof}
+  Differentiate $D\vb e_\lambda = W_\lambda\vb e_\lambda$:
+  $(\partial_a D)\vb e_\lambda + D\,\partial_a\vb e_\lambda =
+  (\partial_a W_\lambda)\vb e_\lambda + W_\lambda\,\partial_a\vb e_\lambda$.
+  Multiply on the left by $\bra{\vb e_\lambda}$ and use
+  $\bra{\vb e_\lambda} D = W_\lambda \bra{\vb e_\lambda}$ (Hermiticity):
+  the terms with $\partial_a\vb e_\lambda$ cancel, and
+  $\braket{\vb e_\lambda}{\vb e_\lambda} = 1$
+  leaves~\eqref{eq:hellmann-feynman}.
+  (That a non-degenerate eigenvalue and its eigenvector can be chosen
+  differentiable is a standard result of perturbation theory; see
+  \cref{app:linear-algebra}.)
+\end{proof}
+
+The proof also indicates how to treat the off-diagonal matrix elements.
+Define the
+\emph{velocity matrices}
+\begin{equation}
+  V_a(\vb u) = U(\vb u)\hc\, \diffp{D}{u_a}(\vb u)\, U(\vb u),
+  \qquad a = 1, 2, 3,
+  \label{eq:velocity-matrices}
+\end{equation}
+the derivatives of $D$ in the basis of its eigenvectors:
+$(V_a)_{\mu\lambda} = \mel{\vb e_\mu}{\partial_a D}{\vb e_\lambda}$. Their
+diagonal elements are the band gradients~\eqref{eq:hellmann-feynman}; their
+off-diagonal elements describe the rotation of the eigenvectors. Multiplying
+the
+differentiated eigenvalue equation by $\bra{\vb e_\mu}$ instead, with
+$\mu \ne \lambda$, gives
+\begin{equation}
+  (W_\lambda - W_\mu) \braket{\vb e_\mu}{\partial_a\vb e_\lambda}
+  = (V_a)_{\mu\lambda},
+  \label{eq:eigvec-derivative}
+\end{equation}
+so the eigenvectors rotate rapidly where two bands come close, and the formula
+breaks down where they touch. At a degeneracy, the gradient of each band is
+not even defined; what is defined is the whole block of $V_a$ within the
+degenerate subspace. \Cref{ch:pairs,ch:gamma} are built on this
+observation.
+
+In reduced coordinates, the phonon codes' group velocities
+$\nabla_{\vb q}\omega_\lambda$ give the gradients the library needs through
+\eqref{eq:reduced-gradient} and the chain rule:
+\begin{equation}
+  \diffp{W_\lambda}{u_a} = 2\omega_\lambda\, \vb b_a\cdot\nabla_{\vb q}\omega_\lambda .
+  \label{eq:grad-w-from-omega}
+\end{equation}
+This conversion is exact, and it gives $\nabla W_\lambda \to 0$ at $\GP$
+for the acoustic bands, as it should at a minimum with a continuous gradient.
+
+\section{The gauge of the eigenvectors}
+\label{sec:gauge}
+
+An eigenvector is defined only up to a phase: if $\vb e_\lambda$ is a
+normalized eigenvector, so is $\ee^{\ii\phi}\vb e_\lambda$ for any real
+$\phi$. Where eigenvalues are degenerate, any unitary rotation of the
+eigenvectors within the degenerate subspace is allowed too. A rule that
+fixes these choices as a function of $\vb q$ is a \emph{gauge}. The
+quantities the library computes never depend on the gauge, but some of the
+intermediate steps compare eigenvectors at neighbouring grid points, and
+those steps need the eigenvectors at $\vb q$ and at $\vb q + \vb G$ to span
+the same subspaces.
+
+With the definition~\eqref{eq:dynmat}, $D(\vb q + \vb G) = D(\vb q)$, and
+the eigenvectors can be chosen periodic: this is the \emph{periodic gauge}.
+Many codes, phonopy among them, instead put the positions of the atoms into
+the phases, with a plane wave $\ee^{2\cpi\ii\vb q\cdot(\vb R_{\vb l} +
+\vb r_\kappa)}$ in the ansatz~\eqref{eq:ansatz}. Their dynamical matrix is
+\begin{equation}
+  D^{(r)}(\vb q) = P(\vb q)\hc\, D(\vb q)\, P(\vb q),
+  \qquad
+  P(\vb q) = \diag\pqty*{\ee^{2\cpi\ii\vb q\cdot\vb r_\kappa}},
+\end{equation}
+where each phase is repeated for the three directions $\alpha$ of atom
+$\kappa$. $D^{(r)}$ has the same eigenvalues, and eigenvectors
+$\vb e^{(r)} = P\hc\vb e$, but it is not periodic: $D^{(r)}(\vb q + \vb G) =
+P(\vb G)\hc D^{(r)}(\vb q) P(\vb G)$. The library expects periodic-gauge
+eigenvectors, and offers \code{remove\_position\_phases}, which multiplies by
+$P(\vb q)$. The velocity matrices need a corresponding correction,
+derived in \cref{ch:pairs}.
+
+\section{The input to the library}
+\label{sec:input}
+
+We can now state precisely what the library is given. The reduced
+coordinates are discretized on a regular grid of $N_1 \times N_2 \times N_3$
+\emph{nodes},
+\begin{equation}
+  \vb u_{ijk} = \pqty*{\frac{i}{N_1}, \frac{j}{N_2}, \frac{k}{N_3}} + \vb u_0,
+  \qquad 0 \le i < N_1,\ 0 \le j < N_2,\ 0 \le k < N_3,
+  \label{eq:grid}
+\end{equation}
+with an optional offset $\vb u_0$ (zero for a $\GP$-centred grid). The
+redundant nodes at $u_a = 1$ are not included: periodicity supplies them.
+The grid divides $[0, 1)^3$ into $N_1 N_2 N_3$ small parallelepipeds of
+reduced edges $h_a = 1/N_a$, which we call \emph{cubes} because they are
+cubes in reduced coordinates. At every node, for every band $\lambda$, the
+library is given
+\begin{itemize}
+  \item the value $W_\lambda(\vb u_{ijk})$, and
+  \item the reduced gradient $\nabla_{\vb u} W_\lambda(\vb u_{ijk})$,
+\end{itemize}
+and, for the phonon-specific treatments of \cref{part:phonons},
+\begin{itemize}
+  \item the eigenvectors $U(\vb u_{ijk})$, in the periodic gauge, and
+  \item the velocity matrices $V_a(\vb u_{ijk})$.
+\end{itemize}
+No further information is provided: neither the force constants nor the
+dynamical matrix away from the grid. Every method in this book must
+therefore work from a finite amount of information about the bands at the
+nodes, and the central question is how to integrate as accurately as
+possible from it.
+
+Nothing in the general machinery (\cref{part:interpolation,part:engine})
+is specific to phonons. Electron bands $E_n(\vb k)$, magnons, or any other
+periodic band structure can be given in the same form; the library's
+\code{BandGrid}, \code{band\_dos} and \code{band\_greens} accept such input.
+Phonons are the main application, and they receive dedicated treatments
+where their bands are not smooth.
+
+\begin{incode}
+  The input contract is documented in \file{README.md} (\enquote{Input
+  contract}) and implemented in \file{src/tres\_serols/grid.py}
+  (\code{BandGrid}, \code{PhononGrid}) and
+  \file{cpp/include/tres\_serols/grid.hpp}. The Si example
+  \file{examples/phonopy\_silicon\_demo.py} shows the conversion from
+  phonopy: \code{sample\_bands\_on\_grid} applies
+  \eqref{eq:grad-w-from-omega}, and
+  \code{grid\_eigenvectors\_and\_velocity\_matrices} builds $U$ and $V_a$
+  in the periodic gauge.
+\end{incode}

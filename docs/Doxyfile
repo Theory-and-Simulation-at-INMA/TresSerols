@@ -1,0 +1,27 @@
+# Doxygen: the public C and C++ headers, as XML for Sphinx (breathe).
+# Run by docs/conf.py from the docs/ directory; no HTML of its own.
+PROJECT_NAME           = libtres_serols
+INPUT                  = ../cpp/include/tres_serols
+FILE_PATTERNS          = *.hpp *.h
+RECURSIVE              = NO
+OUTPUT_DIRECTORY       = _build/doxygen
+GENERATE_HTML          = NO
+GENERATE_LATEX         = NO
+GENERATE_XML           = YES
+XML_PROGRAMLISTING     = NO
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = NO
+JAVADOC_AUTOBRIEF      = NO
+QT_AUTOBRIEF           = NO
+MARKDOWN_SUPPORT       = YES
+TYPEDEF_HIDES_STRUCT   = YES
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = NO
+PREDEFINED             = __cplusplus
+FULL_PATH_NAMES        = NO
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = NO
+# private members follow the trailing-underscore convention
+EXCLUDE_SYMBOLS        = *_

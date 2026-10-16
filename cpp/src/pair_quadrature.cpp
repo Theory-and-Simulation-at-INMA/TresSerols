@@ -1,0 +1,983 @@
+#include "pair_quadrature.hpp"
+
+#include "line_tools.hpp"
+#include "corner_weights.hpp"
+#include "phase_line.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <complex>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+namespace tres_serols
+{
+
+namespace
+{
+
+using namespace line;
+
+// S, v and |v|^2 along one line, in the line-local t in [0,1]: s and the
+// v_c are cubic, d (= |v|^2, a sum of three squared cubics) has degree 6.
+struct LineData
+{
+    double s[4];
+    double v[3][4];
+    double d[7];
+};
+
+// S and v along coordinate `axis` of the patch, other coordinates at p[],
+// restricted to x = x0 + span * t.
+LineData line_data(const PairPatch& patch, int axis, const double p[3],
+                   double x0, double span)
+{
+    LineData L;
+    patch_on_line(patch.S, axis, p, x0, span, L.s);
+    for (double& x : L.d)
+        x = 0.0;
+    for (int c = 0; c < 3; ++c) {
+        patch_on_line(patch.V[c], axis, p, x0, span, L.v[c]);
+        add_product(L.v[c], 3, L.v[c], 3, 1.0, L.d);
+    }
+    return L;
+}
+
+// The lines along `axis` (restricted to x0 + span * t) through a leaf, as
+// polynomials in the two other coordinates u (axis ua) and w (axis wa): the
+// t^e coefficient of component c (S, vx, vy, vz) is
+// sum_jk G[c][e][j][k] u^j w^k. Built once per leaf, so that a line costs
+// a bicubic evaluation per coefficient instead of a contraction of the
+// patch and a re-expansion at every node and energy.
+class LineFamily
+{
+public:
+    LineFamily(const PairPatch& patch, int axis, int ua, int wa,
+               double x0, double span)
+    {
+        const double* comp[4] = {patch.S, patch.V[0], patch.V[1],
+                                 patch.V[2]};
+        // restriction x = x0 + span t of a cubic A: B_e = sum_m R[e][m] A_m
+        const double x02 = x0 * x0, s2 = span * span;
+        const double R[4][4] = {
+            {1.0, x0, x02, x02 * x0},
+            {0.0, span, 2.0 * x0 * span, 3.0 * x02 * span},
+            {0.0, 0.0, s2, 3.0 * x0 * s2},
+            {0.0, 0.0, 0.0, s2 * span}};
+        for (int c = 0; c < 4; ++c)
+            for (int j = 0; j < 4; ++j)
+                for (int k = 0; k < 4; ++k) {
+                    double A[4];
+                    for (int m = 0; m < 4; ++m) {
+                        int idx[3];
+                        idx[axis] = m;
+                        idx[ua] = j;
+                        idx[wa] = k;
+                        A[m] =
+                            comp[c][idx[0] * 16 + idx[1] * 4 + idx[2]];
+                    }
+                    for (int e = 0; e < 4; ++e) {
+                        double b = 0.0;
+                        for (int m = e; m < 4; ++m)
+                            b += R[e][m] * A[m];
+                        G_[c][e][j][k] = b;
+                    }
+                }
+    }
+
+    // The line at (u, w).
+    LineData at(double u, double w) const
+    {
+        const double up[4] = {1.0, u, u * u, u * u * u};
+        const double wp[4] = {1.0, w, w * w, w * w * w};
+        double coef[4][4];
+        for (int c = 0; c < 4; ++c)
+            for (int e = 0; e < 4; ++e) {
+                double b = 0.0;
+                for (int j = 0; j < 4; ++j) {
+                    const double* g = G_[c][e][j];
+                    b += up[j] * (g[0] + w * g[1] + wp[2] * g[2] +
+                                  wp[3] * g[3]);
+                }
+                coef[c][e] = b;
+            }
+        return assemble(coef);
+    }
+
+    // The one-parameter family at fixed w (e.g. the lines on a face).
+    class AtW
+    {
+    public:
+        AtW(const LineFamily& f, double w)
+        {
+            const double wp[4] = {1.0, w, w * w, w * w * w};
+            for (int c = 0; c < 4; ++c)
+                for (int e = 0; e < 4; ++e)
+                    for (int j = 0; j < 4; ++j) {
+                        const double* g = f.G_[c][e][j];
+                        H_[c][e][j] = g[0] + wp[1] * g[1] +
+                                      wp[2] * g[2] + wp[3] * g[3];
+                    }
+        }
+        LineData at(double u) const
+        {
+            double coef[4][4];
+            for (int c = 0; c < 4; ++c)
+                for (int e = 0; e < 4; ++e) {
+                    const double* h = H_[c][e];
+                    coef[c][e] =
+                        h[0] + u * (h[1] + u * (h[2] + u * h[3]));
+                }
+            return assemble(coef);
+        }
+
+    private:
+        double H_[4][4][4];
+    };
+
+private:
+    // S's coefficients and |v|^2 from the four components' cubics
+    static LineData assemble(const double coef[4][4])
+    {
+        LineData L;
+        for (int e = 0; e < 4; ++e) {
+            L.s[e] = coef[0][e];
+            for (int c = 0; c < 3; ++c)
+                L.v[c][e] = coef[c + 1][e];
+        }
+        for (double& x : L.d)
+            x = 0.0;
+        for (int c = 1; c < 4; ++c)
+            add_product(coef[c], 3, coef[c], 3, 1.0, L.d);
+        return L;
+    }
+
+    double G_[4][4][4][4];
+};
+
+// P(t) = W^2 - W s(t) + (s(t)^2 - d(t)) / 4, degree 6.
+void pair_polynomial(const LineData& L, double W, double P[7])
+{
+    for (int i = 0; i < 7; ++i)
+        P[i] = -0.25 * L.d[i];
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            P[i + j] += 0.25 * L.s[i] * L.s[j];
+    for (int i = 0; i < 4; ++i)
+        P[i] -= W * L.s[i];
+    P[0] += W * W;
+}
+
+using RootCache6 = RootCache<6>;
+// Line integral along the leaf's reduction axis at one transverse node.
+void accumulate_line(const LineData& L, double W, double span,
+                     double node_w, RootCache6& cache, double& vol,
+                     double& regf, double& dos, PairScanStats* st,
+                     bool want_re_g)
+{
+    Lap lap(st != nullptr);
+    double P[7];
+    pair_polynomial(L, W, P);
+    // Tr (W - H_eff)^-1 = (2W - s(t)) / P(t)
+    const double Nm[4] = {2.0 * W - L.s[0], -L.s[1], -L.s[2], -L.s[3]};
+
+    const int n = roots_of<6>(P, cache);
+    const C* z = cache.z;
+    if (st)
+        lap.to(&st->seconds_line_roots);
+
+    // --- Re G: PV int_0^1 N(t)/P(t) dt by partial fractions over the roots.
+    if (!want_re_g) {
+        // the DOS path: no Re G
+    }
+    else if (n == 0) {
+        const double mean_s =
+            L.s[0] + L.s[1] / 2.0 + L.s[2] / 3.0 + L.s[3] / 4.0;
+        const double Pmid = eval_real(P, 6, 0.5);
+        if (Pmid != 0.0)
+            regf += node_w * span * (2.0 * W - mean_s) / Pmid;
+    }
+    else {
+        // Effective P has degree n and leading coefficient P[n]. N has
+        // degree <= 3 < n in the generic case n >= 4; for n <= 3 the
+        // polynomial part of N/P is divided out first.
+        double Neff[4] = {Nm[0], Nm[1], Nm[2], Nm[3]};
+        double poly_part_integral = 0.0;
+        if (n <= 3) {
+            double rem[4] = {Nm[0], Nm[1], Nm[2], Nm[3]};
+            for (int k = 3; k >= n; --k) {
+                const double qk = rem[k] / P[n];
+                const int qdeg = k - n;
+                poly_part_integral +=
+                    qk / (qdeg + 1); // int_0^1 t^qdeg dt
+                for (int i = 0; i <= n; ++i)
+                    rem[qdeg + i] -= qk * P[i];
+            }
+            for (int i = 0; i < 4; ++i)
+                Neff[i] = (i < n) ? rem[i] : 0.0;
+        }
+        double dP[6];
+        for (int i = 1; i <= n; ++i)
+            dP[i - 1] = i * P[i];
+        // residue * int_0^1 dt / (t - z) for one root
+        auto term = [&](C zi) {
+            C dPz = eval_complex(dP, n - 1, zi);
+            if (std::abs(dPz) < 1e-300)
+                dPz = 1e-300;
+            const C residue = eval_complex(Neff, 3, zi) / dPz;
+            C zl = zi, zh = zi - 1.0;
+            if (std::abs(zl) < 1e-14)
+                zl = 1e-14;
+            if (std::abs(zh) < 1e-14)
+                zh = 1e-14;
+            return residue * std::log(zh / zl);
+        };
+        // P is real, so complex roots come in conjugate pairs whose terms
+        // are conjugate: one term per pair, doubled in its real part
+        const std::array<int, 6> partner = conjugate_pairs<6>(z, n);
+        double sum = 0.0;
+        for (int i = 0; i < n; ++i) {
+            if (partner[i] < 0)
+                sum += term(z[i]).real();
+            else if (partner[i] > i)
+                sum += 2.0 * term(z[i]).real();
+        }
+        regf += node_w * span * (sum + poly_part_integral);
+    }
+    if (st)
+        lap.to(&st->seconds_line_partial_fractions);
+
+    // --- DOS and N: from the real roots inside [0,1].
+    double real_roots[6];
+    int n_real = 0;
+    for (int i = 0; i < n; ++i)
+        if (is_real(z[i]) && z[i].real() >= -INTERVAL_EPS &&
+            z[i].real() <= 1.0 + INTERVAL_EPS)
+            real_roots[n_real++] = std::clamp(z[i].real(), 0.0, 1.0);
+    std::sort(real_roots, real_roots + n_real);
+
+    for (int i = 0; i < n_real; ++i) {
+        const double t = real_roots[i];
+        double dPt = 0.0;
+        for (int k = 6; k >= 1; --k)
+            dPt = dPt * t + k * P[k];
+        if (std::abs(dPt) > 1e-300)
+            dos += node_w * span * std::abs(eval_real(Nm, 3, t)) /
+                   std::abs(dPt);
+    }
+
+    double prev = 0.0, counted = 0.0;
+    for (int i = 0; i <= n_real; ++i) {
+        const double next = (i < n_real) ? real_roots[i] : 1.0;
+        if (next > prev) {
+            const double mid = 0.5 * (prev + next);
+            // P < 0: W between the sheets (1 state below W);
+            // P > 0: both sheets below W (2) if W > S/2, none (0) otherwise.
+            const int count =
+                (eval_real(P, 6, mid) < 0.0)
+                    ? 1
+                    : (eval_real(Nm, 3, mid) > 0.0 ? 2 : 0);
+            counted += count * (next - prev);
+        }
+        prev = next;
+    }
+    vol += node_w * span * counted;
+}
+
+
+// A line's contribution at energies W outside the range of both sheets
+// along it, without roots. There g = 0, N is 0 or 2 (times the line), and
+// Re G is the integral over [0, 1] of the analytic
+//     f(t) = (2W - s) / P = 4 (2W - s) / ((2W - s)^2 - d),
+// done by n-point Gauss-Legendre with a rigorous error bound. With s's
+// range [c - R, c + R] and d <= D on [0, 1] (Bernstein bounds), on the
+// Bernstein ellipse E_rho of [0, 1] |s - c| <= R rho^3 and |d| <= D rho^6,
+// so P has no zero there while rho^3 (R + sqrt(D)) < |2W - c|, and
+//     |f| <= M = 4 (G + R rho^3) / ((G - R rho^3)^2 - D rho^6),
+// G = |2W - c|; the Gauss error is at most (32/15) M rho^-2n / (rho^2 - 1)
+// (Trefethen's bound for [-1, 1], halved for [0, 1]). The smallest n with
+// an error below 1e-15 of the integral (which exceeds 4 / (G + R), f being
+// single-signed) is used; otherwise the root-based line integral.
+class FarLine
+{
+public:
+    explicit FarLine(const LineData& L, bool enabled = true) : L_(L)
+    {
+        enabled_ = enabled;
+        const auto s = bernstein_range01(L.s, 3);
+        const auto d = bernstein_range01(L.d, 6);
+        c_ = 0.5 * (s[0] + s[1]);
+        R_ = 0.5 * (s[1] - s[0]);
+        D_ = std::max(d[1], 0.0);
+        sqrt_D_ = std::sqrt(D_);
+        lo_ = 0.5 * (s[0] - sqrt_D_);
+        hi_ = 0.5 * (s[1] + sqrt_D_);
+    }
+
+    // Adds the line's N and Re G at W (weights as in accumulate_line) if
+    // the rule applies; returns whether it did.
+    bool add(double W, double span, double node_w, double& vol,
+             double& regf, bool want_re_g)
+    {
+        if (!enabled_ || (W >= lo_ && W <= hi_))
+            return false;
+        if (!want_re_g) { // g = 0 and N a step: no rule needed
+            if (W > hi_)
+                vol += node_w * span * 2.0;
+            return true;
+        }
+        const int rule = pick_rule(W);
+        if (rule < 0)
+            return false;
+        const GaussRule01& g = gauss_rule01(rule);
+        const Nodes& at = nodes(rule);
+        double sum = 0.0;
+        for (std::size_t i = 0; i < g.x.size(); ++i) {
+            const double q = 2.0 * W - at.s[i];
+            sum += g.w[i] * 4.0 * q / (q * q - at.d[i]);
+        }
+        regf += node_w * span * sum;
+        if (W > hi_)
+            vol += node_w * span * 2.0;
+        return true;
+    }
+
+    // The corner weights' version: whether the rule applies at W (the
+    // same decision as add); with want_re_g, the rule's nodes (t, weight,
+    // s, v, d) for the caller's Gauss sums.
+    struct Nodes
+    {
+        std::vector<double> s, d;
+        std::array<std::vector<double>, 3> v;
+    };
+    bool applies(double W, bool want_re_g, int& rule)
+    {
+        rule = -1;
+        if (!enabled_ || (W >= lo_ && W <= hi_))
+            return false;
+        if (!want_re_g)
+            return true;
+        rule = pick_rule(W);
+        return rule >= 0;
+    }
+    const Nodes& nodes(int rule)
+    {
+        const GaussRule01& g = gauss_rule01(rule);
+        Nodes& n = at_[rule];
+        if (n.s.empty()) {
+            n.s.resize(g.x.size());
+            n.d.resize(g.x.size());
+            for (std::size_t i = 0; i < g.x.size(); ++i) {
+                n.s[i] = eval_real(L_.s, 3, g.x[i]);
+                n.d[i] = eval_real(L_.d, 6, g.x[i]);
+            }
+        }
+        if (n.v[0].empty())
+            for (int c = 0; c < 3; ++c) {
+                n.v[c].resize(g.x.size());
+                for (std::size_t i = 0; i < g.x.size(); ++i)
+                    n.v[c][i] = eval_real(L_.v[c], 3, g.x[i]);
+            }
+        return n;
+    }
+
+private:
+    bool enabled_ = true; // false: never applies (tests)
+    int pick_rule(double W) const
+    {
+        const double G = std::abs(2.0 * W - c_);
+        const double K = R_ + sqrt_D_;
+        const double tol = 1e-15 * 4.0 / (G + R_);
+        int rule = -1;
+        if (K <= 0.0)
+            rule = 0; // f is constant
+        else {
+            const double r = G / K; // poles outside E_rho for rho^3 < r
+            // n needed on E_rho: rho^(2n) >= c / tol, i.e.
+            // n >= ln(c / tol) / (2 ln rho), ln rho = ln(rho^3) / 3
+            double n_needed = 1e300;
+            for (double frac : {0.25, 0.5, 0.8}) {
+                const double rho3 = frac * r;
+                if (!(rho3 > 1.01))
+                    continue;
+                const double log_rho = std::log(rho3) / 3.0;
+                const double rho2 = std::exp(2.0 * log_rho);
+                const double A = G - R_ * rho3;
+                const double denom = A * A - D_ * rho3 * rho3;
+                if (!(A > 0.0 && denom > 0.0))
+                    continue;
+                const double M = 4.0 * (G + R_ * rho3) / denom;
+                const double c = (32.0 / 15.0) * M / (rho2 - 1.0);
+                n_needed = std::min(n_needed,
+                                    std::log(std::max(c / tol, 1.0)) /
+                                        (2.0 * log_rho));
+            }
+            for (int k = 0; k < N_GAUSS_RULES; ++k)
+                if (GAUSS_RULE_SIZES[k] >= n_needed) {
+                    rule = k;
+                    break;
+                }
+        }
+        return rule;
+    }
+
+    LineData L_;
+    double c_, R_, D_, sqrt_D_, lo_, hi_;
+    std::array<Nodes, N_GAUSS_RULES> at_;
+};
+
+// N, Re G and g of the pair, per energy.
+struct PairTotalSink
+{
+    std::vector<double>& vol;
+    std::vector<double>& regf;
+    std::vector<double>& dos;
+    PairScanStats* st;
+    bool want_re_g;
+
+    void skip(std::size_t w, bool above, double leaf_volume)
+    {
+        if (above)
+            vol[w] += 2.0 * leaf_volume;
+    }
+    bool far(std::size_t w, FarLine& f, double W, double span,
+             double node_w, double, double)
+    {
+        return f.add(W, span, node_w, vol[w], regf[w], want_re_g);
+    }
+    void line(std::size_t w, const LineData& L, double W, double span,
+              double node_w, RootCache6& cache, double, double)
+    {
+        accumulate_line(L, W, span, node_w, cache, vol[w], regf[w],
+                        dos[w], st, want_re_g);
+    }
+};
+
+// The pair's trilinear corner weights, as for the per-band engine
+// (quadrature.hpp's cube_scan_phase_corners), now 2x2: with the numerator
+// Tr[A adj(W - H)] of a projected quantity and adj(W - H) = (W - S/2) 1 +
+// (1/2) v.sigma, corner c gets the four moments
+//   m_c[k] = e^{-i theta.b_c} int phi_c e^{i theta.x} n_k K,
+//   n_0 = W - S/2, n_j = v_j,
+// with K = delta(P) sgn(2W - S) (delta) or 1/P (PV), so that the corner's
+// share of int Tr[A~ adj] K is Tr[A~_c C_c], C_c = m_c[0] 1 + (1/2)
+// sum_j m_c[j] sigma_j. Layout [((r * 8 + c) * 4 + k) n_e + w].
+struct PairCornerSink
+{
+    corner::Phases ph;
+    std::size_t n_e;
+    std::vector<corner::Cx>& pv;
+    std::vector<corner::Cx>& delta;
+    bool want_re_g;
+    corner::Moments<4> md, mp;
+
+    void skip(std::size_t, bool, double)
+    {
+    }
+
+    bool far(std::size_t w, FarLine& f, double W, double span,
+             double node_w, double u, double wv)
+    {
+        int rule;
+        if (!f.applies(W, want_re_g, rule))
+            return false;
+        if (!want_re_g)
+            return true;
+        const GaussRule01& g = gauss_rule01(rule);
+        const FarLine::Nodes& at = f.nodes(rule);
+        std::vector<double> inv_P(g.x.size());
+        std::vector<std::array<corner::Cx, 4>> num(g.x.size());
+        for (std::size_t i = 0; i < g.x.size(); ++i) {
+            const double q = 2.0 * W - at.s[i];
+            inv_P[i] = 4.0 / (q * q - at.d[i]);
+            num[i] = {0.5 * q, at.v[0][i], at.v[1][i], at.v[2][i]};
+        }
+        corner::far_moments<4>(g.x, g.w, inv_P, num, span, ph, mp);
+        ph.spread<4>(pv, n_e, w, node_w, u, wv, mp);
+        return true;
+    }
+
+    void line(std::size_t w, const LineData& L, double W, double span,
+              double node_w, RootCache6& cache, double u, double wv)
+    {
+        double P[7];
+        pair_polynomial(L, W, P);
+        const int n = roots_of<6>(P, cache);
+        // n_0 = W - s/2, n_j = v_j; P_W = 2W - s
+        corner::Cx num[4][4];
+        num[0][0] = W - 0.5 * L.s[0];
+        for (int e = 1; e < 4; ++e)
+            num[0][e] = -0.5 * L.s[e];
+        for (int j = 0; j < 3; ++j)
+            for (int e = 0; e < 4; ++e)
+                num[j + 1][e] = L.v[j][e];
+        const double PW[4] = {2.0 * W - L.s[0], -L.s[1], -L.s[2],
+                              -L.s[3]};
+        corner::line_moments<6, 3, 3, 4>(P, n, cache.z, PW, num, span,
+                                         ph, want_re_g, md, mp);
+        ph.spread<4>(delta, n_e, w, node_w, u, wv, md);
+        if (want_re_g)
+            ph.spread<4>(pv, n_e, w, node_w, u, wv, mp);
+    }
+};
+
+template<class Sink>
+void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
+                       const std::vector<double>& W_query, Sink& sink,
+                       PairScanStats* st, bool want_re_g, bool far_rule)
+{
+    const bool timed = st != nullptr;
+    Lap lap(timed);
+    const int axis = leaf.axis;
+    int outer, inner;
+    other_axes(axis, outer, inner);
+    const double a_lo = leaf.lo[axis],
+                 a_span = leaf.hi[axis] - leaf.lo[axis];
+    const double o_lo = leaf.lo[outer], o_hi = leaf.hi[outer],
+                 o_span = o_hi - o_lo;
+    const double i_lo = leaf.lo[inner], i_hi = leaf.hi[inner],
+                 i_span = i_hi - i_lo;
+    const double faces[2] = {leaf.lo[axis], leaf.hi[axis]};
+    const double inner_edges[2] = {i_lo, i_hi};
+
+    // W-independent: S and |v|^2 along the outer axis on the leaf's four
+    // (face, inner-edge) lines.
+    LineData edges[4];
+    for (int f = 0; f < 2; ++f)
+        for (int e = 0; e < 2; ++e) {
+            double p[3];
+            p[axis] = faces[f];
+            p[inner] = inner_edges[e];
+            p[outer] = 0.0;
+            edges[2 * f + e] = line_data(patch, outer, p, o_lo, o_span);
+        }
+    // W-independent: the lines along the reduction axis, by (outer, inner),
+    // and the lines along the inner axis on the two faces, by outer
+    const LineFamily along_axis(patch, axis, outer, inner, a_lo,
+                                a_span);
+    const LineFamily along_inner(patch, inner, outer, axis, i_lo,
+                                 i_span);
+    const LineFamily::AtW face_lines[2] = {{along_inner, faces[0]},
+                                           {along_inner, faces[1]}};
+    if (timed)
+        lap.to(&st->seconds_breakpoints);
+
+    // Energies with no transverse breakpoint (most of them: every energy
+    // the leaf's sheets do not reach) use the same Gauss nodes -- one
+    // segment per transverse axis -- so the same lines: keep those lines,
+    // and a root cache per line and per face line, warm-started from the
+    // same line at the previous energy.
+    double pxo[6], pwo[6], pxi[6], pwi[6];
+    gauss_legendre_interval(o_lo, o_hi, pxo, pwo);
+    gauss_legendre_interval(i_lo, i_hi, pxi, pwi);
+    LineData plain_lines[36];
+    for (int io = 0; io < 6; ++io)
+        for (int ii = 0; ii < 6; ++ii)
+            plain_lines[6 * io + ii] = along_axis.at(pxo[io], pxi[ii]);
+    RootCache6 plain_line_cache[36], plain_face_cache[6][2];
+    // the far-line rule for the fixed lines
+    std::vector<FarLine> far_lines;
+    far_lines.reserve(36);
+    for (const LineData& L : plain_lines)
+        far_lines.emplace_back(L, far_rule);
+
+    // one line integral, with the counters
+    auto line = [&](const LineData& L, double W, double weight,
+                    RootCache6& cache, std::size_t w_idx, double u,
+                    double wv) {
+        if (timed) {
+            lap.to(&st->seconds_lines);
+            ++st->n_lines;
+        }
+        const PolyRootsCounters before = poly_roots_counters();
+        sink.line(w_idx, L, W, a_span, weight, cache, u, wv);
+        if (timed) {
+            lap.to(&st->seconds_solves);
+            const PolyRootsCounters& after = poly_roots_counters();
+            st->line_root_sweeps += after.sweeps - before.sweeps;
+            st->line_root_evaluations +=
+                after.evaluations - before.evaluations;
+            st->line_symmetric_fallbacks +=
+                after.symmetric_fallbacks - before.symmetric_fallbacks;
+            st->line_cold_starts +=
+                after.cold_starts - before.cold_starts;
+        }
+    };
+
+    std::vector<double> obp;
+    obp.reserve(32);
+    // per outer node: its position, weight and inner breakpoints
+    std::vector<double> xo_all, wo_all;
+    std::vector<std::vector<double>> ibp_all;
+    RootCache6 edge_cache[4], face_cache[2], line_cache;
+    // DOS path: energies outside both sheets' range on the leaf need no
+    // lines: g = 0, N is 0 or twice the leaf's volume. The range, from the
+    // patches' Bernstein bounds on the leaf: [(S_min - v)/2, (S_max + v)/2],
+    // v = |v|_max.
+    double leaf_lo = 0.0, leaf_hi = -1.0;
+    if (!want_re_g) {
+        auto range = [&](const double* c) {
+            const std::vector<double> b =
+                Poly3::from_tricubic(c)
+                    .restricted(leaf.lo.data(), leaf.hi.data())
+                    .bernstein();
+            const auto [mn, mx] =
+                std::minmax_element(b.begin(), b.end());
+            return std::array<double, 2>{*mn, *mx};
+        };
+        const auto s = range(patch.S);
+        double v2 = 0.0;
+        for (int c = 0; c < 3; ++c) {
+            const auto r = range(patch.V[c]);
+            v2 += std::max(r[0] * r[0], r[1] * r[1]);
+        }
+        leaf_lo = 0.5 * (s[0] - std::sqrt(v2));
+        leaf_hi = 0.5 * (s[1] + std::sqrt(v2));
+    }
+    const double leaf_volume = a_span * o_span * i_span;
+    for (std::size_t w_idx = 0; w_idx < W_query.size(); ++w_idx) {
+        const double W = W_query[w_idx];
+        if (!want_re_g && (W < leaf_lo || W > leaf_hi)) {
+            sink.skip(w_idx, W > leaf_hi, leaf_volume);
+            continue;
+        }
+        double P[7];
+
+        // Outer breakpoints: where P = 0 crosses the leaf's inner edges on
+        // either face -- exactly where the inner-axis breakpoint set changes.
+        if (timed)
+            lap.to(&st->seconds_breakpoints); // (loop overhead)
+        obp.clear();
+        for (int e = 0; e < 4; ++e) {
+            pair_polynomial(edges[e], W, P);
+            interior_real_roots<6>(P, o_lo, o_span, edge_cache[e], obp);
+        }
+        finish_breakpoints(obp, o_lo, o_hi);
+        const bool one_outer = obp.size() == 2;
+
+        // Inner breakpoints: where P = 0 crosses either face, along the
+        // inner axis at each outer node.
+        const std::size_t n_nodes = 6 * (obp.size() - 1);
+        xo_all.resize(n_nodes);
+        wo_all.resize(n_nodes);
+        if (ibp_all.size() < n_nodes)
+            ibp_all.resize(n_nodes);
+        bool plain = one_outer;
+        for (std::size_t oseg = 0; oseg + 1 < obp.size(); ++oseg) {
+            gauss_legendre_interval(obp[oseg], obp[oseg + 1],
+                                    &xo_all[6 * oseg],
+                                    &wo_all[6 * oseg]);
+            for (int io = 0; io < 6; ++io) {
+                const std::size_t node = 6 * oseg + io;
+                std::vector<double>& ibp = ibp_all[node];
+                ibp.clear();
+                for (int f = 0; f < 2; ++f) {
+                    pair_polynomial(face_lines[f].at(xo_all[node]), W,
+                                    P);
+                    interior_real_roots<6>(P, i_lo, i_span,
+                                           one_outer
+                                               ? plain_face_cache[io][f]
+                                               : face_cache[f],
+                                           ibp);
+                }
+                finish_breakpoints(ibp, i_lo, i_hi);
+                plain = plain && ibp.size() == 2;
+            }
+        }
+        if (timed)
+            lap.to(&st->seconds_breakpoints);
+
+        if (plain) {
+            for (int k = 0; k < 36; ++k) {
+                const double weight = pwo[k / 6] * pwi[k % 6];
+                if (sink.far(w_idx, far_lines[k], W, a_span, weight,
+                             pxo[k / 6], pxi[k % 6])) {
+                    if (timed) {
+                        ++st->n_far_lines;
+                        lap.to(&st->seconds_far_lines);
+                    }
+                    continue;
+                }
+                line(plain_lines[k], W, weight, plain_line_cache[k],
+                     w_idx, pxo[k / 6], pxi[k % 6]);
+            }
+        }
+        else {
+            for (std::size_t node = 0; node < n_nodes; ++node) {
+                const std::vector<double>& ibp = ibp_all[node];
+                for (std::size_t iseg = 0; iseg + 1 < ibp.size();
+                     ++iseg) {
+                    double xi[6], wi[6];
+                    gauss_legendre_interval(ibp[iseg], ibp[iseg + 1],
+                                            xi, wi);
+                    for (int ii = 0; ii < 6; ++ii)
+                        line(along_axis.at(xo_all[node], xi[ii]), W,
+                             wo_all[node] * wi[ii], line_cache, w_idx,
+                             xo_all[node], xi[ii]);
+                }
+            }
+        }
+        if (timed) {
+            ++st->n_leaf_energies;
+            st->n_leaf_energies_without_breakpoints += plain;
+        }
+    }
+}
+
+// Certification polynomials for "both sheets (S -/+ |v|)/2 strictly
+// monotone along axis a", i.e. |d_a S| > |d_a |v||. Two polynomial tests,
+// either of which suffices:
+//   Q_a = (d_a S)^2 |v|^2 - (d_a |v|^2)^2 / 4 > 0   -- the exact condition
+//         (times |v|^2); certifiable wherever |v| stays away from 0, but it
+//         vanishes identically where the bands touch.
+//   R_a = (d_a S)^2 - |d_a v|^2 > 0                  -- sufficient, since
+//         |d_a |v|| <= |d_a v|; certifiable right through the degeneracy
+//         set, but pessimistic where the frame rotates v.
+struct PairCertifier
+{
+    std::array<Poly3, 3> Q, R;
+
+    explicit PairCertifier(const PairPatch& patch)
+    {
+        const Poly3 S = Poly3::from_tricubic(patch.S);
+        std::array<Poly3, 3> V;
+        for (int c = 0; c < 3; ++c)
+            V[c] = Poly3::from_tricubic(patch.V[c]);
+        Poly3 D = V[0] * V[0];
+        D = D.axpy(1.0, V[1] * V[1]).axpy(1.0, V[2] * V[2]);
+        for (int a = 0; a < 3; ++a) {
+            const Poly3 dS = S.derivative(a);
+            const Poly3 dS2 = dS * dS;
+            Poly3 r = dS2;
+            for (int c = 0; c < 3; ++c) {
+                const Poly3 dv = V[c].derivative(a);
+                r = r.axpy(-1.0, dv * dv);
+            }
+            R[a] = r;
+            const Poly3 dD = D.derivative(a);
+            Q[a] = (dS2 * D).axpy(-0.25, dD * dD);
+        }
+    }
+
+    // Best normalized Bernstein margin of Q_a or R_a on the box: > 0
+    // certifies axis a.
+    double margin(int a, const double lo[3], const double hi[3]) const
+    {
+        const double mr = bernstein_margin(R[a], lo, hi);
+        if (mr > 0.0)
+            return mr;
+        return std::max(mr, bernstein_margin(Q[a], lo, hi));
+    }
+};
+
+void decompose(const PairCertifier& cert,
+               const std::array<double, 3>& lo,
+               const std::array<double, 3>& hi, int depth,
+               int max_depth, std::vector<PairLeaf>& out)
+{
+    int best_axis = 0;
+    double best = -1e300;
+    for (int a = 0; a < 3; ++a) {
+        const double m = cert.margin(a, lo.data(), hi.data());
+        if (m > best) {
+            best = m;
+            best_axis = a;
+        }
+    }
+    if (best > 0.0) {
+        out.push_back({lo, hi, best_axis, true});
+        return;
+    }
+    if (depth >= max_depth) {
+        out.push_back({lo, hi, best_axis, false});
+        return;
+    }
+    std::array<double, 3> mid;
+    for (int d = 0; d < 3; ++d)
+        mid[d] = 0.5 * (lo[d] + hi[d]);
+    for (int oct = 0; oct < 8; ++oct) {
+        std::array<double, 3> clo, chi;
+        for (int d = 0; d < 3; ++d) {
+            const bool upper = (oct >> d) & 1;
+            clo[d] = upper ? mid[d] : lo[d];
+            chi[d] = upper ? hi[d] : mid[d];
+        }
+        decompose(cert, clo, chi, depth + 1, max_depth, out);
+    }
+}
+
+} // namespace
+
+std::vector<PairLeaf> build_pair_leaf_decomposition(
+    const PairPatch& patch, int max_depth)
+{
+    const PairCertifier cert(patch);
+    std::vector<PairLeaf> leaves;
+    decompose(cert, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}, 0, max_depth,
+              leaves);
+    return leaves;
+}
+
+void pair_cube_scan(const PairPatch& patch,
+                    const std::vector<PairLeaf>& leaves,
+                    const std::vector<double>& W_query,
+                    std::vector<double>& vol, std::vector<double>& regf,
+                    std::vector<double>& dos, PairScanStats* stats,
+                    bool want_re_g, bool far_rule)
+{
+    PairTotalSink sink{vol, regf, dos, stats, want_re_g};
+    for (const PairLeaf& leaf : leaves)
+        leaf_contribution(patch, leaf, W_query, sink, stats, want_re_g,
+                          far_rule);
+}
+
+void pair_cube_scan_phase_corners(
+    const PairPatch& patch, const std::vector<PairLeaf>& leaves,
+    const std::vector<double>& W_query,
+    const std::vector<std::array<double, 3>>& theta,
+    std::vector<std::complex<double>>& pv,
+    std::vector<std::complex<double>>& delta, bool want_re_g,
+    bool far_rule)
+{
+    for (const PairLeaf& leaf : leaves) {
+        int outer, inner;
+        other_axes(leaf.axis, outer, inner);
+        PairCornerSink sink{
+            corner::Phases(leaf.axis, outer, inner, leaf.lo[leaf.axis],
+                           leaf.hi[leaf.axis] - leaf.lo[leaf.axis],
+                           theta),
+            W_query.size(),
+            pv,
+            delta,
+            want_re_g,
+            {},
+            {}};
+        leaf_contribution(patch, leaf, W_query, sink, nullptr,
+                          want_re_g, far_rule);
+    }
+}
+
+void scan_pair_cubes(const double* S_coeffs, const double* V_coeffs,
+                     long long n_cubes, const double* W_query_ptr,
+                     int n_W, int max_depth, int num_threads,
+                     double* N_out, double* ReG_out, double* dos_out,
+                     PairScanStats* stats,
+                     const unsigned char* cube_mask, bool want_re_g,
+                     bool far_rule)
+{
+    std::vector<PairPatch> patches;
+    for (long long cube = 0; cube < n_cubes; ++cube)
+        if (!cube_mask || cube_mask[cube]) {
+            const double* v =
+                V_coeffs + static_cast<std::size_t>(cube) * 3 * 64;
+            patches.push_back(
+                {S_coeffs + static_cast<std::size_t>(cube) * 64,
+                 {v, v + 64, v + 128}});
+        }
+    scan_pair_patches(patches, W_query_ptr, n_W, max_depth, num_threads,
+                      N_out, ReG_out, dos_out, stats, want_re_g,
+                      far_rule);
+}
+
+void scan_pair_patches(const std::vector<PairPatch>& patches,
+                       const double* W_query_ptr, int n_W,
+                       int max_depth, int num_threads, double* N_out,
+                       double* ReG_out, double* dos_out,
+                       PairScanStats* stats, bool want_re_g,
+                       bool far_rule)
+{
+    const std::size_t nw = static_cast<std::size_t>(n_W);
+    std::fill(N_out, N_out + nw, 0.0);
+    std::fill(ReG_out, ReG_out + nw, 0.0);
+    std::fill(dos_out, dos_out + nw, 0.0);
+    const std::vector<double> W_query(W_query_ptr, W_query_ptr + n_W);
+
+#ifdef _OPENMP
+    const int nthreads =
+        num_threads > 0 ? num_threads : omp_get_max_threads();
+#else
+    const int nthreads = 1;
+    (void)num_threads;
+#endif
+
+    std::vector<std::vector<double>> t_N(nthreads,
+                                         std::vector<double>(nw, 0.0));
+    std::vector<std::vector<double>> t_ReG(
+        nthreads, std::vector<double>(nw, 0.0));
+    std::vector<std::vector<double>> t_dos(
+        nthreads, std::vector<double>(nw, 0.0));
+    std::vector<PairScanStats> t_stats(nthreads);
+
+#ifdef _OPENMP
+#pragma omp parallel num_threads(nthreads)
+#endif
+    {
+#ifdef _OPENMP
+        const int tid = omp_get_thread_num();
+#else
+        const int tid = 0;
+#endif
+#ifdef _OPENMP
+#pragma omp for schedule(dynamic)
+#endif
+        for (long long s = 0;
+             s < static_cast<long long>(patches.size()); ++s) {
+            const PairPatch& patch =
+                patches[static_cast<std::size_t>(s)];
+            PairScanStats& st = t_stats[tid];
+            Lap lap(true);
+            const std::vector<PairLeaf> leaves =
+                build_pair_leaf_decomposition(patch, max_depth);
+            lap.to(&st.seconds_decomposition);
+            st.n_leaves += static_cast<long long>(leaves.size());
+            for (const PairLeaf& l : leaves)
+                if (!l.certified) {
+                    ++st.n_uncertified;
+                    st.uncertified_volume += (l.hi[0] - l.lo[0]) *
+                                             (l.hi[1] - l.lo[1]) *
+                                             (l.hi[2] - l.lo[2]);
+                }
+            pair_cube_scan(patch, leaves, W_query, t_N[tid], t_ReG[tid],
+                           t_dos[tid], &st, want_re_g, far_rule);
+        }
+    }
+
+    for (int t = 0; t < nthreads; ++t) {
+        for (std::size_t i = 0; i < nw; ++i) {
+            N_out[i] += t_N[t][i];
+            ReG_out[i] += t_ReG[t][i];
+            dos_out[i] += t_dos[t][i];
+        }
+        if (stats) {
+            stats->n_leaves += t_stats[t].n_leaves;
+            stats->n_uncertified += t_stats[t].n_uncertified;
+            stats->uncertified_volume += t_stats[t].uncertified_volume;
+            stats->n_lines += t_stats[t].n_lines;
+            stats->seconds_decomposition +=
+                t_stats[t].seconds_decomposition;
+            stats->seconds_breakpoints +=
+                t_stats[t].seconds_breakpoints;
+            stats->seconds_lines += t_stats[t].seconds_lines;
+            stats->seconds_solves += t_stats[t].seconds_solves;
+            const PairScanStats& s = t_stats[t];
+            stats->seconds_line_roots += s.seconds_line_roots;
+            stats->seconds_line_partial_fractions +=
+                s.seconds_line_partial_fractions;
+            stats->line_root_sweeps += s.line_root_sweeps;
+            stats->line_root_evaluations += s.line_root_evaluations;
+            stats->line_cold_starts += s.line_cold_starts;
+            stats->line_symmetric_fallbacks +=
+                s.line_symmetric_fallbacks;
+            stats->n_far_lines += s.n_far_lines;
+            stats->seconds_far_lines += s.seconds_far_lines;
+            stats->n_leaf_energies += s.n_leaf_energies;
+            stats->n_leaf_energies_without_breakpoints +=
+                s.n_leaf_energies_without_breakpoints;
+        }
+    }
+}
+
+} // namespace tres_serols

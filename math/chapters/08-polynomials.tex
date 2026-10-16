@@ -1,0 +1,297 @@
+\chapter{Computing with polynomials}
+\label{ch:polynomials}
+
+The model of a band in one cube is a polynomial of degree three in each
+variable. Everything the engine of \cref{part:engine} does with it reduces
+to a few operations on polynomials: evaluating them, moving
+them to a smaller box, finding where they are monotonic, bounding their
+values, and finding their roots. This chapter covers all but the last,
+which has a chapter of its own. Its centrepiece is the Bernstein basis, a
+way of writing a polynomial on an interval whose coefficients
+\emph{bound} the polynomial, which turns questions such as \enquote{is this
+patch increasing along $x$ everywhere in this box?} into a finite list of
+inequalities that can be checked exactly.
+
+\section{The power basis}
+\label{sec:power-basis}
+
+The library stores a patch as its $64$ coefficients $c_{ijk}$ in the power
+basis, $P(x, y, z) = \sum c_{ijk}x^iy^jz^k$ (\cref{def:tricubic}). In one
+variable, a polynomial $p(x) = a_0 + a_1x + \dots + a_nx^n$ is evaluated
+by \emph{Horner's rule},
+\begin{equation}
+  p(x) = a_0 + x\pqty*{a_1 + x\pqty*{a_2 + \dots + x\pqty{a_{n-1} + x\,a_n}}},
+  \label{eq:horner}
+\end{equation}
+from the inside out: $n$ multiplications and $n$ additions, instead of the
+$2n - 1$ multiplications of computing the powers separately, and with
+better rounding behaviour. Differentiating the recursion gives the
+derivative alongside at the same cost; the root finder of
+\cref{ch:roots} uses this. For a tricubic, the rule is applied
+along one axis at a time: fixing $y$ and $z$ collapses the $4 \times 4
+\times 4$ array to the four coefficients of a cubic in $x$. This is how the
+engine obtains the band along a line of the zone (\cref{ch:line-integrals}):
+a cubic $A_0 + A_1x + A_2x^2 + A_3x^3$ whose coefficients are bicubic
+functions of the transverse coordinates.
+
+\paragraph{Changing the interval.} A polynomial given on $[0, 1]$ is often
+needed on a sub-interval $[x_0, x_0 + s]$, in a local coordinate
+$t \in [0, 1]$ with $x = x_0 + st$. Expanding $(x_0 + st)^i$ by the binomial
+theorem,
+\begin{equation}
+  p(x_0 + st) = \sum_{m=0}^{n} \bqty*{s^m \sum_{i=m}^{n}\binom{i}{m}
+    x_0^{i-m}a_i}\, t^m .
+  \label{eq:affine-substitution}
+\end{equation}
+Applied along each axis in turn, this moves a tricubic to any sub-box.
+
+\section{The Bernstein basis}
+\label{sec:bernstein}
+
+\begin{definition}{Bernstein polynomials}{bernstein}
+  The \emph{Bernstein polynomials of degree $n$} on $[0, 1]$ are
+  \begin{equation}
+    B_{k,n}(t) = \binom{n}{k}\, t^k (1 - t)^{n-k},
+    \qquad k = 0, 1, \dots, n .
+  \end{equation}
+  A polynomial of degree at most $n$ written as
+  $p(t) = \sum_k b_k B_{k,n}(t)$ has \emph{Bernstein coefficients} $b_k$,
+  and the points $(k/n, b_k)$ form its \emph{control polygon}.
+\end{definition}
+
+The $n + 1$ polynomials are a basis of the polynomials of degree at most
+$n$ (each $B_{k,n}$ has a root of order exactly $k$ at $0$, so they are
+linearly independent). They are non-negative on $[0, 1]$, and they add up to
+one, by the binomial theorem:
+\begin{equation}
+  \sum_{k=0}^{n} B_{k,n}(t) = \bqty*{t + (1 - t)}^n = 1 .
+  \label{eq:partition-of-unity}
+\end{equation}
+\Cref{fig:bernstein} shows the four cubic ones. Each $B_{k,n}$ peaks at
+$t = k/n$, which is why the control polygon follows the polynomial.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 2 by 1, horizontal sep = 16mm},
+      width = 0.48\textwidth, height = 0.4\textwidth,
+      xmin = 0, xmax = 1, xlabel = {$t$},
+    ]
+      \nextgroupplot[ymin = 0, ymax = 1.05, domain = 0:1, samples = 101,
+        legend style = {at = {(0.5, 1.03)}, anchor = south},
+        legend columns = 4]
+        \addplot[cerulean, thick] {(1 - x)^3};
+        \addlegendentry{$B_{0,3}$}
+        \addplot[ceruleanlight, thick, dashed] {3*x*(1 - x)^2};
+        \addlegendentry{$B_{1,3}$}
+        \addplot[broom, thick, dashed] {3*x^2*(1 - x)};
+        \addlegendentry{$B_{2,3}$}
+        \addplot[broom!70!black, thick] {x^3};
+        \addlegendentry{$B_{3,3}$}
+      \nextgroupplot[ymin = -0.3, ymax = 1.1,
+        legend style = {at = {(0.5, 1.03)}, anchor = south},
+        legend columns = 2]
+        \addplot[slate, thin, mark = *, mark size = 1.4pt,
+          restrict expr to domain = {\thisrow{piece}}{0:0}]
+          table[x = x, y = y] {data/eng_bernstein_cp.dat};
+        \addlegendentry{control polygon on $[0, 1]$}
+        \addplot[broom, thin, mark = square*, mark size = 1.4pt,
+          restrict expr to domain = {\thisrow{piece}}{1:1}]
+          table[x = x, y = y] {data/eng_bernstein_cp.dat};
+        \addlegendentry{after subdivision}
+        \addplot[broom, thin, mark = square*, mark size = 1.4pt, forget plot,
+          restrict expr to domain = {\thisrow{piece}}{2:2}]
+          table[x = x, y = y] {data/eng_bernstein_cp.dat};
+        \addplot[cerulean, very thick] table[x = t, y = p]
+          {data/eng_bernstein.dat};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Left: the cubic Bernstein polynomials. Right: the cubic
+    $0.2 + 2.4t - 6t^2 + 3.9t^3$ (thick), its control polygon on $[0, 1]$,
+    and its two control polygons on $[0, \tfrac12]$ and $[\tfrac12, 1]$ after
+    de Casteljau subdivision. The polynomial lies within the range of each
+    set of coefficients, and the polygons approach it as the intervals
+    shrink. Data: \file{math/scripts/engine/engine.py}.}
+  \label{fig:bernstein}
+\end{figure}
+
+\paragraph{From the power basis.} Expand $t^i = t^i\bqty{t + (1 - t)}^{n-i}$
+by the binomial theorem and set $k = i + j$:
+\begin{equation*}
+  t^i = \sum_{k=i}^{n}\binom{n-i}{k-i}\, t^k (1 - t)^{n-k}
+  = \sum_{k=i}^{n}\frac{\binom{n-i}{k-i}}{\binom{n}{k}}\, B_{k,n}(t)
+  = \sum_{k=i}^{n}\frac{\binom{k}{i}}{\binom{n}{i}}\, B_{k,n}(t),
+\end{equation*}
+the last step by the identity $\binom{n}{k}\binom{k}{i} =
+\binom{n}{i}\binom{n-i}{k-i}$ (both count the ways of choosing $k$ of $n$
+objects and then $i$ of those $k$). Hence
+\begin{equation}
+  b_k = \sum_{i=0}^{k} \frac{\binom{k}{i}}{\binom{n}{i}}\, a_i ,
+  \qquad\text{for } n = 3:\quad
+  \begin{pmatrix} b_0 \\ b_1 \\ b_2 \\ b_3 \end{pmatrix}
+  = \begin{pmatrix}
+    1 & 0 & 0 & 0 \\
+    1 & \tfrac13 & 0 & 0 \\
+    1 & \tfrac23 & \tfrac13 & 0 \\
+    1 & 1 & 1 & 1
+  \end{pmatrix}
+  \begin{pmatrix} a_0 \\ a_1 \\ a_2 \\ a_3 \end{pmatrix}.
+  \label{eq:power-to-bernstein}
+\end{equation}
+For example, $t = \tfrac13B_{1,3} + \tfrac23B_{2,3} + B_{3,3}$: the second
+column of the matrix. For a tricubic, the $4 \times 4$ matrix is applied
+along each of the three axes.
+
+\paragraph{The end values.} Since $B_{k,n}(0) = \delta_{k0}$ and
+$B_{k,n}(1) = \delta_{kn}$, the first and last coefficients are the values
+at the ends: $b_0 = p(0)$, $b_n = p(1)$. The control polygon starts and
+ends on the polynomial.
+
+\section{The range enclosure}
+\label{sec:range-enclosure}
+
+\begin{theorem}{Range enclosure}{range-enclosure}
+  For $t \in [0, 1]$,
+  \begin{equation}
+    \min_k b_k \le p(t) \le \max_k b_k .
+  \end{equation}
+  In several variables, a tensor-product polynomial on a box lies between
+  its smallest and largest Bernstein coefficient.
+\end{theorem}
+\begin{proof}
+  By~\eqref{eq:partition-of-unity} and the non-negativity of the
+  $B_{k,n}$, $p(t)$ is a weighted average of the $b_k$ with non-negative
+  weights adding up to one. The same holds for products of Bernstein
+  polynomials in several variables.
+\end{proof}
+
+The enclosure is rigorous, but not tight: for the cubic of
+\cref{fig:bernstein}, whose range on $[0, 1]$ is $[0.2, 0.5]$, the
+coefficients $0.2$, $1$, $-0.2$, $0.5$ enclose $[-0.2, 1]$. It tightens
+quickly on smaller intervals: \cref{fig:enclosure} shows that the excess
+falls as the square of the interval length. This \emph{quadratic
+convergence} of the control polygon to the polynomial is what makes the
+enclosure practical, since a few subdivisions suffice to settle most
+questions.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[
+      width = 0.6\textwidth, height = 0.42\textwidth,
+      xmin = 5e-4, xmax = 1.5, ymin = 1e-7, ymax = 2,
+      xlabel = {interval length $h$},
+      ylabel = {excess of the enclosure},
+      legend pos = south east, legend cell align = left,
+    ]
+      \addplot[cerulean, thick, mark = *, mark size = 1.2pt]
+        table[x = h, y = over] {data/eng_enclosure.dat};
+      \addlegendentry{Bernstein spread $-$ range}
+      \addplot[ink, thin, densely dotted, domain = 1e-3:1] {0.3*x^2};
+      \addlegendentry{$\propto h^2$}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{The excess of the spread of the Bernstein coefficients over the
+    true range of the cubic of \cref{fig:bernstein} on intervals of length
+    $h$ (the worst over the intervals that tile $[0, 1]$): quadratic
+    convergence. Data: \file{math/scripts/engine/engine.py}.}
+  \label{fig:enclosure}
+\end{figure}
+
+\section{Subdivision: the de Casteljau algorithm}
+\label{sec:de-casteljau}
+
+To use the enclosure on a sub-interval, we need the Bernstein coefficients
+there. They can be obtained from~\eqref{eq:affine-substitution}
+and~\eqref{eq:power-to-bernstein}, but there is a more elegant and more
+stable way.
+
+\begin{algorithm}{de Casteljau}{de-casteljau}
+  Given the Bernstein coefficients $b_0, \dots, b_n$ on $[0, 1]$ and
+  $\tau \in (0, 1)$, set $b_k^{(0)} = b_k$ and compute, for
+  $r = 1, \dots, n$,
+  \begin{equation*}
+    b_k^{(r)} = (1 - \tau)\, b_k^{(r-1)} + \tau\, b_{k+1}^{(r-1)},
+    \qquad k = 0, \dots, n - r .
+  \end{equation*}
+  Then $b_0^{(n)} = p(\tau)$; the coefficients on $[0, \tau]$ are
+  $b_0^{(0)}, b_0^{(1)}, \dots, b_0^{(n)}$ (the left edge of the triangle);
+  those on $[\tau, 1]$ are $b_0^{(n)}, b_1^{(n-1)}, \dots, b_n^{(0)}$ (the
+  right edge).
+\end{algorithm}
+
+Only convex combinations are formed, so the algorithm is numerically
+stable: no cancellation, no growth of rounding errors.
+
+\begin{proof}
+  For $n = 1$ the claim is that the line through $(0, b_0)$ and $(1, b_1)$
+  has the value $(1 - \tau)b_0 + \tau b_1$ at $\tau$, which holds. In
+  general, the recursion $B_{k,n}(t) = (1 - t)B_{k,n-1}(t) + tB_{k-1,n-1}(t)$
+  (from $\binom{n}{k} = \binom{n-1}{k} + \binom{n-1}{k-1}$) shows by
+  induction on $n$ that $p(t) = \sum_k b_k^{(r)}(t) B_{k,n-r}(t)$ for every
+  $r$, when the recursion is run with $\tau = t$; at $r = n$ this is
+  $p(t) = b_0^{(n)}(t)$. The coefficients on $[0, \tau]$ follow from writing
+  $p(\tau s)$ in this form and collecting powers of $s$, which yields the
+  left edge of the triangle; Farin~\cite{farin2002} gives the details.
+\end{proof}
+
+The library restricts a tricubic to a sub-box $[\vb l, \vb h]$ of the cube
+by running the algorithm along each axis twice: once at $h_a$ to cut off
+the part above, keeping the left edge, and once at $l_a/h_a$ on what is
+left, keeping the right edge (or in the opposite order when that is better
+conditioned). The order of operations is the same as in Saye's library
+\emph{algoim}~\cite{saye2022}, so that both give identical results.
+
+\section{Derivatives and monotonicity}
+\label{sec:bernstein-derivative}
+
+\begin{theorem}{The derivative in Bernstein form}{bernstein-derivative}
+  If $p = \sum_{k=0}^{n} b_k B_{k,n}$, then
+  \begin{equation}
+    p'(t) = n\sum_{k=0}^{n-1} (b_{k+1} - b_k)\, B_{k,n-1}(t) .
+    \label{eq:bernstein-derivative}
+  \end{equation}
+\end{theorem}
+\begin{proof}
+  Differentiate $B_{k,n}$: $B'_{k,n} = n\pqty{B_{k-1,n-1} - B_{k,n-1}}$,
+  with $B_{-1,n-1} = B_{n,n-1} = 0$, and collect the terms with the same
+  $B_{k,n-1}$.
+\end{proof}
+
+The Bernstein coefficients of the derivative are the scaled differences of
+those of $p$: the slopes of the control polygon. Combined with
+\cref{thm:range-enclosure}, this gives a certificate of monotonicity.
+
+\begin{theorem}{Certified monotonicity}{certified-monotone}
+  If all the differences $b_{k+1} - b_k$ are positive, $p$ is strictly
+  increasing on $[0, 1]$; if all are negative, strictly decreasing. For a
+  tricubic $P$ on a box, if all the differences of its Bernstein
+  coefficients along axis $a$, $b_{\dots i+1 \dots} - b_{\dots i \dots}$,
+  have the same sign, then $\partial_a P$ has that sign everywhere in the
+  box, and $P$ is strictly monotonic along every line parallel to axis $a$.
+\end{theorem}
+
+The converse fails: a monotonic polynomial can have a control polygon
+that is not. But by the quadratic convergence of \cref{fig:enclosure},
+subdividing will eventually certify any interval on which $p'$ does not
+vanish. Only near a zero of the derivative does the certificate fail at
+every level of subdivision. This is the property \cref{ch:dimension-reduction}
+rests on.
+
+\paragraph{Higher degrees.} The same tools apply to polynomials of any
+degree in each variable. The phonon-specific treatments of
+\cref{part:phonons} build polynomials of degree six and nine (products of
+patches), convert them with~\eqref{eq:power-to-bernstein}, and use the
+signs of their Bernstein coefficients in exactly the same way.
+
+\begin{incode}
+  \file{cpp/src/bernstein.hpp} implements de Casteljau restriction to a
+  sub-box (\code{restrict\_to\_box}) and the range of a derivative's
+  Bernstein coefficients (\code{derivative\_range}), following algoim.
+  \file{cpp/src/bernstein\_bridge.cpp} holds the matrix
+  \eqref{eq:power-to-bernstein} for the tricubic. \file{cpp/src/poly3.hpp}
+  (\code{Poly3}) does the same for trivariate polynomials of any degree:
+  products, derivatives, \code{restricted}
+  (\eqref{eq:affine-substitution}) and \code{bernstein}.
+\end{incode}

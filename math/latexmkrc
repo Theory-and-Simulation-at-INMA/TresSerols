@@ -1,0 +1,9 @@
+# latexmk settings for the book: LuaLaTeX, biber, auxiliary files in build/.
+$pdf_mode = 4;
+$lualatex = 'lualatex -interaction=nonstopmode -halt-on-error -file-line-error %O %S';
+$out_dir = 'build';
+$bibtex_use = 2;
+@default_files = ('tres_serols_math.tex');
+# \include writes one .aux file per chapter next to the main one.
+use File::Path qw(make_path);
+make_path("$out_dir/chapters");

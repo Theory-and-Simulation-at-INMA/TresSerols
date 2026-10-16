@@ -1,0 +1,160 @@
+\chapter{Three-phonon processes}
+\label{ch:three-phonon}
+
+The dominant intrinsic scattering of phonons in a crystal is anharmonic:
+a phonon decays into two, or merges with another into a third. The rates
+of these processes are sums over pairs of modes of squared matrix elements
+times a delta function of energy conservation, and the delta function is
+almost always smeared. This chapter shows how the machinery of the previous
+chapters integrates it exactly, by recasting energy conservation as the
+isosurface of a band, and how the cones of that band are treated.
+
+\section{Composite bands}
+\label{sec:composite}
+
+Consider an incoming phonon of frequency $\omega$ at the node $\vb q$, a
+second
+phonon of band $j$ at $\vb q'$, and a third of band $k$ at
+$\vb q'' = \vb q + s\vb q'$, with $s = \pm1$ (crystal momentum is
+conserved up to a reciprocal lattice vector). Energy conservation reads
+\begin{equation}
+  \omega = E_{jk}(\vb q'), \qquad
+  E_{jk}(\vb q') = \omega_k(\vb q + s\vb q') - s\,\omega_j(\vb q'),
+  \label{eq:composite}
+\end{equation}
+with $s = +1$ for absorption ($\omega + \omega_j = \omega_k$) and $s = -1$
+for emission, the decay into two ($\omega = \omega_j + \omega_k$). For each
+pair $(j, k)$, $E_{jk}$ is a \emph{composite band}: a periodic function of
+$\vb q'$ that can be treated exactly like a phonon band. Since $\vb q$ is a
+node, so is $\vb q + s\vb q'$ for every node $\vb q'$, and the composite
+bands and their gradients are known at the nodes from the frequencies and
+group velocities. The rates have the form
+\begin{equation}
+  \frac{1}{\tau} \propto \sum_{s,j,k}\int\abs{V^{s}_{jk}(\vb q')}^2
+  \pqty*{\text{occupation factors}}\,
+  \delta\pqty*{\omega - E_{jk}(\vb q')}\dvol{q'},
+\end{equation}
+and the library supplies, for each $(s, j, k)$ and each frequency, the
+delta-function weights of \cref{ch:delta-weights} at the nodes $\vb q'_m$,
+with which the user contracts the matrix elements and occupations computed
+at the nodes. Summed over the nodes and over $(j, k)$, the weights are the
+\emph{two-phonon density of states} of $\vb q$, a measure of the phase space
+available to the processes.
+
+\section{The variable and its cones}
+\label{sec:composite-cones}
+
+Energy conservation is linear in the frequencies, so the composite bands
+are built from $\omega$, not from $W$. This reintroduces the cone of
+\cref{sec:why-w}: an acoustic frequency $\omega_j(\vb q') \approx
+c(\hat{\vb q}')\abs{\vb q'}$ has a cone at $\vb q' = 0$, and
+$\omega_k(\vb q + s\vb q')$ one at $\vb q + s\vb q' = 0$. Both points are
+nodes. Everywhere else the composite bands are as smooth as the frequencies
+(away from crossings of the sorted bands), and they are integrated by the
+per-band engine of \cref{part:engine}, with patches built from the values
+and gradients of $E_{jk}$ at the nodes.
+
+Around a cone the library uses the idea of \cref{sec:radial}. Each of the
+eight cubes that touch the cone's node is split into three pyramids with
+their apex at it (cubes that touch two cones are first split into octants),
+and in the pyramid coordinates $(\rho, s, t)$ of~\eqref{eq:pyramid} the cone
+is smooth: along each ray, $c(\hat{\vb q})\abs{\vb q}$ is linear in $\rho$.
+The radial direction is cut into logarithmic panels,
+$[0, 2^{-10}], [2^{-10}, 2^{-9}], \dots, [\tfrac12, 1]$ by default, and
+each resulting cell is interpolated tricubically in its own coordinates,
+from the values at $4 \times 4 \times 4$ points: the acoustic branch from
+the polynomial model of the acoustic block around $\GP$ (\cref{sec:gamma-model}),
+whose eigenvalues give $\omega$ at any point, and the other branch from its
+ordinary patch. The cells are integrated by the same certified quadrature,
+with the Jacobian $\rho^2$, and the quadrature points are mapped back to
+the original cube, where the trilinear corner functions turn them into
+node weights.
+
+\section{Comparison with smearing}
+\label{sec:three-phonon-accuracy}
+
+\Cref{fig:three-phonon} shows the two-phonon density of states of
+silicon for the node $\vb u = (\tfrac14, \tfrac14, 0)$, for emission and
+absorption, from the library's weights on grids from $12^3$ to $32^3$, and
+from Gaussian smearing on $12^3$ and $24^3$ grids. For the smearing, each
+node contributes a Gaussian centred on $E_{jk}(\vb q'_m)$ with a width equal
+to the standard deviation of a linear function across one cube,
+$\sigma = \bqty*{\sum_a\pqty{h_a\,\partial_a E_{jk}}^2/12}^{1/2}$, the idea
+of the adaptive smearing of ShengBTE and similar codes. Measured against the weights on
+the $32^3$ grid (the relative $L^1$ difference over $\omega$), the weights
+differ by $\qty{0.46}{\percent}$ on $12^3$, $\qty{0.24}{\percent}$ on $16^3$ and
+$\qty{0.09}{\percent}$ on $24^3$ for emission ($\qty{0.8}{\percent}$,
+$\qty{0.43}{\percent}$ and $\qty{0.19}{\percent}$ for absorption), with the van
+Hove features of the composite bands sharp; the smearing differs by
+$\qty{4.3}{\percent}$ on $12^3$ and still $\qty{2.3}{\percent}$ on $24^3$
+($\qty{2.5}{\percent}$ and $\qty{1.2}{\percent}$ for absorption), its curves
+rounded and, on the coarse grid, noisy. Each query took about a minute on
+the $12^3$ grid and three on $32^3$, for $801$ frequencies and both signs,
+most of it spent once per grid.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 1 by 2, vertical sep = 14mm,
+        xticklabels at = edge bottom},
+      width = 0.9\textwidth, height = 0.34\textwidth,
+      xmin = 0, xmax = 200,
+      ylabel = {two-phonon DOS},
+      yticklabel style = {/pgf/number format/fixed},
+      legend style = {at = {(0.01, 0.97)}, anchor = north west},
+      legend cell align = left,
+    ]
+      \nextgroupplot[title = {emission ($s = -1$)}]
+        \addplot[slate!50, line width = 2.2pt] table[x = omega, y = em32]
+          {data/bey_3ph.dat};
+        \addlegendentry{weights, $32^3$}
+        \addplot[cerulean, thick] table[x = omega, y = em12] {data/bey_3ph.dat};
+        \addlegendentry{weights, $12^3$}
+        \addplot[broom, thick] table[x = omega, y = em12_gauss]
+          {data/bey_3ph.dat};
+        \addlegendentry{smearing, $12^3$}
+        \addplot[broom!60!black, thin, dashed] table[x = omega, y = em24_gauss]
+          {data/bey_3ph.dat};
+        \addlegendentry{smearing, $24^3$}
+      \nextgroupplot[title = {absorption ($s = +1$)},
+        xlabel = {$\omega$ (\unit{\rad\per\pico\second})}]
+        \addplot[slate!50, line width = 2.2pt] table[x = omega, y = ab32]
+          {data/bey_3ph.dat};
+        \addplot[cerulean, thick] table[x = omega, y = ab12] {data/bey_3ph.dat};
+        \addplot[broom, thick] table[x = omega, y = ab12_gauss]
+          {data/bey_3ph.dat};
+        \addplot[broom!60!black, thin, dashed] table[x = omega, y = ab24_gauss]
+          {data/bey_3ph.dat};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Silicon: the two-phonon density of states of the node
+    $\vb u = (\tfrac14, \tfrac14, 0)$, summed over the pairs of bands, per
+    unit $\omega$. Thick grey: the library's weights on a $32^3$ grid.
+    Data: \file{math/scripts/beyond/beyond.py}.}
+  \label{fig:three-phonon}
+\end{figure}
+
+\paragraph{Normalization.} Each composite band holds one state: integrated
+over $\omega$, the weights of each $(s, j, k)$ add up to the volume of the
+zone, cones included. For the emission weights of silicon above, the
+integral over $0 \le \omega \le \qty{200}{\rad\per\pico\second}$ is $36.005$ for
+the $36$ composite bands; for absorption it is about half, since composite
+bands $\omega_k - \omega_j$ are negative over part of the zone. This is checked in the library's tests and is a
+useful check on any use of the weights.
+
+\paragraph{Many queries.} A calculation of thermal conductivity needs the
+weights for every irreducible node and both signs. The library prepares the
+grid once (the frequencies, their patches and the acoustic model) and
+answers each query from it; of the velocity matrices, only the acoustic
+block at the $5^3$ nodes around $\GP$ is kept.
+
+\begin{incode}
+  \code{three\_phonon\_weights} and \code{ThreePhononIntegrator} in
+  \file{src/tres\_serols/three\_phonon.py}, over
+  \file{cpp/src/three\_phonon.cpp} and the public header
+  \file{cpp/include/tres\_serols/three\_phonon.hpp}
+  (\code{ThreePhononOptions}: \code{max\_depth}, \code{cone\_panels});
+  \code{acoustic\_velocity\_box} extracts the acoustic block of the velocity
+  matrices around $\GP$.
+\end{incode}

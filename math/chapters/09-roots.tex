@@ -1,0 +1,269 @@
+\chapter{Roots}
+\label{ch:roots}
+
+Along a line through a cube, the model of a band is a cubic polynomial
+$A(x) = A_0 + A_1x + A_2x^2 + A_3x^3$, and every quantity the engine
+computes on that line follows from the roots of $A(x) - W$
+(\cref{ch:line-integrals}). The same is true, with polynomials of degree
+six and nine, for the treatments of \cref{part:phonons}. Root finding is
+therefore the innermost operation of the library, executed billions of
+times in a large calculation, and it has to be fast, reliable and
+accurate. This chapter derives the two methods the library uses: the
+closed formula for cubics, in a form that does not lose accuracy, and the
+Aberth--Ehrlich iteration for higher degrees.
+
+\section{Stable roots of quadratics}
+\label{sec:quadratic}
+
+Even the quadratic formula requires care. For $ax^2 + bx + c$ with real
+coefficients and $b^2 \gg \abs{4ac}$, one of the roots
+$\pqty*{-b \pm \sqrt{b^2 - 4ac}}/2a$ is the difference of two nearly equal
+numbers, and loses most of its digits to cancellation. The remedy is to
+compute only the root without cancellation,
+\begin{equation}
+  q = -\tfrac12\pqty*{b + \sgn(b)\sqrt{b^2 - 4ac}},
+  \qquad x_1 = \frac{q}{a}, \qquad x_2 = \frac{c}{q},
+  \label{eq:stable-quadratic}
+\end{equation}
+and the other from the product of the roots, $x_1x_2 = c/a$. Both are then
+accurate to rounding. The library uses this form wherever it solves a
+quadratic, for instance for the turning points of \cref{ch:transverse}.
+
+\section{Cubics: Cardano's formula}
+\label{sec:cardano}
+
+\subsection{The derivation}
+
+Divide $A(x) - W$ by $A_3$ to get the monic cubic $x^3 + bx^2 + cx + d$,
+and shift $x = t - b/3$ to remove the quadratic term. The result is the
+\emph{depressed cubic}
+\begin{equation}
+  t^3 + pt + q = 0, \qquad
+  p = c - \frac{b^2}{3}, \qquad
+  q = \frac{2b^3}{27} - \frac{bc}{3} + d .
+  \label{eq:depressed}
+\end{equation}
+We now seek $t$ as a sum $t = u + v$. Then
+$t^3 = u^3 + v^3 + 3uv(u + v)$, and the equation becomes
+$u^3 + v^3 + (3uv + p)(u + v) + q = 0$. We are free to impose one condition
+on $u$ and $v$; choosing $3uv = -p$ leaves
+\begin{equation*}
+  u^3 + v^3 = -q, \qquad u^3v^3 = -\frac{p^3}{27} .
+\end{equation*}
+So $u^3$ and $v^3$ are the two roots of the quadratic
+$s^2 + qs - p^3/27$:
+\begin{equation}
+  u^3 = -\frac{q}{2} \pm \sqrt{\frac{q^2}{4} + \frac{p^3}{27}},
+  \qquad v = -\frac{p}{3u} .
+  \label{eq:cardano}
+\end{equation}
+A complex cube root $u$ of $u^3$ has three values, $u$, $\omega u$ and
+$\omega^2 u$, with $\omega = \ee^{2\cpi\ii/3}$; with $v = -p/3u$ each gives
+one root of the depressed cubic,
+\begin{equation}
+  t_1 = u + v, \qquad
+  t_2 = \omega u + \omega^2 v, \qquad
+  t_3 = \omega^2 u + \omega v,
+\end{equation}
+and $x_k = t_k - b/3$. This is \emph{Cardano's formula}. When the cubic
+has three real roots, $q^2/4 + p^3/27 < 0$ and the square root is
+imaginary (the historical \emph{casus irreducibilis}): the real roots are
+reached only through complex numbers. The library works in complex
+arithmetic throughout, which handles every case with the same code, and
+then picks the roots whose imaginary part is negligible.
+
+\subsection{Choice of sign}
+
+Either sign in~\eqref{eq:cardano} gives the same three roots in exact
+arithmetic (the two choices exchange $u^3$ and $v^3$). In floating point
+they are not equivalent. If $\abs{p}$ is small, $q^2/4 + p^3/27 \approx
+q^2/4$, and one of the two signs makes $-q/2 \pm \sqrt{\ldots}$ the
+difference of two nearly equal numbers. Then $u^3$ is small and inaccurate,
+$v = -p/3u$ is the quotient of two small inaccurate numbers, and all three
+roots are lost. The library takes the sign that \emph{adds} magnitudes,
+\begin{equation}
+  \text{the sign of } \sqrt{\ldots} \text{ such that }
+  \Re\pqty*{\bar q\, \sqrt{\ldots}} \le 0,
+\end{equation}
+so that $\abs{u^3} \ge \abs{q}/2$. \Cref{fig:cardano} shows the difference
+on the cubic $x^3 + px - 1$: with the sign that adds magnitudes the real root is accurate
+to rounding for every $p$; with the other it loses half its digits at
+$p = 10^{-4}$, and all of them below $p \approx 10^{-6}$, where $u^3$
+cancels to exactly zero. This is the same device
+as~\eqref{eq:stable-quadratic}, applied to the cubic.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[
+      width = 0.66\textwidth, height = 0.42\textwidth,
+      xmin = 1e-12, xmax = 1, ymin = 1e-17, ymax = 10,
+      xlabel = {$p$}, ylabel = {relative error of the real root},
+      legend pos = north east, legend cell align = left,
+      ytick = {1e-16, 1e-12, 1e-8, 1e-4, 1},
+    ]
+      \addplot[cerulean, thick, mark = *, mark size = 1pt]
+        table[x = p, y = good] {data/eng_cardano.dat};
+      \addlegendentry{sign adding magnitudes}
+      \addplot[broom, thick, mark = square*, mark size = 1pt]
+        table[x = p, y expr = {min(\thisrow{bad}, 1)}] {data/eng_cardano.dat};
+      \addlegendentry{the other sign (capped at $1$)}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{Cardano's formula for the real root of $x^3 + px - 1$, with the
+    two choices of sign in~\eqref{eq:cardano}. Errors at the rounding level
+    are drawn at $10^{-17}$. Data: \file{math/scripts/engine/engine.py}.}
+  \label{fig:cardano}
+\end{figure}
+
+\subsection{Conditioning}
+
+The attainable accuracy of a computed root is limited by its conditioning.
+Perturb the polynomial by $\delta$ (for instance, by rounding the
+coefficients). Near a simple root $x_0$ the
+root moves by $\delta/\abs{A'(x_0)}$; near a double root, where
+$A'(x_0) = 0$, it moves by $\sqrt{2\delta/\abs{A''(x_0)}}$. A double root is
+\emph{ill-conditioned}: with $\delta$ at the rounding level $\num{e-16}$,
+its position is known to only about $\num{e-8}$. In the band integrals,
+double roots are tangencies of a line with the isosurface, and the
+quantities there involve $1/\abs{A'}$, which is infinite. Avoiding them
+altogether is the purpose of the certified monotonic axis of
+\cref{ch:dimension-reduction}: along such an axis, $A'$ has a fixed sign
+and every root inside the line is simple and well conditioned.
+
+\section{Newton's method}
+\label{sec:newton}
+
+For higher degrees there is no closed formula of practical use (and from
+degree five, none at all in radicals, by the Abel--Ruffini theorem). Roots
+are found by iteration, and every useful iteration is a variant of
+Newton's method:
+\begin{equation}
+  z \leftarrow z - \frac{p(z)}{p'(z)},
+  \label{eq:newton-step}
+\end{equation}
+which replaces $p$ by its tangent line at $z$ and moves to the zero of the
+tangent. Near a simple root $z_*$, Taylor's theorem gives
+$z_{\text{new}} - z_* \approx \frac{p''(z_*)}{2p'(z_*)}(z - z_*)^2$: the
+error is squared at every step (\emph{quadratic convergence}), and the
+number of correct digits doubles. Far from a root, or near a multiple one,
+Newton's method can fail to converge or converge slowly; it needs a good
+starting
+point, and it finds one root at a time.
+
+A classical way to obtain all roots simultaneously is the \emph{companion
+matrix}:
+the monic $p(z) = z^n + b_{n-1}z^{n-1} + \dots + b_0$ is the characteristic
+polynomial of the $n \times n$ matrix with ones on the subdiagonal and
+$-b_0, \dots, -b_{n-1}$ in the last column, so its roots are that matrix's
+eigenvalues, computable by the standard QR algorithm in $O(n^3)$
+operations. This is the approach of \code{numpy.roots}. It is robust, but
+it cannot exploit a good initial guess, which the library usually has.
+
+\section{The Aberth--Ehrlich iteration}
+\label{sec:aberth}
+
+Suppose we have approximations $z_1, \dots, z_n$ to all $n$ roots of $p$.
+To improve $z_k$, apply Newton's method not to $p$ but to the rational
+function
+\begin{equation*}
+  f_k(z) = \frac{p(z)}{\prod_{j \ne k}(z - z_j)},
+\end{equation*}
+whose only zero near $z_k$ is the desired root, the others having been
+divided out approximately. Its logarithmic derivative is
+$f_k'/f_k = p'/p - \sum_{j \ne k} 1/(z - z_j)$, so Newton's step for
+$f_k$ is
+\begin{equation}
+  z_k \leftarrow z_k - \frac{r_k}{1 - r_k\sum_{j \ne k}\frac{1}{z_k - z_j}},
+  \qquad r_k = \frac{p(z_k)}{p'(z_k)},
+  \label{eq:aberth}
+\end{equation}
+the Newton correction $r_k$ of $p$, modified by the repulsion of the other
+approximations. This is the \emph{Aberth--Ehrlich}
+iteration~\cite{aberth1973,ehrlich1967}. Applied to all $k$ in turn,
+always with the most recent values of the other $z_j$ (the
+\emph{Gauss--Seidel} order), it converges for almost all starting points,
+and near the roots its convergence is \emph{cubic}: the number of correct
+digits triples per sweep. The repulsion term prevents two approximations
+from converging to the same root.
+
+The library's implementation adds four practical refinements.
+\begin{description}
+  \item[Starting points.] Without prior information, the $n$ points start on
+    a circle around the centroid of the roots, $-b_{n-1}/n$, with radius
+    $2\max_i \abs{b_i}^{1/(n-i)}$, a bound on the size of the roots, and
+    an angular offset that keeps them off the real axis.
+  \item[Warm starts.] Along a line of the zone, the polynomials of
+    neighbouring transverse nodes or neighbouring energies differ little,
+    and so do their roots. Starting from the roots of a nearby polynomial,
+    the iteration typically needs two or three sweeps instead of ten or
+    more (\cref{fig:aberth}).
+  \item[Real coefficients.] The roots of a real polynomial come in
+    conjugate pairs. A warm start is first made exactly symmetric, and
+    then only the real roots (in real arithmetic) and one member of each
+    pair are updated, the other mirrored. If a pair tends to split into two
+    real roots, or the reverse, the symmetric iteration is abandoned in
+    favour of the general one.
+  \item[Stopping.] A root is frozen once $\abs{p(z_k)}$ is at the level of
+    the rounding error of evaluating $p$ at $z_k$,
+    $\abs{p(z_k)} \le 8\epsilon\sum_i\abs{b_i}\abs{z_k}^i$, with $\epsilon$
+    the machine epsilon: its \emph{backward error} is then at the rounding
+    level, and no further step can improve it. (Waiting for the steps to
+    vanish instead does not terminate near clustered roots, where rounding
+    prevents them from vanishing.)
+\end{description}
+Leading coefficients that are negligible relative to the largest one are
+dropped first, so that a polynomial that is numerically of lower degree is
+treated as such; the roots that would have gone to infinity are absent from
+the result.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{semilogyaxis}[
+      width = 0.6\textwidth, height = 0.42\textwidth,
+      xmin = 0.5, xmax = 10.5, ymin = 1e-16, ymax = 10,
+      xlabel = {sweep}, ylabel = {largest step},
+      xtick = {1, 2, ..., 10},
+      legend pos = north east, legend cell align = left,
+    ]
+      \addplot[broom, thick, mark = square*, mark size = 1.4pt]
+        table[x = sweep, y = cold] {data/eng_aberth.dat};
+      \addlegendentry{cold start (circle)}
+      \addplot[cerulean, thick, mark = *, mark size = 1.4pt,
+        unbounded coords = discard]
+        table[x = sweep, y = warm] {data/eng_aberth.dat};
+      \addlegendentry{warm start}
+    \end{semilogyaxis}
+  \end{tikzpicture}
+  \caption{The Aberth--Ehrlich iteration on a polynomial of degree six with
+    roots $0.3$, $0.35$, $1.2$, $-0.7$ and $0.5 \pm 0.8\ii$: from points on
+    a circle, ten sweeps; from the roots perturbed by $10^{-3}$, three. Note
+    the cubic convergence at the end: $\num{3e-2}$, $\num{2e-3}$,
+    $\num{4e-7}$, rounding. Data: \file{math/scripts/engine/engine.py}.}
+  \label{fig:aberth}
+\end{figure}
+
+\section{Root finders used by the engine}
+\label{sec:roots-where}
+
+\begin{itemize}
+  \item Per band (\cref{ch:line-integrals,ch:transverse}): Cardano's formula
+    in complex arithmetic, for the line cubics $A(x) - W$ and for the
+    boundary cubics that determine the breakpoints. A root is taken as real
+    if its imaginary part is below $10^{-6}$ and as inside an interval if
+    it lies within $10^{-9}$ of it, in the cube's local coordinates.
+  \item For band pairs (\cref{ch:pairs}): Aberth--Ehrlich for the degree-six
+    polynomial $\det\pqty{W - H_\up{eff}}$ along a line, warm-started from
+    the previous energy or line.
+  \item For the acoustic block at $\GP$ (\cref{ch:gamma}): the same for
+    degree nine.
+\end{itemize}
+
+\begin{incode}
+  \file{cpp/src/cardano.cpp} (\code{cardano\_roots}) and
+  \file{cpp/src/poly\_roots.cpp} (\code{poly\_roots}, with the counters in
+  \code{PolyRootsCounters} that report sweeps and cold starts in profiling
+  builds). The stable quadratic is in \code{poly\_roots} for degree two and
+  in \code{unit\_quadratic\_roots} in \file{cpp/src/quadrature.cpp}.
+\end{incode}

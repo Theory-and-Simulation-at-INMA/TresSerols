@@ -1,0 +1,56 @@
+// What the two-dimensional phonon paths (phonons_2d.cpp) decide before
+// integrating, shared with the three-phonon weights of layers
+// (three_phonon_2d.cpp): the grid they work on (with a mirror, its bands
+// sorted within the sectors) and the acoustic treatment at Gamma.
+#pragma once
+
+#include "acoustic_2d.hpp"
+#include "pairs_2d.hpp"
+#include "sectors_2d.hpp"
+#include "tres_serols/phonons_2d.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace tres_serols::phonons2d
+{
+
+// The node at Gamma along one axis (offset + i/N an integer), or -1.
+Index gamma_node(Index n, double offset);
+
+// A per-band acoustic model's W at x (offsets from Gamma over u_max).
+double model_value(const AcousticModel2D& mo, double x1, double x2);
+
+struct Plan2D
+{
+    Index g0 = -1, g1 = -1;
+    // the acoustic bands' joint model, or their per-band models
+    std::optional<acoustic2d::Model> joint;
+    std::vector<AcousticModel2D> models;
+    std::vector<std::uint8_t>
+        mask; // (n_bands, Na, Nb): squares to integrate
+    // the touching pairs' squares, through the pairs' blocks
+    pairs2d::Plan pairs;
+    std::vector<std::string> warnings;
+};
+
+// The acoustic treatment at Gamma (options.gamma_acoustic_radius,
+// flexural_bands or n_flexural): the joint model of the acoustic bands, or
+// per-band models, and the squares left to the per-band patches.
+Plan2D plan_gamma(const PhononGrid2D& grid,
+                  const PhononOptions& options, bool projected);
+
+// The grid the paths work on: the input checked, and with a mirror its
+// bands sorted within the mirror's sectors.
+struct Working
+{
+    std::unique_ptr<sectors2d::Sorted> sorted;
+    const PhononGrid2D* grid = nullptr;
+};
+
+Working working(const PhononGrid2D& input);
+
+} // namespace tres_serols::phonons2d

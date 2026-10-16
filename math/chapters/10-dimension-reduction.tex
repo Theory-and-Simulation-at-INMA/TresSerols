@@ -1,0 +1,237 @@
+\chapter{Dimension reduction}
+\label{ch:dimension-reduction}
+
+\Cref{sec:lines} reduced the density of states, the number of states and
+the real part of the Green's function to integrals over lines followed by
+integrals over the lines' positions. It also identified the obstacle: along
+a
+line that touches the isosurface tangentially, the integrand
+$1/\abs{\partial W/\partial x}$ is infinite, and the line integrals change
+form abruptly. This chapter removes the obstacle. In each piece of each
+cube, the library chooses the direction of the lines so that the band is
+\emph{provably} monotonic along them; then no line touches the isosurface,
+and every line crosses it at most once. The idea and its algorithm are due
+to Saye~\cite{saye2015,saye2022}, who developed them for quadrature on
+domains defined implicitly by polynomials.
+
+\section{Height functions}
+\label{sec:height-functions}
+
+\begin{theorem}{The isosurface as a graph}{height-function}
+  Let $P$ be a polynomial on a box $B = [\vb l, \vb h]$, and suppose that
+  $\partial_a P > 0$ (or $< 0$) everywhere in $B$ for one axis $a$. Then,
+  for every energy $W$ and every point $\vb y$ of the face of $B$
+  perpendicular to $a$ (the \emph{base}), the line through $\vb y$ parallel
+  to axis $a$ crosses the isosurface $P = W$ at most once inside $B$, and
+  where it does, the crossing $x_a = \eta(\vb y)$ is a smooth function of
+  $\vb y$: the isosurface is the graph of a \emph{height function} over
+  the part of the base where it exists.
+\end{theorem}
+\begin{proof}
+  Along each such line $P$ is strictly monotonic, so it takes the value
+  $W$ at most once. Smoothness of $\eta$ follows from the implicit function
+  theorem, since $\partial_a P \ne 0$ at the crossing.
+\end{proof}
+
+On such a box, the three integrals of \cref{sec:lines} with the lines
+taken along axis $a$ have the simplest possible form: along each line,
+$N$ receives the length of the part below $W$ (from the end of the line
+to the crossing, or all or nothing), $g$ receives
+$1/\abs{\partial_a P}$ at the single crossing, and $\Re G$ the principal
+value of $\int\dl{x_a}/\pqty{W - P}$, which exists because the crossing is
+simple. Everything is a function of the cubic $P$ along the line and of
+its roots (\cref{ch:line-integrals}). What remains is to find such an axis.
+
+\section{Certifying an axis}
+\label{sec:certify}
+
+\Cref{thm:certified-monotone} provides a sufficient condition: if the
+differences of the Bernstein coefficients
+of $P$ on $B$ along axis $a$ all have the same sign, $\partial_a P$ has that
+sign everywhere in $B$. The library computes the Bernstein coefficients of
+the patch on the box (by de Casteljau restriction from those on the whole
+cube, \cref{sec:de-casteljau}), and for each axis the smallest and the
+largest of the $48$ differences along it. If both are positive, or both
+negative, the axis is \emph{certified}, with a \emph{margin} equal to the
+smaller of their absolute values. If more than one axis is certified, the
+one with the largest margin is chosen: its derivative stays furthest from
+zero, so its crossings are best conditioned (\cref{sec:cardano}).
+
+The test is conservative, since the enclosure overestimates the range of
+the derivative, but by \cref{fig:enclosure} the overestimate shrinks
+quadratically with the size of the box. A box that is not certified is
+therefore split, and its pieces tested again.
+
+\section{The octree}
+\label{sec:octree}
+
+\begin{algorithm}{Leaf decomposition of a patch}{leaves}
+  Start with the whole cube, at depth $0$. For a box at depth $d$:
+  \begin{enumerate}
+    \item If an axis is certified on the box, the box is a \emph{leaf}
+      with that axis.
+    \item Otherwise, if $d$ equals the maximum depth $d_\up{max}$, the box
+      is an \emph{uncertified leaf}.
+    \item Otherwise, split the box into its eight octants and treat each at
+      depth $d + 1$.
+  \end{enumerate}
+\end{algorithm}
+
+A box that contains a point where $\nabla P = 0$, a critical point of the
+patch, can never be certified, whatever its size: every derivative changes
+sign in it, or vanishes at a point of it. Everywhere else the
+decomposition terminates, because the gradient has a positive lower bound
+away from critical points and the enclosure converges. So uncertified
+leaves gather around the critical points, and their total volume falls by
+a factor of eight per level of depth. \Cref{fig:quadtree} shows the
+decomposition of a bicubic with an interior minimum in two dimensions, and
+\cref{tab:leaves} the three-dimensional counts for a tricubic with an
+interior minimum: one box per level fails, and is split into eight, seven of
+which certify.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.56\textwidth, height = 0.56\textwidth,
+      xmin = 0, xmax = 1, ymin = 0, ymax = 1, axis equal image,
+      xlabel = {$x$}, ylabel = {$y$}, xtick = {0, 0.5, 1}, ytick = {0, 0.5, 1},
+    ]
+      \addplot[slate!45, thin, empty line = jump]
+        table[x = x, y = y] {data/eng_quadtree_f.dat};
+      \pgfplotstableread{data/eng_quadtree.dat}\boxes
+      \pgfplotstablegetrowsof{\boxes}
+      \pgfmathtruncatemacro{\nrows}{\pgfplotsretval - 1}
+      \pgfplotsforeachungrouped \r in {0, ..., \nrows} {
+        \pgfplotstablegetelem{\r}{x0}\of{\boxes}\let\xa\pgfplotsretval
+        \pgfplotstablegetelem{\r}{y0}\of{\boxes}\let\ya\pgfplotsretval
+        \pgfplotstablegetelem{\r}{x1}\of{\boxes}\let\xb\pgfplotsretval
+        \pgfplotstablegetelem{\r}{y1}\of{\boxes}\let\yb\pgfplotsretval
+        \pgfplotstablegetelem{\r}{axis}\of{\boxes}\let\ax\pgfplotsretval
+        \edef\temp{%
+          \noexpand\ifnum\ax<0
+            \noexpand\fill[broom, opacity = 0.6]
+              (axis cs: \xa, \ya) rectangle (axis cs: \xb, \yb);
+          \noexpand\fi
+          \noexpand\draw[ink, thin]
+            (axis cs: \xa, \ya) rectangle (axis cs: \xb, \yb);
+          \noexpand\ifnum\ax=0
+            \noexpand\draw[cerulean, -{Stealth[length = 3pt]}]
+              (axis cs: {\xa + 0.3*(\xb - \xa)}, {0.5*(\ya + \yb)})
+              -- (axis cs: {\xa + 0.7*(\xb - \xa)}, {0.5*(\ya + \yb)});
+          \noexpand\fi
+          \noexpand\ifnum\ax=1
+            \noexpand\draw[cerulean, -{Stealth[length = 3pt]}]
+              (axis cs: {0.5*(\xa + \xb)}, {\ya + 0.3*(\yb - \ya)})
+              -- (axis cs: {0.5*(\xa + \xb)}, {\ya + 0.7*(\yb - \ya)});
+          \noexpand\fi
+        }\temp
+      }
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Leaf decomposition of a bicubic with an interior minimum (grey
+    contours), down to depth $5$. The arrows show the certified axis of each
+    leaf: along it the bicubic is monotonic, and every line crosses each
+    contour at most once. The box that contains the minimum (yellow) cannot
+    be certified at any depth. Data: \file{math/scripts/engine/engine.py}.}
+  \label{fig:quadtree}
+\end{figure}
+
+\begin{table}[t]
+  \centering
+  \caption{Leaf decomposition of a tricubic with an interior minimum: the
+    number of leaves and the volume left uncertified (as a fraction of the
+    cube) for each maximum depth. Data: \file{math/scripts/engine/engine.py}.}
+  \label{tab:leaves}
+  \begin{tabular}{@{}r r S[table-format = 1.2e-1]@{}}
+    \toprule
+    $d_\up{max}$ & leaves & {uncertified volume} \\
+    \midrule
+    0 & 1  & 1 \\
+    1 & 8  & 0.25 \\
+    2 & 22 & 1.56e-2 \\
+    3 & 29 & 1.95e-3 \\
+    4 & 36 & 2.44e-4 \\
+    5 & 43 & 3.05e-5 \\
+    6 & 50 & 3.81e-6 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The decomposition is inexpensive where the band is simple. In most
+cubes of a real band structure the whole cube is certified at depth zero,
+and is a single leaf.
+
+\section{Uncertified leaves}
+\label{sec:fallback}
+
+An uncertified leaf contains (or is close to) a critical point of the
+patch, and its integrals are estimated by direct sampling: the patch is
+evaluated on a regular grid of $24^3$ points in the leaf, and
+\begin{itemize}
+  \item $N$ is the fraction of the points with values below $W$, times the
+    leaf's volume;
+  \item $g$ is the number of points with values within half a bandwidth
+    $\Delta$ of $W$, divided by $\Delta$, the total number of points, and
+    times the volume, with $\Delta$ the range of the values divided by the
+    number of points (a histogram estimate);
+  \item $\Re G$ is the sum of $1/(W - P)$ over the points, times the volume
+    per point.
+\end{itemize}
+These estimates are coarse, but they apply to a very small volume: at the
+default maximum depth of six, $8^{-6} \approx \num{4e-6}$ of a cube per
+critical point. The point sum for $\Re G$ is the least accurate of the
+three: when
+$W$ comes close to one of the sample values, a single term dominates, and
+the result has a spike one energy wide. For bands sorted by value, which
+have kinks along crossing surfaces that the interpolating patch follows
+with folds, uncertified leaves line those surfaces too (\cref{sec:crossings}),
+and the spikes in $\Re G$ become visible at small maximum depths
+(\cref{ch:assembly}). The phonon treatments of \cref{part:phonons}, which
+remove the crossings, also remove most of these leaves.
+
+\begin{decision}[: the maximum depth]
+  The default maximum depth is six for the per-band engine. Each level
+  multiplies the work in the neighbourhood of a critical point by about
+  seven leaves and divides the uncertified volume by eight; since the
+  number of critical points per band is small, the cost of a deep
+  decomposition is negligible next to that of integrating the leaves, and
+  the remaining fallback volume is far below any other error. The phonon
+  calculations of this book use smaller depths where the joint treatments
+  of \cref{part:phonons} replace the per-band engine.
+\end{decision}
+
+\section{The transverse data of a leaf}
+\label{sec:leaf-data}
+
+A certified leaf with axis $a$ has two other axes, the \emph{transverse}
+ones. Two functions of the transverse coordinates are needed in
+\cref{ch:transverse}: the values of the patch on the two faces of the leaf
+perpendicular to $a$,
+\begin{equation}
+  \widetilde W_\up{lo}(\vb y) = P\pqty{x_a = l_a, \vb y},
+  \qquad
+  \widetilde W_\up{hi}(\vb y) = P\pqty{x_a = h_a, \vb y},
+  \label{eq:wtilde}
+\end{equation}
+bicubics in the transverse coordinates $\vb y$, computed once per leaf. A
+line at $\vb y$ crosses the isosurface $P = W$ inside the leaf exactly when
+$W$ lies between $\widetilde W_\up{lo}(\vb y)$ and $\widetilde
+W_\up{hi}(\vb y)$, because $P$ is monotonic along it; so the curves
+$\widetilde W_\up{lo} = W$ and $\widetilde W_\up{hi} = W$ on the base are
+where the lines start and stop crossing. One of the two transverse axes is
+chosen as the \emph{inner} one of the nested transverse quadrature,
+preferring an axis along which both bicubics are themselves certified
+monotonic (this improves conditioning only; the results do not depend on
+it).
+
+\begin{incode}
+  \file{cpp/src/bernstein\_bridge.cpp}: \code{build\_leaf\_decomposition}
+  (\cref{alg:leaves}), \code{BernsteinPatch::find\_safe\_axis} (the
+  certification and the margin), \code{compute\_transverse\_data}
+  (\eqref{eq:wtilde}) and \code{pick\_transverse\_axis}. The
+  uncertified leaves are integrated by \code{fallback\_contribution} in
+  \file{cpp/src/quadrature.cpp}, with \code{FALLBACK\_SAMPLES} $= 24$.
+  The maximum depth is the \code{max\_depth} argument of \code{band\_dos},
+  \code{band\_greens}, \code{phonon\_dos} and \code{phonon\_greens}.
+\end{incode}

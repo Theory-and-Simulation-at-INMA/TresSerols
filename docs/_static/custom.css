@@ -1,0 +1,71 @@
+/* tres_serols: small touches on top of Furo's colour variables (conf.py). */
+
+/* headings in the brand cerulean, a broom-yellow rule under the page title */
+.content h1 {
+  color: var(--color-brand-primary);
+  border-bottom: 3px solid var(--color-accent);
+  padding-bottom: 0.25em;
+}
+.content h2,
+.content h3 {
+  color: var(--color-brand-primary);
+}
+
+/* the landing page's feature cards */
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+.feature-grid > div {
+  border: 1px solid var(--color-background-border);
+  border-top: 3px solid var(--color-accent);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  background: var(--color-background-secondary);
+}
+.feature-grid > div p:first-child {
+  margin-top: 0;
+  font-weight: 600;
+  color: var(--color-brand-primary);
+}
+.feature-grid > div p:last-child {
+  margin-bottom: 0;
+}
+
+/* API signatures: a cerulean left border */
+dl.py > dt,
+dl.cpp > dt,
+dl.c > dt {
+  border-left: 3px solid var(--color-brand-content);
+  padding-left: 0.5rem;
+}
+
+/* math: SVG images from LaTeX (black on transparent), inverted in dark
+   mode; display math centred and scrollable on narrow screens */
+img.math {
+  vertical-align: middle;
+}
+div.math {
+  overflow-x: auto;
+  text-align: center;
+}
+div.math img {
+  max-width: none;
+}
+body[data-theme="dark"] img.math,
+body[data-theme="dark"] div.math img {
+  filter: invert(0.92);
+}
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) img.math,
+  body:not([data-theme="light"]) div.math img {
+    filter: invert(0.92);
+  }
+}
+
+/* tables: lighter header */
+table.docutils th {
+  background: var(--color-background-secondary);
+}

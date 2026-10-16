@@ -1,0 +1,600 @@
+\chapter{Two dimensions}
+\label{ch:two-dimensional}
+\label{ch:low-dimensional}
+
+Layers (graphene, hexagonal boron nitride, the transition-metal
+dichalcogenides) have two-dimensional zones, and their phonons have
+features of their own: a flexural branch with $W \propto q^4$, cones at
+isolated points, and crossings between vibrations even and odd under the
+mirror plane of the layer. The engine is that of three dimensions one
+transverse level down, but the analytic structure, the singularities and
+the phonon-specific problems differ, and this chapter treats them in turn.
+
+\section{Singularities in two dimensions}
+\label{sec:2d-singularities}
+
+In two dimensions the coarea formula integrates $1/\abs{\nabla W}$ along the
+isolines, and the van Hove singularities of \cref{tab:van-hove} are: a
+\emph{jump} of $g$ at a minimum or maximum (the area of a small ellipse
+grows linearly with $W - W_0$), and a \emph{logarithmic divergence} at a
+saddle point, $g \approx -c\ln\abs{W - W_0}$. Their counterparts in $\Re G$
+follow from the Hilbert transform~\eqref{eq:hilbert}, and are exchanged:
+\begin{itemize}
+  \item a jump of $g$ by $\Delta g$ at $W_0$ gives
+    $\Re G \approx \Delta g\,\ln\abs{W - W_0}$ on both sides: a logarithmic
+    divergence (the principal value of $\int_{W_0}\dl{W'}/(W - W')$);
+  \item a logarithmic divergence $-c\ln\abs{W - W_0}$ of $g$ gives a
+    \emph{jump} of $\Re G$ by $\cpi^2c$ across $W_0$, with $\Re G$ itself
+    finite.
+\end{itemize}
+The square lattice shows both. Its band $E = -2\pqty*{\cos(2\cpi u_1) +
+\cos(2\cpi u_2)}$ has
+\begin{equation}
+  g(E) = \frac{K\pqty*{1 - E^2/16}}{2\cpi^2}, \qquad
+  \Re G(E) = \sgn(E)\,\frac{K\pqty*{E^2/16}}{2\cpi}
+  \quad (\abs{E} < 4),
+  \label{eq:square-exact}
+\end{equation}
+with $K$ the complete elliptic integral of \cref{eq:square-dos}, and
+$\Re G(E) = 2K\pqty{16/E^2}/(\cpi E)$ outside the band. Near the saddle,
+$K(1 - E^2/16) \approx \ln(16/\abs{E})$, so $c = 1/(2\cpi^2)$; and
+$\Re G \to \pm K(0)/(2\cpi) = \pm\tfrac14$, a jump of $\tfrac12 = \cpi^2c$,
+as stated. At the edges $E = \pm4$, $g$ jumps to $1/(4\cpi)$ and $\Re G$
+diverges logarithmically.
+
+\section{Bicubic patches}
+\label{sec:2d-method}
+
+Each band is interpolated in each grid square by the bicubic Hermite patch
+(the two-dimensional version of \cref{def:tricubic}: $16$ coefficients from
+the values, gradients and mixed derivatives at the four corners, the
+latter by symmetrized central differences). Each square is decomposed into
+leaves (quadrants instead of octants) on which an axis is certified
+monotonic by the Bernstein coefficients of the derivative; along it every
+line is integrated exactly, from the roots of its cubic; across it, there
+is only one transverse direction, integrated by the six-point rule after
+the smoothstep substitution, split where the isocontour meets the leaf's
+faces.
+
+On the Green's-function path one more step is needed. Across the lines,
+$\ell_G$ has logarithmic peaks where the isocontour meets a face or passes
+just outside a leaf; with only one transverse direction they are not
+averaged by a second integration, as in three dimensions. The transverse
+rule is therefore refined by bisection, interval by interval, until the
+two halves agree with the whole to $10^{-6}$ per unit area, at most six
+times.
+
+\Cref{fig:2d-square} shows the result on the square lattice. On an
+$8 \times 8$ grid, $g$ and $\Re G$ follow the exact curves through the
+jumps, the logarithms and the saddle, and the errors over the band fall
+as $h^4$ for $N$ and close to it for $g$ and $\Re G$. At exactly the energy
+of a saddle the computed $g$ is large and finite, as from any quadrature.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 2 by 1, horizontal sep = 18mm},
+      width = 0.48\textwidth, height = 0.44\textwidth,
+    ]
+      \nextgroupplot[xmin = -5, xmax = 5, ymin = -0.6, ymax = 0.6,
+        xlabel = {$E$}, xtick = {-4, -2, 0, 2, 4},
+        legend style = {at = {(0.5, 1.03)}, anchor = south}, legend columns = 2]
+        \addplot[slate!50, line width = 2.2pt, unbounded coords = jump,
+          restrict y to domain = -0.6:0.6] table[x = E, y = g_ex]
+          {data/ld_square_curve.dat};
+        \addlegendentry{exact}
+        \addplot[cerulean, thick, restrict y to domain = -0.6:0.6]
+          table[x = E, y = g] {data/ld_square_curve.dat};
+        \addlegendentry{$g$, $8 \times 8$}
+        \addplot[slate!50, line width = 2.2pt, unbounded coords = jump,
+          forget plot, restrict y to domain = -0.6:0.6]
+          table[x = E, y = reg_ex] {data/ld_square_curve.dat};
+        \addplot[broom, thick, restrict y to domain = -0.6:0.6]
+          table[x = E, y = reg] {data/ld_square_curve.dat};
+        \addlegendentry{$\Re G$, $8 \times 8$}
+      \nextgroupplot[xmode = log, ymode = log, xmin = 7, xmax = 36,
+        ymin = 1e-7, ymax = 2e-3,
+        xtick = {8, 16, 32}, xticklabels = {8, 16, 32},
+        xlabel = {$n$ (grid $n \times n$)}, ylabel = {RMS error},
+        legend style = {at = {(0.5, 1.03)}, anchor = south}, legend columns = 3]
+        \addplot[cerulean, thick, mark = *, mark size = 1.1pt]
+          table[x = n, y = N] {data/ld_square.dat};
+        \addlegendentry{$N$}
+        \addplot[cerulean, thick, dashed, mark = o, mark size = 1.1pt]
+          table[x = n, y = g] {data/ld_square.dat};
+        \addlegendentry{$g$}
+        \addplot[broom, thick, mark = square*, mark size = 1.1pt]
+          table[x = n, y = reg] {data/ld_square.dat};
+        \addlegendentry{$\Re G$}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The square lattice. Left: $g$ and $\Re G$ from an $8 \times 8$
+    grid on top of the exact~\eqref{eq:square-exact}: the jumps of $g$ at the
+    edges are logarithms of $\Re G$, the logarithm of $g$ at the saddle
+    $E = 0$ is a jump of $\Re G$. Right: RMS errors over
+    $0.05 \le \abs{E} \le 3.95$ on $n \times n$ grids. Data:
+    \file{math/scripts/lowdim/lowdim.py}.}
+  \label{fig:2d-square}
+\end{figure}
+
+\section{The flexural branch}
+\label{sec:2d-flexural}
+
+The out-of-plane acoustic branch of a layer, the flexural or ZA branch, goes
+as $W \propto q^4$, and the bicubic patches next to $\GP$ fail as the cubic
+segments of \cref{sec:1d-phonons} do: along any line through $\GP$ they are
+$2x^3 - x^2$, negative over half the square. Within a window of $m$
+squares around $\GP$, each acoustic branch is replaced by an even polynomial
+in the reduced coordinates,
+\begin{equation}
+  W(\vb x) = \sum_{d = 2, 4, 6, 8}\ \sum_{p + q = d} c_{pq}\,x_1^p x_2^q,
+  \label{eq:2d-model}
+\end{equation}
+(degrees $2$ and $4$ only for $m = 1$), fitted by least squares to the
+values and gradients at the window's nodes. It follows the $q^4$ of the
+flexural branch and the $q^2$ of the in-plane ones at leading order in
+every direction, as long as their angular dependence is polynomial. Along
+each ray from $\GP$, with $\vb x = r(\cos\phi, \sin\phi)$, the model is a
+polynomial of degree at most four in $s = r^2$, whose roots give the
+crossings exactly; across the rays, the angular integral is done by
+Gauss--Legendre refined by bisection, split where the isocontour meets the
+window's edge. As in one dimension, the flexural branch's fitted $q^2$ term
+is small but not zero, and the library can be told to drop it.
+\Cref{fig:1d-flexural} (right) shows the three variants on a layer model:
+the plain patches have errors of orders of magnitude at low frequency, the
+unconstrained model of two per cent at the lowest, the model without $q^2$
+terms of
+a few $10^{-5}$.
+
+\paragraph{The in-plane branches jointly.} A single in-plane acoustic branch
+need not be polynomial in the direction: in an anisotropic layer its $q^2$
+coefficient is an eigenvalue of the $2 \times 2$ Christoffel matrix, with
+square roots in its angular dependence. What is polynomial is the acoustic
+block, as in three dimensions (\cref{ch:gamma}). With the eigenvectors, the
+library fits the block in a frame aligned with the acoustic subspace at
+$\GP$, as a matrix polynomial, and integrates $\det(W - H)$ along the rays;
+without them, it fits the coefficients of the characteristic polynomial of
+the in-plane bands, where that fits the window better than per-band
+models.
+
+\section{Cones}
+\label{sec:2d-cones}
+
+In two dimensions, two bands generically meet at isolated points when the
+dynamical matrix can be made real (two conditions in two variables,
+\cref{sec:eigenvalue-smoothness}): \emph{Dirac cones}, such as graphene's
+at the K points. Unlike in three dimensions, where point contacts are left
+per band because their cubes are a negligible fraction of the zone, the
+squares around a cone matter in two dimensions, and they get the pair
+treatment of \cref{ch:pairs}: the squares with a corner within $\alpha$
+cells of a contact go through the pair's $2 \times 2$ block, whose
+determinant along a line has degree six and is integrated exactly on leaves
+where it is certified monotonic. \Cref{fig:2d-dirac} shows the effect on a
+model with four Dirac cones: per band, the error of $N$ peaks at
+$\num{1.2e-3}$ near the energy of the cones; through the block it drops to
+$\num{5e-8}$ there.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{semilogyaxis}[
+      width = 0.66\textwidth, height = 0.42\textwidth,
+      xmin = 2.8, xmax = 5.2, ymin = 1e-12, ymax = 1e-2,
+      xlabel = {$W$}, ylabel = {error of $N$},
+      legend pos = south east, legend cell align = left,
+    ]
+      \addplot[broom, thick] table[x = W, y expr = {\thisrow{perband} + 1e-16}]
+        {data/ld_dirac.dat};
+      \addlegendentry{per band}
+      \addplot[cerulean, thick] table[x = W, y expr = {\thisrow{pair} + 1e-16}]
+        {data/ld_dirac.dat};
+      \addlegendentry{pair block}
+    \end{semilogyaxis}
+  \end{tikzpicture}
+  \caption{Two bands $4 \mp \abs{\vb v}$ with
+    $\vb v = \pqty*{\sin(2\cpi u_1), \sin(2\cpi u_2)}$, which touch in four
+    Dirac cones at $W = 4$, on a $24 \times 24$ grid: the error of their $N$
+    integrated per band and through the pair's block. Data:
+    \file{math/scripts/lowdim/lowdim.py}.}
+  \label{fig:2d-dirac}
+\end{figure}
+
+\section{Mirror sectors}
+\label{sec:mirror}
+
+A layer symmetric about its mid-plane (graphene, h-BN, an MoS$_2$
+monolayer) has a horizontal mirror $\sigma_h$ that commutes with the
+dynamical matrix at every in-plane wavevector. Its modes split into an
+even sector (in-plane vibrations) and an odd one (out-of-plane), which do
+not interact; their bands cross exactly, along whole lines of the zone (in
+graphene, the out-of-plane ZO crosses the in-plane TA and LA). Sorted by
+value across the sectors, the bands have kinks along those lines
+(\cref{sec:crossings}). Given the mirror, as a matrix acting on the
+eigenvector components, the library sorts the bands within each sector
+instead: at each node it rotates the eigenvectors of degenerate bands to
+definite parity, renumbers the bands with the even sector first, and checks
+that the matrix is an orthogonal involution commuting with the dynamical
+matrix at every node. The crossings between sectors then disappear from the
+bands, and the pairs and the acoustic models stay within a sector. A layer
+without $\sigma_h$ (buckled, stacked, on a substrate) has avoided
+crossings instead, for the pair treatment.
+
+\section{Graphene}
+\label{sec:graphene}
+
+Graphene combines all the features of this chapter. Its two atoms per
+cell give six bands: the flexural ZA, which goes as $W \propto q^4$; the
+in-plane TA and LA, linear; and three optical bands, among them the
+out-of-plane ZO. The ZA and ZO touch in Dirac cones at K, and so do the LA
+and LO; the odd ZA and ZO cross the even in-plane bands along whole lines.
+The force constants used here come from a $9 \times 9$ supercell and satisfy
+the rotational sum rules (the ZA branch goes as $\omega \propto q^2$ near
+$\GP$, with no imaginary frequencies). The library is given the bands,
+gradients, eigenvectors and velocity matrices on a $24 \times 24$ grid, with
+the mirror of the layer, and uses all its treatments: the bands sorted
+within the even and odd sectors, the touching pairs through their blocks,
+and the acoustic models near $\GP$ (the in-plane TA and LA through their
+joint block in the even sector, ZA alone and flexural in the odd one). The
+reference is phonopy's tetrahedron method on $600 \times 600$ points,
+$625$ times as many.
+
+\Cref{fig:graphene} shows the result. Over the whole spectrum the mean
+relative difference of the density of states from the reference is
+$\qty{0.99}{\percent}$; the tetrahedron method on the same $24 \times 24$
+points is at $\qty{8.2}{\percent}$. The mirror sectors account for a good
+part of it: without them, sorting the bands by value across the sectors
+puts kinks along the crossing lines (\cref{sec:crossings}), and the error
+rises to $\qty{1.6}{\percent}$. The projected densities of states, in plane
+($x$ and $y$ of both atoms) and out of plane ($z$), follow the reference to
+$\qty{1.3}{\percent}$ and $\qty{0.4}{\percent}$ (mean relative difference).
+At low frequency, where the reference itself fails, the number of states of
+the three acoustic branches is compared with an exact count along rays from
+$\GP$ (\cref{sec:ref-rays}): with the acoustic models it is right to
+$\num{3.5e-5}$ at $f = \qty{0.05}{\tera\hertz}$; with plain bicubic
+patches, whose ZA branch turns negative next to $\GP$, it is
+$\qty{24}{\percent}$ too large (\cref{fig:layers-low}).
+
+\begin{figure}[p]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 1 by 3, vertical sep = 14mm,
+        xticklabels at = edge bottom},
+      width = 0.9\textwidth, height = 0.3\textwidth,
+      xmin = 0, xmax = 50,
+      legend style = {at = {(0.01, 0.97)}, anchor = north west},
+      legend cell align = left,
+    ]
+      \nextgroupplot[ylabel = {DOS (\unit{\per\tera\hertz})}, ymin = 0]
+        \addplot[slate!50, line width = 1.8pt] table[x = f, y = ref]
+          {data/real_gr_dos.dat};
+        \addlegendentry{tetrahedra, $600^2$}
+        \addplot[cerulean, thin] table[x = f, y = ts] {data/real_gr_dos.dat};
+        \addlegendentry{library, $24^2$}
+      \nextgroupplot[ymode = log, ymin = 1e-4, ymax = 0.3,
+        ylabel = {mean $\abs{\text{DOS} - \text{DOS}_\up{ref}}$},
+        legend columns = 3]
+        \addplot[slate, thin] table[x = f, y = tet] {data/real_gr_err.dat};
+        \addlegendentry{tetrahedra, $24^2$}
+        \addplot[broom, thin] table[x = f, y = ts_nomirror] {data/real_gr_err.dat};
+        \addlegendentry{library, no mirror sectors}
+        \addplot[cerulean, thin] table[x = f, y = ts] {data/real_gr_err.dat};
+        \addlegendentry{library}
+      \nextgroupplot[ylabel = {projected DOS (\unit{\per\tera\hertz})}, ymin = 0,
+        xlabel = {$f$ (\unit{\tera\hertz})}, legend columns = 2]
+        \addplot[slate!50, line width = 1.8pt] table[x = f, y = ref_in]
+          {data/real_gr_pdos.dat};
+        \addlegendentry{in plane, $600^2$}
+        \addplot[cerulean, thin] table[x = f, y = ts_in]
+          {data/real_gr_pdos.dat};
+        \addlegendentry{in plane, library}
+        \addplot[broom!50, line width = 1.8pt] table[x = f, y = ref_out]
+          {data/real_gr_pdos.dat};
+        \addlegendentry{out of plane, $600^2$}
+        \addplot[broom!80!black, thin] table[x = f, y = ts_out]
+          {data/real_gr_pdos.dat};
+        \addlegendentry{out of plane, library}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Graphene. Top: the density of states from the library on
+    $24 \times 24$ points and from phonopy's tetrahedron method on
+    $600 \times 600$. Middle: the differences from the latter, averaged over
+    windows of \qty{0.5}{\tera\hertz}, of the tetrahedron method on $24 \times 24$ and of the library with and without
+    the mirror sectors. Bottom: the projected densities of states, in plane
+    and out of plane. Data: \file{math/scripts/lowdim/lowdim\_real.py}.}
+  \label{fig:graphene}
+\end{figure}
+
+\section{MoS\texorpdfstring{$_2$}{2} and rotational invariance}
+\label{sec:mos2}
+
+The MoS$_2$ monolayer (one Mo and two S atoms per cell, nine bands)
+illustrates the consequences of force constants that violate the
+invariances. Its raw constants, from
+a $7 \times 7$ supercell, satisfy the translational sum rule but not the
+rotational ones: the ZA branch comes out imaginary and linear near $\GP$,
+$\omega \approx -4q$ (in \unit{\tera\hertz} per reduced unit), instead of
+growing as $q^2$ (\cref{fig:mos2-za}). This is a common artefact of force
+constants from finite supercells of layers, and the library cannot repair
+it from the bands. It detects it: given the raw constants, it warns that
+band~$0$ is negative next to $\GP$ and that the acoustic model goes
+negative, both signs of broken rotational invariance, and its low-frequency
+count is then more than six times too large at $\qty{0.03}{\tera\hertz}$,
+because the spurious imaginary region is counted below every positive
+frequency. After the constants are corrected (here with hiphive, by
+enforcing the Born--Huang sum rules and Huang invariances, which changes
+the frequencies by less than $\qty{0.13}{\tera\hertz}$ anywhere), the ZA
+branch is positive and quadratic, the warnings disappear, and on
+$24 \times 24$ points the acoustic count agrees with the exact ray count to
+$\num{8e-4}$ at $\qty{0.03}{\tera\hertz}$ (plain patches: $\qty{33}{\percent}$),
+and the density of states with phonopy's on $600 \times 600$ to
+$\qty{0.26}{\percent}$ (tetrahedra on $24 \times 24$: $\qty{6.4}{\percent}$).
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.6\textwidth, height = 0.38\textwidth,
+      xmin = 0, xmax = 0.08, xlabel = {$u_1$ ($\GP$ towards M)},
+      ylabel = {ZA frequency (\unit{\tera\hertz})},
+      scaled x ticks = false,
+      xticklabel style = {/pgf/number format/fixed, /pgf/number format/precision = 2},
+      extra y ticks = {0}, extra y tick style = {grid = major, grid style = {slate!40}},
+      legend pos = north west, legend cell align = left,
+    ]
+      \addplot[broom, thick] table[x = u, y = raw] {data/real_mos2_za.dat};
+      \addlegendentry{raw force constants}
+      \addplot[cerulean, thick] table[x = u, y = fixed] {data/real_mos2_za.dat};
+      \addlegendentry{corrected}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The ZA branch of MoS$_2$ near $\GP$, as a signed frequency
+    (negative: imaginary), from the raw force constants and from the ones
+    corrected for rotational invariance. Data:
+    \file{math/scripts/lowdim/lowdim\_real.py}.}
+  \label{fig:mos2-za}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 2 by 1, horizontal sep = 14mm,
+        yticklabels at = edge left},
+      width = 0.48\textwidth, height = 0.42\textwidth,
+      xmode = log, ymode = log, ymin = 1e-6, ymax = 10,
+      ytick = {1e-6, 1e-4, 1e-2, 1},
+      xlabel = {$f$ (\unit{\tera\hertz})},
+      legend style = {at = {(0.5, -0.3)}, anchor = north}, legend columns = 1,
+    ]
+      \nextgroupplot[xmin = 0.04, xmax = 2.5,
+        ylabel = {acoustic $\abs{N/N_\up{exact} - 1}$}, title = {graphene}]
+        \addplot[cerulean, thick, mark = *, mark size = 1.1pt] table[x = f,
+          y expr = {abs(\thisrow{model}/\thisrow{exact} - 1) + 1e-7}]
+          {data/real_gr_low.dat};
+        \addlegendentry{model}
+        \addplot[broom, thick, mark = square*, mark size = 1.1pt] table[x = f,
+          y expr = {abs(\thisrow{plain}/\thisrow{exact} - 1)}]
+          {data/real_gr_low.dat};
+        \addlegendentry{plain patches}
+      \nextgroupplot[xmin = 0.025, xmax = 1.2, title = {MoS$_2$}]
+        \addplot[cerulean, thick, mark = *, mark size = 1.1pt] table[x = f,
+          y expr = {abs(\thisrow{model}/\thisrow{exact} - 1) + 1e-7}]
+          {data/real_mos2_low.dat};
+        \addlegendentry{corrected, model}
+        \addplot[broom, thick, mark = square*, mark size = 1.1pt] table[x = f,
+          y expr = {abs(\thisrow{plain}/\thisrow{exact} - 1)}]
+          {data/real_mos2_low.dat};
+        \addlegendentry{corrected, plain}
+        \addplot[slate, thick, mark = triangle*, mark size = 1.1pt] table[x = f,
+          y expr = {abs(\thisrow{raw_model}/\thisrow{exact} - 1)}]
+          {data/real_mos2_low.dat};
+        \addlegendentry{raw, model}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The number of states of the three acoustic branches below $f$ on
+    $24 \times 24$ points, relative to an exact count along rays from $\GP$:
+    with the acoustic models at $\GP$ and with plain bicubic patches; for
+    MoS$_2$ also from the raw force constants, which break rotational
+    invariance. Data: \file{math/scripts/lowdim/lowdim\_real.py}.}
+  \label{fig:layers-low}
+\end{figure}
+
+\section{An alternative: the triangle method}
+\label{sec:triangles}
+
+The tetrahedron method of \cref{ch:tetrahedron} has a two-dimensional
+counterpart. Each square of the grid is cut along its diagonal from
+$(0, 0)$ to $(1, 1)$ into two triangles, every band is interpolated
+linearly in each triangle from its values at the three corners, and $N$,
+$g$ and $\Re G$ of the linear model are integrated exactly. The
+derivations of \cref{sec:tetra-n-g,sec:tetra-reg} carry over with one
+dimension less. Let a triangle $T$ of area $A_T$ have vertex values
+$\varepsilon_1 \le \varepsilon_2 \le \varepsilon_3$. For
+$\varepsilon_1 < W \le \varepsilon_2$, the region $L < W$ is the triangle
+with corner $\vb v_1$ whose two edges are cut at the fractions
+$(W - \varepsilon_1)/\varepsilon_{k1}$, and its area is $A_T$ times the
+product of the two fractions; the other cases follow by inclusion and
+exclusion, or from \cref{thm:pf-identity} with $m = 3$. For distinct
+vertex values,
+\begin{equation}
+  \frac{N_T}{A_T} = \sum_{k=1}^{3}
+    \frac{(W - \varepsilon_k)_+^2}{\prod_{j \ne k}(\varepsilon_j - \varepsilon_k)},
+  \qquad
+  \frac{g_T}{A_T} = \sum_{k=1}^{3}
+    \frac{2(W - \varepsilon_k)_+}{\prod_{j \ne k}(\varepsilon_j - \varepsilon_k)},
+  \label{eq:tri-compact}
+\end{equation}
+and, from $y/(b - y) = -1 + b/(b - y)$ in the principal value of
+\cref{sec:tetra-reg}, where now the polynomial terms have degree at most
+one in $\varepsilon_k$ and cancel,
+\begin{equation}
+  \frac{\Re G_T}{A_T} = \sum_{k=1}^{3}
+    \frac{2(W - \varepsilon_k)\ln\abs{W - \varepsilon_k}}{\prod_{j \ne k}
+      (\varepsilon_j - \varepsilon_k)} .
+  \label{eq:tri-reg}
+\end{equation}
+The density of states of a triangle is a tent: zero below $\varepsilon_1$,
+linear up to its peak at $\varepsilon_2$ and linear down to zero at
+$\varepsilon_3$. $\Re G_T$ is continuous, with singularities of the form
+$x\ln\abs{x}$ at the three vertex values. The script of this section checks
+\eqref{eq:tri-reg} against a direct principal value; they agree to twelve
+digits. The weights at the nodes follow as in \cref{sec:tetra-weights},
+from the averages of the barycentric coordinates along the segment of the
+isoline that crosses the triangle, and with them the projected and matrix
+quantities of \cref{ch:projected}.
+
+\paragraph{The method in practice.} Linear triangles for two-dimensional
+zones were worked out by Kurganskii, Dubrovskii and
+Domashevskaya~\cite{kurganskii1985} and by Ashraff and
+Loly~\cite{ashraff1987}. Wang, Carrete, van Roekeghem, Mingo and
+Madsen~\cite{wang2017} used them to compute phonon scattering by
+dislocations in silicon. A straight dislocation breaks the translational
+symmetry in the plane perpendicular to its line but not along it, so the
+wavevector $q_1$ along the line is conserved, and the Green's function the
+scattering needs is that of the perfect crystal restricted to a plane of
+constant $q_1$. Each such plane of the three-dimensional zone is a
+two-dimensional periodic domain, and Wang \emph{et al.} triangulated it,
+interpolated each $W_\lambda = \omega_\lambda^2$ (the variable of this
+book) linearly in every triangle, and obtained weights at the nodes for
+$\Im G$ in closed form and for $\Re G$ by an analytic Hilbert transform of
+$\Im G$, contracted with the eigenvectors to give the matrix Green's
+function. They wrote the weights piecewise, interval by interval between
+the vertex values, rather than in the compact forms above, so that no
+formula divides by a vanishing difference, with the degenerate cases of
+coinciding vertex values treated separately (the issue raised at the end
+of \cref{sec:tetra-reg}); they also corrected errors in the real-part
+formulas of~\cite{ashraff1987}. As a check, the sum over all planes
+reproduced the trace of the three-dimensional Green's function from the
+analytic tetrahedron method of Lambin and Vigneron~\cite{lambin1984}, as
+implemented in almaBTE~\cite{carrete2017almabte}, and its imaginary part
+the density of states of phonopy.
+
+\paragraph{Accuracy.} \Cref{fig:2d-triangles} (left) puts the triangle
+method side by side with the library on the square lattice of
+\cref{sec:2d-method}. The triangles give $N$ with an error of order $h^2$,
+like the tetrahedra: $\num{1.1e-2}$ on $8 \times 8$ points, falling by four
+with every doubling of $n$, to $\num{1.8e-4}$ on $64 \times 64$. The errors
+of $g$ and $\Re G$ fall more slowly and less regularly, from
+$\num{1.8e-2}$ and $\num{4.7e-2}$ on $8 \times 8$ to $\num{8e-4}$ and
+$\num{1.8e-3}$ on $64 \times 64$. Two-dimensional singularities are harsher
+than three-dimensional ones (\cref{sec:2d-singularities}): a linear model
+turns the jumps of $g$ at the band edges into ramps one grid step wide and
+cuts off the logarithm at the saddle, and $\Re G$, which has logarithms
+where $g$ has jumps, inherits these errors through the Hilbert transform.
+On $8 \times 8$ points the bicubic engine is already more accurate than the
+triangles on $64 \times 64$, $64$ times as many.
+
+\paragraph{Low frequencies.} Near $\GP$ the triangle method fails as the
+tetrahedron method does (\cref{sec:tetra-small}). Interpolating $W$, the
+model of a minimum is a cone, $N \propto W^2 = \omega^4$, and
+$g(\omega) \propto \omega^3$ instead of $\omega$ below the first nodes.
+Interpolating $\omega$ on a linear acoustic branch, the region below
+$\omega$ is a polygon inscribed in the true circle, with one side per
+triangle at $\GP$. With the diagonal cut, six triangles meet at each
+node: four with edges of lengths $1$ and $\sqrt2$ at an angle of $\cpi/4$,
+whose inscribed triangles (with corners at the origin and at the unit
+vectors along the two edges) have area $1/(2\sqrt2)$, and two with edges
+of length $1$ at a right angle, of area $\tfrac12$. The polygon has
+area $1 + \sqrt2$ against the circle's $\cpi$, and the triangle method
+gives
+\begin{equation*}
+  \frac{1 + \sqrt2}{\cpi} \approx \num{0.768}
+\end{equation*}
+of the correct $g(\omega)$ below the first nodes, on any grid: the
+two-dimensional analogue of the $\num{0.533}$ of \cref{ex:tetra-debye}.
+\Cref{fig:2d-triangles} (right) shows $\num{0.778}$ on a $16 \times 16$
+grid and $\num{0.771}$ on $32 \times 32$. The flexural branch fares worse,
+since $\omega \propto q^2$ is not linear along the rays either.
+Wang \emph{et al.} were interested in the scattering of phonons of all
+frequencies rather than in this limit, and their sum over planes inherits
+the low-frequency behaviour of the planes; in a two-dimensional material,
+where the flexural branch dominates the low-frequency density of states,
+it is the treatment of \cref{sec:2d-flexural} that reproduces this limit.
+
+In summary, the triangle method is simple and robust, has no free
+parameter, and its formulas are short and easy to implement; it needs
+grids more than eight times finer in each direction than the bicubic
+engine for the same accuracy, and like every node-based linear model it
+cannot resolve the acoustic branches inside the first ring of nodes.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+      group style = {group size = 2 by 1, horizontal sep = 18mm},
+      width = 0.48\textwidth, height = 0.44\textwidth,
+    ]
+      \nextgroupplot[xmode = log, ymode = log, xmin = 7, xmax = 72,
+        ymin = 1e-7, ymax = 0.1,
+        xtick = {8, 16, 32, 64}, xticklabels = {8, 16, 32, 64},
+        xlabel = {$n$ (grid $n \times n$)}, ylabel = {RMS error},
+        legend style = {at = {(0.5, 1.03)}, anchor = south}, legend columns = 3,
+        legend cell align = left]
+        \addplot[broom, thick, mark = *, mark size = 1.1pt]
+          table[x = n, y = N] {data/alt_tri_square.dat};
+        \addlegendentry{$N$}
+        \addplot[broom, thick, dashed, mark = o, mark size = 1.1pt]
+          table[x = n, y = g] {data/alt_tri_square.dat};
+        \addlegendentry{$g$}
+        \addplot[broom, thick, dotted, mark = square*, mark size = 1.1pt]
+          table[x = n, y = reg] {data/alt_tri_square.dat};
+        \addlegendentry{$\Re G$}
+        \addplot[cerulean, thick, mark = *, mark size = 1.1pt, forget plot]
+          table[x = n, y = N] {data/ld_square.dat};
+        \addplot[cerulean, thick, dashed, mark = o, mark size = 1.1pt,
+          forget plot] table[x = n, y = g] {data/ld_square.dat};
+        \addplot[cerulean, thick, dotted, mark = square*, mark size = 1.1pt,
+          forget plot] table[x = n, y = reg] {data/ld_square.dat};
+        \node[broom, anchor = south west, font = \footnotesize]
+          at (axis cs:24, 0.02) {triangles};
+        \node[cerulean, anchor = north east, font = \footnotesize]
+          at (axis cs:60, 3e-7) {library};
+      \nextgroupplot[xmin = 0, xmax = 1.2, ymin = 0.6, ymax = 1.2,
+        xlabel = {$\omega / \omega_1$},
+        ylabel = {$g(\omega) / g_\up{exact}(\omega)$},
+        legend style = {at = {(0.5, 1.03)}, anchor = south}, legend columns = 2,
+        legend cell align = left]
+        \addplot[broom, thick] table[x = x16, y = r16] {data/alt_tri_low.dat};
+        \addlegendentry{$16 \times 16$}
+        \addplot[broom, thick, dashed] table[x = x32, y = r32]
+          {data/alt_tri_low.dat};
+        \addlegendentry{$32 \times 32$}
+        \addplot[ink, thin, densely dotted, domain = 0:1.2] {0.7685};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The linear triangle method. Left: RMS errors of $N$, $g$ and
+    $\Re G$ on the square lattice over $0.05 \le \abs{E} \le 3.95$, for
+    triangles and for the library's bicubic engine (\cref{fig:2d-square}).
+    Right: interpolating $\omega$ on an isotropic linear branch, the
+    triangle method's $g(\omega)$ below the frequency $\omega_1$ of the
+    nodes next to $\GP$, over the exact one; the dotted line is the limit
+    $(1 + \sqrt2)/\cpi$. Data: \file{math/scripts/lowdim/triangles.py}.}
+  \label{fig:2d-triangles}
+\end{figure}
+
+\section{Further features}
+\label{sec:2d-rest}
+
+The projected quantities and the delta-function weights work as in three
+dimensions, with bilinear interpolation of the eigenvector products and the
+phase integrated exactly; within the window around $\GP$ the direction
+dependent limit of the acoustic products comes from the block model, not
+from the arbitrary eigenvectors at the $\GP$ node. Three-phonon weights in
+layers handle the cones of the composite bands with triangles instead of
+pyramids, in coordinates $(\rho, t)$ with logarithmic radial panels, and use
+the mirror sectors for the composite bands. Planes through a crystal's
+three-dimensional zone are periodic and can be integrated with the
+two-dimensional engine, with the helpers of \cref{sec:1d-sections}.
+
+\begin{incode}
+  \file{cpp/src/bands\_2d.cpp} and \file{cpp/src/patch\_2d.hpp} (the
+  bicubic engine, \code{RE\_TOL}, \code{MAX\_REFINE}),
+  \file{cpp/src/phonons\_2d.cpp} and \file{cpp/src/acoustic\_2d.cpp} (the
+  window models, joint and per band), \file{cpp/src/pairs\_2d.cpp} (the
+  cones), \file{cpp/src/sectors\_2d.cpp} (the mirror sectors; Python:
+  \code{layer\_mirror} and the \code{mirror} argument of
+  \code{PhononGrid}), \file{cpp/src/three\_phonon\_2d.cpp}.
+  \file{docs/guide/low\_dimensional.md} describes the options.
+\end{incode}

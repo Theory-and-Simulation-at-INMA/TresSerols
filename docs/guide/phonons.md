@@ -1,0 +1,264 @@
+# Phonons
+
+Phonon bands get two joint treatments on top of the per-band engine:
+touching bands go through their effective 2×2 blocks, and the three
+acoustic bands at $\Gamma$ through their 3×3 block.
+
+## Why $W = \omega^2$, not $\omega$
+
+Acoustic branches go like $\omega \sim c|\mathbf k|$ near $\Gamma$, which is
+not differentiable there. $W = \omega^2 \sim c^2|\mathbf k|^2$ has a
+continuous gradient there (a quadratic minimum), and that is what the
+tricubic Hermite interpolation needs. (With a direction-dependent sound
+velocity $c(\hat{\mathbf k})$ the individual acoustic bands are still not
+twice differentiable at $\Gamma$; their 3×3 block is, which is why
+{ref}`the acoustic bands at Γ <phonons-acoustic-gamma>` are treated
+jointly.) The grid therefore holds $W$ and its gradients. From
+$\omega$ and $\nabla\omega$, convert first: $W = \omega^2$,
+$\nabla W = 2\omega\,\nabla\omega$. The conversion is exact, and
+$\nabla W \to 0$ as $\omega \to 0$.
+
+$W$ may be negative (soft or unstable modes): nothing in the integration
+assumes $W \ge 0$.
+
+## The grid
+
+```python
+from tres_serols import PhononGrid
+
+grid = PhononGrid(
+    W, grad_W,               # (n, Na, Nb, Nc), (n, Na, Nb, Nc, 3)
+    eigenvectors=U,          # (Na, Nb, Nc, n, n), periodic gauge
+    velocity_matrices=V,     # (Na, Nb, Nc, 3, n, n): U^H dD/du U
+    offset=0.0,              # reduced position of node (0, 0, 0)
+)
+```
+
+- The **eigenvectors** must be in a gauge periodic in reduced coordinates.
+  Codes such as phonopy attach atomic-position phases;
+  {py:func}`tres_serols.pairs.remove_position_phases` removes them.
+- The **velocity matrices** $U^\dagger\,\partial D/\partial u_a\,U$ (e.g. from
+  phonopy's `DerivativeOfDynamicalMatrix`) make the blocks' gradients exact
+  instead of finite differences over the grid, and are needed for the
+  treatment at $\Gamma$. Only each block's own elements are read.
+
+## The two paths
+
+```python
+from tres_serols import phonon_dos, phonon_greens
+
+d = phonon_dos(grid, omega)      # N(ω), g(ω); ω < 0: imaginary modes
+print(d.summary())               # which pairs touch, which cubes got which treatment
+d.dos.total, d.dos.per_channel, d.N.total
+d.sum_rule_error()
+
+g = phonon_greens(grid, W_query)  # Re G(W), Im G(W)
+g.re_g.total, g.im_g.per_channel
+```
+
+The DOS path takes frequencies and returns
+$g(\omega) = 2|\omega|\,g_W(\omega^2)$ and $N(\omega) = N_W(\omega^2)$; the
+Green's-function path takes $W$, the variable $G$ is naturally a function of.
+Internally both integrate in $W$.
+
+Results are **per channel**: a band on its own (in the cubes where it was
+integrated alone), a pair (in its block's cubes) or the acoustic bands (in
+the $\Gamma$ treatment's cubes). The rows are partial and add up to the
+totals; `channels` and `channel_labels` say which is which.
+
+## Projected quantities
+
+Two more paths weight the integrals by the eigenvectors $U(\mathbf q)$ (of
+the mass-weighted dynamical matrix, columns in band order); both need the
+eigenvectors.
+
+```python
+from tres_serols import phonon_pdos, phonon_greens_matrix
+
+p = phonon_pdos(grid, omega)          # (n_modes, n_omega)
+p.pdos[3 * atom + axis], p.total      # the modes add up to the DOS
+
+m = phonon_greens_matrix(grid, W_query, supercell=(2, 2, 2))
+m.gamma_pv, m.gamma_delta             # (n_W, dim, dim), Hermitian
+m.greens                               # G = gamma_pv - i pi gamma_delta
+```
+
+- The **projected DOS** is, per mode $a$ (a row of the eigenvectors: an
+  atom's Cartesian component),
+  $g_a(\omega) = 2|\omega| \int \sum_n |U_{an}|^2\,
+  \delta(\omega^2 - W_n)\,d^3q$.
+- The **supercell Green's matrix** is $G = (W - D)^{-1}$ between the modes
+  of a supercell of $L_1 \times L_2 \times L_3$ unit cells, of dimension
+  $n L_1 L_2 L_3$ (rows and columns: the cell $(l_1, l_2, l_3)$ in C order,
+  then the mode). Its block between cells $c$ and $c'$ is
+  $\int e^{2\pi i\,\mathbf q\cdot(\mathbf R_c - \mathbf R_{c'})}\,
+  U (W - \Lambda)^{-1} U^\dagger\,d^3q$, for a dynamical matrix in the
+  periodic gauge
+  $D(\mathbf q) = \sum_\mathbf{R} D(0, \mathbf R)\,
+  e^{2\pi i\,\mathbf q\cdot\mathbf R}$. It comes as the two Hermitian
+  matrices of $G = \Gamma^{PV} - i\pi\,\Gamma^\delta$.
+
+The quadrature is the same as for the scalar paths, with an extra
+factor in the integrand: the products of eigenvector components are
+interpolated trilinearly between the nodes (for jointly treated bands, the
+projections onto their block's frame, rotated into each node's
+eigenvectors), and the phase $e^{2\pi i\,\mathbf q\cdot\mathbf R}$ is
+integrated exactly. The traces are the scalar paths' results to rounding;
+the off-diagonal elements converge at second order in the grid spacing.
+The grid resolves $|R_i| < N_i/2$ only (beyond, $\mathbf R$ aliases with
+$\mathbf R - \mathbf N$); a warning flags supercells reaching past
+$N_i/4$. Energies are processed in chunks so that the per-node weights stay
+within `projected_memory_mb`.
+
+### The delta function's weights at the nodes
+
+Both paths contract per-node weights: at each energy, Hermitian band-space
+matrices $\mathrm{Wt}_m$ at the nodes $m$, in the basis of the node's
+eigenvectors $U_m$ (a band's own entry, and the entries between the bands
+of a pair or of the acoustic block where those are integrated jointly).
+{py:func}`~tres_serols.phonon_delta_weights` returns them, sparsely, with
+the one-cell $\Gamma^{PV}$ and $\Gamma^\delta$:
+
+```python
+from tres_serols import phonon_delta_weights
+
+d = phonon_delta_weights(grid, W_query)
+d.gamma_pv, d.gamma_delta              # (n_W, n, n), as for one cell
+s = slice(d.start[w], d.start[w + 1])  # the entries of energy w:
+d.node[s], d.row[s], d.col[s], d.value[s]  # (Wt at node (i, j, k))[row, col]
+```
+
+They are the quadrature weights of the delta function, with no smearing:
+for any matrix $A$ interpolated trilinearly from its values $A_m$ at the
+nodes,
+$\int \mathrm{Tr}[A(\mathbf q)\,\delta(W - D(\mathbf q))]\,d^3q
+= \sum_m \mathrm{Tr}[\mathrm{Wt}_m\,U_m^\dagger A_m U_m]$, and
+$\Gamma^\delta = \sum_m U_m \mathrm{Wt}_m U_m^\dagger$. They resolve an
+integral over an isoenergy surface by the grid's modes, e.g. the
+transition rates from a state to each mode of the grid in elastic
+scattering. They are nonzero only at the corners of the cubes that the
+isosurface crosses.
+
+## Three-phonon processes
+
+For an incoming phonon at the node $\mathbf q$ and a sign $s = \pm 1$,
+energy conservation in the processes with a second phonon of band $j$ at
+$\mathbf q'$ and a third of band $k$ at $\mathbf q + s\mathbf q'$ reads
+$\omega = E_{jk}(\mathbf q')$, with the composite band
+
+$$
+E_{jk}(\mathbf q') = \omega_k(\mathbf q + s\mathbf q') - s\,\omega_j(\mathbf q')
+$$
+
+($s = +1$: absorption, $\omega + \omega_j = \omega_k$; $s = -1$: emission,
+$\omega = \omega_j + \omega_k$). Since $\mathbf q$ is a node, so is
+$\mathbf q + s\mathbf q'$ for every node $\mathbf q'$: the composite bands
+are known at the nodes with their gradients.
+{py:func}`~tres_serols.three_phonon_weights` returns, sparsely, the
+quadrature weights of $\delta(\omega - E_{jk})$ at the nodes, with no
+smearing: for any $f_{jk}$ interpolated trilinearly between the nodes,
+$\int f_{jk}(\mathbf q')\,\delta(\omega - E_{jk}(\mathbf q'))\,d^3q' =
+\sum_m w_{jkm}(\omega)\,f_{jk}(\mathbf q'_m)$. Multiplied by the squared
+matrix elements and the occupation factors at the nodes, they give the
+scattering rates.
+
+```python
+from tres_serols import three_phonon_weights
+
+r = three_phonon_weights(grid, q, -1, omega)  # emission, at the omega given
+s = slice(r.start[w], r.start[w + 1])        # the entries of omega[w]:
+r.second[s], r.third[s], r.node[s], r.value[s]
+```
+
+For many incoming nodes, {py:class}`~tres_serols.ThreePhononIntegrator`
+prepares the grid once (the frequencies, their patches and the acoustic
+block's model) and answers each query with
+{py:meth}`~tres_serols.ThreePhononIntegrator.weights`. Of the velocity
+matrices it needs only the acoustic block at the $5^3$ nodes within two
+steps of $\Gamma$ ({py:func}`~tres_serols.acoustic_velocity_box`), in the
+basis of the grid's eigenvectors, and it keeps no reference to the
+caller's arrays:
+
+```python
+from tres_serols import ThreePhononIntegrator
+
+integrator = ThreePhononIntegrator(grid, acoustic_velocities)
+for q in irreducible_nodes:
+    for sign in (+1, -1):
+        r = integrator.weights(q, sign, omega_at[q])
+```
+
+The composite bands are integrated band by band, except where an acoustic
+branch goes to zero, at $\mathbf q' = 0$ ($j$ acoustic) or at
+$\mathbf q + s\mathbf q' = 0$ ($k$ acoustic). There the composite band has
+a cone, $\omega \approx c(\hat{\mathbf k})|\mathbf k|$, at a node, which no
+tricubic patch represents. In the 8 cubes around each cone, every cube is
+split into three pyramids with their apex at the cone (cubes with two cones
+first into octants), in whose coordinates $(\rho, s, t)$, $d^3x = \rho^2\,
+d\rho\,ds\,dt$, the cone is smooth. Their cells (log-spaced radial panels,
+`cone_panels`) are interpolated tricubically from the acoustic branches of
+the model of the acoustic block around $\Gamma$ (fitted to the nodes within
+two steps of $\Gamma$, as for {ref}`the acoustic bands at Γ
+<phonons-acoustic-gamma>`) and the other branch's patch, and integrated by
+the same certified quadrature; the Jacobian and the trilinear functions of
+the original cube turn the result into node weights. The grid needs the
+eigenvectors and the velocity matrices, and must pass through $\Gamma$;
+imaginary frequencies are rejected.
+
+## Touching band pairs
+
+Two bands that are degenerate along lines or surfaces (e.g. the TA pair of
+a cubic crystal) each have a conical kink there, which a per-band patch
+cannot represent. The driver detects such contacts from the grid data and,
+cube by cube, integrates the pair jointly through its effective 2×2 block
+$H_\text{eff} = \tfrac{S}{2}\,\one + \tfrac12\,\mathbf v\cdot\boldsymbol\sigma$:
+$S$ and the three components of $\mathbf v$ are interpolated instead of the
+two bands, and $N$, $g$ and $G$ of the pair follow from
+$\det(W - H_\text{eff})$. Everything else goes through the per-band path.
+See {doc}`../change_of_basis` for the derivation and the detection rules.
+
+(phonons-acoustic-gamma)=
+
+## The acoustic bands at $\Gamma$
+
+At $\Gamma$ the three acoustic bands vanish together, each going as
+$c(\hat{\mathbf k})^2|\mathbf k|^2$ (or $|\mathbf k|^4$ for a flexural
+branch), which no per-band or pair patch can represent. With
+`gamma_acoustic_radius=r` (the grid must go through $\Gamma$), the three
+bands are integrated jointly through their smooth 3×3 block:
+
+- over the 64 cubes within two steps of $\Gamma$, through a polynomial
+  model of the block fitted to the nodes there and integrated radially from
+  $\Gamma$;
+- for $r \ge 2$, in the layers of cubes beyond, through tricubic patches of
+  the block.
+
+Linear and quadratic branches are both handled without being declared. The
+acoustic bands are set to exactly 0 at $\Gamma$, and the calculation stops
+with {py:class}`~tres_serols.GammaIsolationError` if an acoustic band meets
+another one within the nodes read: the grid must then be refined. See
+{doc}`../acoustic_gamma_block`.
+
+## Symmetry
+
+With the crystal structure and a $\Gamma$-centred grid, symmetry (through
+spglib) detects the contacts exactly: which bands are degenerate by
+symmetry, and where three bands meet.
+
+```python
+from tres_serols.symmetry import CrystalSymmetry
+
+sym = CrystalSymmetry.from_cell(lattice, positions, numbers)
+d = phonon_dos(grid, omega, symmetry=sym)
+```
+
+See {doc}`../symmetry` for what it does and its accuracy
+trade-off.
+
+## Example: silicon from phonopy
+
+`examples/phonopy_silicon_demo.py` builds all of the above from phonopy's
+force constants for Si on a $\Gamma$-centred 12³ grid, and compares the
+results with phonopy's tetrahedron method on the same grid and on a 64³
+reference. {doc}`../benchmark_silicon` gives the timings of both paths
+against phonopy's tetrahedron DOS on a 32³ mesh.

@@ -1,0 +1,17 @@
+build/
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+*.so
+.pytest_cache/
+.DS_Store
+tres_serols_*_demo.png
+tres_serols_demo.png
+tres_serols_*_demo.pdf
+tres_serols_demo.pdf
+tres_serols_*_convergence_*.png
+tres_serols_*_convergence_*.pdf
+
+# documentation build (Sphinx, Doxygen XML)
+docs/_build/

@@ -1,0 +1,9 @@
+# fprettify configuration for the Fortran interface (see fortran/STYLE.md).
+indent = 4
+line-length = 132
+whitespace = 3
+enable-decl = True
+enable-replacements = True
+c-relations = True
+case = [1, 1, 1, 1]
+strict-indent = False

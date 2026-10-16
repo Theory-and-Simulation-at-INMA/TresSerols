@@ -1,0 +1,531 @@
+#include "band_integrals.hpp"
+#include "band_patches.hpp"
+#include "cardano.hpp"
+#include "cubic_line.hpp"
+#include "line_tools.hpp"
+#include "hermite.hpp"
+#include "quadrature.hpp"
+#include "tres_serols/bands.hpp"
+#include "tres_serols/errors.hpp"
+#include "tres_serols/tres_serols.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdlib>
+#include <vector>
+
+using namespace tres_serols;
+
+namespace
+{
+
+constexpr double TWO_PI = 2.0 * M_PI;
+
+// A small band structure on a grid: band b is
+//   E_b(u) = b + (1 + b) * (3 - cos 2pi u - cos 2pi v - cos 2pi w) / 2
+// (sorted: the bands do not overlap for these amplitudes? they do; the
+// engine does not care), stored row-major.
+struct CosineBands
+{
+    Index n_bands, na, nb, nc;
+    std::vector<double> values, gradients;
+
+    CosineBands(Index n_bands, Index na, Index nb, Index nc)
+        : n_bands(n_bands),
+          na(na),
+          nb(nb),
+          nc(nc),
+          values(n_bands * na * nb * nc),
+          gradients(3 * values.size())
+    {
+        Index p = 0;
+        for (Index b = 0; b < n_bands; ++b)
+            for (Index i = 0; i < na; ++i)
+                for (Index j = 0; j < nb; ++j)
+                    for (Index k = 0; k < nc; ++k, ++p) {
+                        const double u[3] = {double(i) / na,
+                                             double(j) / nb,
+                                             double(k) / nc};
+                        const double amp = 0.5 * (1.0 + b);
+                        values[p] =
+                            b + amp * (3.0 - std::cos(TWO_PI * u[0]) -
+                                       std::cos(TWO_PI * u[1]) -
+                                       std::cos(TWO_PI * u[2]));
+                        for (int a = 0; a < 3; ++a)
+                            gradients[3 * p + a] =
+                                amp * TWO_PI * std::sin(TWO_PI * u[a]);
+                    }
+    }
+
+    BandGrid grid() const
+    {
+        return BandGrid(
+            StridedView<const double, 4>::row_major(
+                values.data(), {n_bands, na, nb, nc}),
+            StridedView<const double, 5>::row_major(
+                gradients.data(), {n_bands, na, nb, nc, 3}));
+    }
+};
+
+} // namespace
+
+TEST(GridShape, WrapsAndRejectsSmallSizes)
+{
+    const GridShape s(4, 5, 6);
+    EXPECT_EQ(s.n_nodes(), 120);
+    EXPECT_EQ(s.wrap(-1, 0), 3);
+    EXPECT_EQ(s.wrap(5, 1), 0);
+    EXPECT_EQ(s.flat(4, 0, 0), 0);
+    EXPECT_EQ(s.unflat(s.flat(1, 2, 3)),
+              (std::array<Index, 3>{1, 2, 3}));
+    EXPECT_THROW(GridShape(1, 4, 4), InvalidInput);
+}
+
+TEST(Hermite, ReproducesACubicPolynomial)
+{
+    // f = x^3 - 2 x y + y^2 z + x y z: cubic per axis, so the patch is exact
+    auto f = [](double x, double y, double z) {
+        return x * x * x - 2 * x * y + y * y * z + x * y * z;
+    };
+    hermite::CornerData d;
+    int row = 0;
+    for (const auto& c : hermite::CORNERS) {
+        const double x = c[0], y = c[1], z = c[2];
+        d[row++] = f(x, y, z);
+        d[row++] = 3 * x * x - 2 * y + y * z;
+        d[row++] = -2 * x + 2 * y * z + x * z;
+        d[row++] = y * y + x * y;
+        d[row++] = -2 + z;
+        d[row++] = 2 * y + x;
+        d[row++] = y;
+        d[row++] = 1;
+    }
+    const auto c = hermite::coefficients(d);
+    const double x = 0.3, y = 0.7, z = 0.45;
+    double v = 0.0;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            for (int k = 0; k < 4; ++k)
+                v += c[16 * i + 4 * j + k] * std::pow(x, i) *
+                     std::pow(y, j) * std::pow(z, k);
+    EXPECT_NEAR(v, f(x, y, z), 1e-13);
+}
+
+TEST(Cardano, RootsAreAccurateWhenTheDepressedCubicHasSmallP)
+{
+    // a line of a CsCl band (p = -9e-6): the formula with the other sign
+    // of the discriminant's root cancels to noise and gave the roots
+    // 0.367, 1.314 +- 0.546i instead of -0.0747, 1.535 +- 0.929i
+    const double a[4] = {2.2946704575098757 - 2.2463772676214213,
+                         0.60068889494899702, -0.6017385759148095,
+                         0.20092941896172087};
+    const auto z = cardano_roots(a[3], a[2], a[1], a[0]);
+    int n_real = 0;
+    for (const auto& zi : z)
+        if (std::abs(zi.imag()) < 1e-6) {
+            ++n_real;
+            EXPECT_NEAR(zi.real(), -0.0746715, 1e-7);
+        }
+    EXPECT_EQ(n_real, 1);
+
+    // residuals relative to the size of the terms, on random cubics and
+    // on cubics shifted to make p vanish (a2^2 = 3 a1 a3)
+    std::srand(7);
+    auto rnd = [] { return 2.0 * std::rand() / RAND_MAX - 1.0; };
+    for (int t = 0; t < 2000; ++t) {
+        double c[4] = {rnd(), rnd(), rnd(), rnd()};
+        if (t % 2)
+            c[1] = c[2] * c[2] / (3.0 * c[3]) * (1.0 + 1e-9 * rnd());
+        for (const auto& zi : cardano_roots(c[3], c[2], c[1], c[0])) {
+            const std::complex<double> r =
+                ((c[3] * zi + c[2]) * zi + c[1]) * zi + c[0];
+            const double scale = std::abs(c[3] * zi * zi * zi) +
+                                 std::abs(c[2] * zi * zi) +
+                                 std::abs(c[1] * zi) + std::abs(c[0]);
+            EXPECT_LT(std::abs(r), 1e-10 * scale) << "cubic " << t;
+        }
+    }
+}
+
+namespace
+{
+
+// PV int_0^1 dx / (W - A(x)) with A(x) - W = (x - za)(x - zb)(x - zc),
+// za, zb outside [0, 1] and zc inside: with g(x) = -1 / ((x - za)(x - zb)),
+// smooth on [0, 1], it is int (g(x) - g(zc)) / (x - zc) dx + g(zc)
+// ln((1 - zc) / zc), the first term by 128-point Gauss-Legendre (exact to
+// rounding for these smooth integrands).
+double pv_reference(std::complex<double> za, std::complex<double> zb,
+                    double zc)
+{
+    auto g = [&](double x) {
+        return -1.0 / ((x - za) * (x - zb)).real();
+    };
+    const line::GaussRule01& rule = line::gauss_rule01(10);
+    double sum = 0.0;
+    for (std::size_t i = 0; i < rule.x.size(); ++i)
+        sum += rule.w[i] * (g(rule.x[i]) - g(zc)) / (rule.x[i] - zc);
+    return sum + g(zc) * std::log((1.0 - zc) / zc);
+}
+
+} // namespace
+
+TEST(CubicLine, PartialFractionsAccurateForClosePairs)
+{
+    using C = std::complex<double>;
+    const C zc(0.4, 0.0);
+    // two real roots at distance d around 1.6: the separate poles cancel
+    // as eps / d, the merged double root errs as (d / D)^2; the crossover
+    // (d ~ 2e-6 here) keeps both near eps^(2/3)
+    for (double d : {5e-4, 1e-5, 3e-6, 1e-6, 1e-8, 1e-10}) {
+        const C za(1.6 + 0.5 * d, 0.0), zb(1.6 - 0.5 * d, 0.0);
+        const double ref = pv_reference(za, zb, zc.real());
+        const double got =
+            cubic_line::regf_from_roots(za, zb, zc, 1.0, 0.0, 1.0);
+        EXPECT_NEAR(got, ref, 1e-10 * std::abs(ref))
+            << "real pair, d " << d;
+    }
+    // a conjugate pair just beyond the end of the line: no cancellation,
+    // and merging it would lose the pair's sharp peak
+    for (double d : {1e-2, 1e-3, 1e-4, 2e-5, 1e-6}) {
+        const C za(1.05, 0.5 * d), zb(1.05, -0.5 * d);
+        const double ref = pv_reference(za, zb, zc.real());
+        const double got =
+            cubic_line::regf_from_roots(za, zb, zc, 1.0, 0.0, 1.0);
+        EXPECT_NEAR(got, ref, 1e-12 * std::abs(ref))
+            << "conjugate pair, d " << d;
+    }
+}
+
+TEST(BandSpectra, SumRuleScalingAndMask)
+{
+    const CosineBands cb(2, 8, 8, 6);
+    const BandGrid grid = cb.grid();
+    Eigen::VectorXd e(3);
+    e << -0.5, 1.7, 20.0; // below, inside, above everything
+    const BandDos s = band_dos(grid, e);
+    for (Index b = 0; b < 2; ++b) {
+        EXPECT_NEAR(s.N(b, 0), 0.0, 1e-12);
+        EXPECT_NEAR(s.N(b, 2), 1.0, 1e-10); // one state per band
+    }
+    EXPECT_GT(s.dos(0, 1), 0.0);
+    const BandGreens gr = band_greens(grid, e);
+
+    SpectraOptions o;
+    o.degeneracy = 2.0;
+    o.volume_prefactor = 3.0;
+    const BandDos s6 = band_dos(grid, e, o);
+    const BandGreens g6 = band_greens(grid, e, o);
+    EXPECT_TRUE(((s6.N - 6.0 * s.N).abs() < 1e-12).all());
+    EXPECT_TRUE(((g6.re_g - 6.0 * gr.re_g).abs() < 1e-12).all());
+    EXPECT_TRUE(((g6.im_g + 6.0 * M_PI * s.dos).abs() < 1e-12).all());
+
+    // masking band 1 out entirely leaves band 0 unchanged and band 1 empty
+    std::vector<std::uint8_t> flags(2 * 8 * 8 * 6, 0);
+    std::fill(flags.begin(), flags.begin() + 8 * 8 * 6, 1);
+    const auto mask =
+        BandCubeMask::row_major(flags.data(), {2, 8, 8, 6});
+    const BandDos sm = band_dos(grid, e, {}, &mask);
+    EXPECT_TRUE(((sm.N.row(0) - s.N.row(0)).abs() < 1e-14).all());
+    EXPECT_TRUE((sm.N.row(1) == 0.0).all());
+}
+
+TEST(BandSpectra, TheTwoPathsAgree)
+{
+    // g from the DOS path (which skips every energy a leaf's band does not
+    // reach) is -Im G / pi from the Green's-function path
+    const CosineBands cb(3, 8, 7, 6);
+    const BandGrid grid = cb.grid();
+    const Eigen::VectorXd e =
+        Eigen::VectorXd::LinSpaced(200, -1.0, 12.0);
+    const BandDos s = band_dos(grid, e);
+    const BandGreens g = band_greens(grid, e);
+    const double scale = s.dos.abs().maxCoeff();
+    EXPECT_LT((s.dos + g.im_g / M_PI).abs().maxCoeff(), 1e-12 * scale);
+    EXPECT_GT(g.re_g.abs().maxCoeff(), 0.0);
+}
+
+TEST(BandNodeWeights, SumOverNodesIsTheBandsGAndReG)
+{
+    // with f = 1 at every node the trilinear interpolant is 1: the weights
+    // summed over the nodes are g and Re G (an odd axis exercises the
+    // third colour of the parallel accumulation)
+    const CosineBands cb(2, 6, 5, 4);
+    const BandGrid grid = cb.grid();
+    const Eigen::VectorXd e = Eigen::VectorXd::LinSpaced(60, -0.5, 8.0);
+    const BandDos d = band_dos(grid, e);
+    const BandGreens g = band_greens(grid, e);
+    const Index n_nodes = grid.shape().n_nodes();
+    for (const bool greens : {false, true}) {
+        const BandNodeWeights w =
+            band_node_weights(grid, e, {}, nullptr, greens);
+        EXPECT_EQ(w.pv.size() == 0, !greens);
+        for (Index b = 0; b < 2; ++b)
+            for (Index k = 0; k < e.size(); ++k) {
+                const double sd =
+                    w.delta.col(k).segment(b * n_nodes, n_nodes).sum();
+                EXPECT_NEAR(sd, d.dos(b, k),
+                            1e-12 * d.dos.abs().maxCoeff());
+                if (greens) {
+                    const double sp =
+                        w.pv.col(k).segment(b * n_nodes, n_nodes).sum();
+                    EXPECT_NEAR(sp, g.re_g(b, k),
+                                1e-12 * g.re_g.abs().maxCoeff());
+                }
+            }
+    }
+}
+
+TEST(BandSpectra, RangeFilterChangesNothing)
+{
+    // the DOS path skips the cubes that no energy reaches: N, g and the
+    // node weights must be exactly those of the full scan, also for
+    // energies just beyond the bands' extrema (where the fallback leaves of
+    // a shallow max_depth reach slightly beyond the sampled values)
+    const CosineBands cb(2, 8, 7, 6);
+    const BandGrid grid = cb.grid();
+    // band 0: [0, 3], band 1: [1, 7]
+    Eigen::VectorXd e(9);
+    e << -1e-7, 1e-9, 0.05, 0.3, 1.0 - 1e-8, 1.0 + 1e-8, 2.9,
+        3.0 + 1e-9, 7.0 + 1e-7;
+    for (const int depth : {1, 6}) {
+        SpectraOptions o;
+        o.max_depth = depth;
+        // band_integrals adds per-thread sums whose order depends on the
+        // dynamic schedule; one thread makes the comparison exact
+        o.num_threads = 1;
+        const BandIntegrals a =
+            band_integrals(grid, e, o, nullptr, false, true);
+        const BandIntegrals b =
+            band_integrals(grid, e, o, nullptr, false, false);
+        EXPECT_TRUE((a.N == b.N).all()) << "depth " << depth;
+        EXPECT_TRUE((a.dos == b.dos).all()) << "depth " << depth;
+        const BandNodeWeights wa =
+            band_node_weights(grid, e, o, nullptr, false, true);
+        const BandNodeWeights wb =
+            band_node_weights(grid, e, o, nullptr, false, false);
+        EXPECT_TRUE((wa.delta.array() == wb.delta.array()).all())
+            << "depth " << depth;
+    }
+}
+
+TEST(BandDeltaWeights, MatchTheDenseWeightsAndTheDos)
+{
+    const CosineBands cb(2, 6, 5, 4);
+    const BandGrid grid = cb.grid();
+    Eigen::VectorXd e(5);
+    e << -0.5, 0.7, 1.9, 2.95, 4.2;
+    const Index n_nodes = grid.shape().n_nodes();
+    const BandDos d = band_dos(grid, e);
+    const BandNodeWeights dense =
+        band_node_weights(grid, e, {}, nullptr, false);
+    const BandDeltaWeights w = band_delta_weights(grid, e);
+    ASSERT_EQ(w.start.size(), std::size_t(e.size() + 1));
+    EXPECT_EQ(w.start.front(), 0);
+    EXPECT_EQ(w.start.back(), Index(w.value.size()));
+    EXPECT_EQ(w.start[1], 0); // below both bands
+    const double tol = 1e-13 * dense.delta.cwiseAbs().maxCoeff();
+    for (Index k = 0; k < e.size(); ++k) {
+        Eigen::VectorXd sparse = Eigen::VectorXd::Zero(2 * n_nodes);
+        for (Index p = w.start[k]; p < w.start[k + 1]; ++p) {
+            EXPECT_GT(w.value[p], 0.0);
+            if (p > w.start[k]) // sorted by band, then node
+                EXPECT_LT(std::make_pair(w.band[p - 1], w.node[p - 1]),
+                          std::make_pair(w.band[p], w.node[p]));
+            sparse(w.band[p] * n_nodes + w.node[p]) = w.value[p];
+        }
+        EXPECT_LT((sparse - dense.delta.col(k)).cwiseAbs().maxCoeff(),
+                  tol);
+        for (Index b = 0; b < 2; ++b)
+            EXPECT_NEAR(sparse.segment(b * n_nodes, n_nodes).sum(),
+                        d.dos(b, k), 1e-12 * d.dos.abs().maxCoeff());
+    }
+
+    // the same with any number of threads
+    for (const int threads : {1, 3}) {
+        SpectraOptions o;
+        o.num_threads = threads;
+        const BandDeltaWeights wt = band_delta_weights(grid, e, o);
+        EXPECT_EQ(wt.start, w.start);
+        EXPECT_EQ(wt.band, w.band);
+        EXPECT_EQ(wt.node, w.node);
+        EXPECT_EQ(wt.value, w.value);
+    }
+
+    // the mask: band 1 alone
+    std::vector<std::uint8_t> flags(2 * n_nodes, 0);
+    std::fill(flags.begin() + n_nodes, flags.end(), 1);
+    const auto mask =
+        BandCubeMask::row_major(flags.data(), {2, 6, 5, 4});
+    const BandDeltaWeights wm = band_delta_weights(grid, e, {}, &mask);
+    for (Index p = 0; p < Index(wm.value.size()); ++p)
+        EXPECT_EQ(wm.band[p], 1);
+    EXPECT_GT(wm.value.size(), 0u);
+}
+
+TEST(Quadrature, PointsReproduceTheCornerWeights)
+{
+    // weighted by the corner functions, the quadrature points of delta are
+    // the corner weights, on certified and fallback leaves alike
+    const CosineBands cb(1, 6, 5, 4);
+    const BandGrid grid = cb.grid();
+    const BandPatches patches(grid);
+    const std::vector<double> e = {0.2, 0.9, 1.5, 2.6, 2.999};
+    const std::size_t n_e = e.size();
+    for (const int depth : {1, 6})
+        for (const Index cube : {Index(0), Index(17), Index(57)}) {
+            const hermite::Coefficients c = patches.patch(0, cube);
+            const std::vector<Leaf> leaves =
+                build_leaf_decomposition(c.data(), depth);
+            std::vector<double> pv(8 * n_e), delta(8 * n_e, 0.0);
+            cube_scan_corners(c.data(), leaves, e, pv, delta, false);
+            std::vector<double> from_points(8 * n_e, 0.0);
+            cube_scan_points(
+                c.data(), leaves, e,
+                [&](std::size_t w, const std::array<double, 3>& x,
+                    double weight) {
+                    for (int cc = 0; cc < 8; ++cc)
+                        from_points[cc * n_e + w] +=
+                            weight * ((cc >> 2) ? x[0] : 1 - x[0]) *
+                            (((cc >> 1) & 1) ? x[1] : 1 - x[1]) *
+                            ((cc & 1) ? x[2] : 1 - x[2]);
+                });
+            double scale = 0.0;
+            for (double d : delta)
+                scale = std::max(scale, std::abs(d));
+            for (std::size_t t = 0; t < delta.size(); ++t)
+                EXPECT_NEAR(from_points[t], delta[t], 1e-12 * scale)
+                    << "depth " << depth << " cube " << cube;
+        }
+}
+
+TEST(BandSpectra, RejectsInconsistentInput)
+{
+    const CosineBands cb(1, 4, 4, 4);
+    std::vector<double> bad = cb.values;
+    bad[5] = std::nan("");
+    EXPECT_THROW(BandGrid(StridedView<const double, 4>::row_major(
+                              bad.data(), {1, 4, 4, 4}),
+                          StridedView<const double, 5>::row_major(
+                              cb.gradients.data(), {1, 4, 4, 4, 3})),
+                 InvalidInput);
+    EXPECT_THROW(BandGrid(StridedView<const double, 4>::row_major(
+                              cb.values.data(), {1, 4, 4, 4}),
+                          StridedView<const double, 5>::row_major(
+                              cb.gradients.data(), {1, 4, 4, 2, 3})),
+                 InvalidInput);
+}
+
+TEST(CApi, ColumnMajorInputGivesTheSameResult)
+{
+    const CosineBands cb(2, 6, 5, 4);
+    const double e[4] = {0.3, 1.0, 2.5, 4.0};
+    // row-major
+    tsrls_band_grid g{};
+    g.n_bands = 2;
+    g.shape[0] = 6;
+    g.shape[1] = 5;
+    g.shape[2] = 4;
+    g.values = cb.values.data();
+    const int64_t vs[4] = {6 * 5 * 4, 5 * 4, 4, 1};
+    const int64_t gs[5] = {3 * 6 * 5 * 4, 3 * 5 * 4, 3 * 4, 3, 1};
+    std::copy(vs, vs + 4, g.values_strides);
+    g.gradients = cb.gradients.data();
+    std::copy(gs, gs + 5, g.gradients_strides);
+    std::vector<double> N1(8), d1(8), r1(8), i1(8);
+    ASSERT_EQ(tsrls_band_dos(&g, e, 4, nullptr, nullptr, N1.data(),
+                             d1.data()),
+              TSRLS_OK);
+    ASSERT_EQ(tsrls_band_greens(&g, e, 4, nullptr, nullptr, r1.data(),
+                                i1.data()),
+              TSRLS_OK);
+
+    // the same data in column-major (Fortran) order
+    std::vector<double> vf(cb.values.size()), gf(cb.gradients.size());
+    const int64_t fvs[4] = {1, 2, 2 * 6, 2 * 6 * 5};
+    const int64_t fgs[5] = {1, 2, 2 * 6, 2 * 6 * 5, 2 * 6 * 5 * 4};
+    for (Index b = 0; b < 2; ++b)
+        for (Index i = 0; i < 6; ++i)
+            for (Index j = 0; j < 5; ++j)
+                for (Index k = 0; k < 4; ++k) {
+                    vf[b * fvs[0] + i * fvs[1] + j * fvs[2] +
+                       k * fvs[3]] = cb.values[b * vs[0] + i * vs[1] +
+                                               j * vs[2] + k];
+                    for (int a = 0; a < 3; ++a)
+                        gf[b * fgs[0] + i * fgs[1] + j * fgs[2] +
+                           k * fgs[3] + a * fgs[4]] =
+                            cb.gradients[b * gs[0] + i * gs[1] +
+                                         j * gs[2] + k * gs[3] + a];
+                }
+    g.values = vf.data();
+    std::copy(fvs, fvs + 4, g.values_strides);
+    g.gradients = gf.data();
+    std::copy(fgs, fgs + 5, g.gradients_strides);
+    std::vector<double> N2(8), d2(8), r2(8), i2(8);
+    ASSERT_EQ(tsrls_band_dos(&g, e, 4, nullptr, nullptr, N2.data(),
+                             d2.data()),
+              TSRLS_OK);
+    ASSERT_EQ(tsrls_band_greens(&g, e, 4, nullptr, nullptr, r2.data(),
+                                i2.data()),
+              TSRLS_OK);
+    for (int t = 0; t < 8; ++t) {
+        EXPECT_NEAR(N1[t], N2[t], 1e-14);
+        EXPECT_NEAR(d1[t], d2[t], 1e-12);
+        EXPECT_NEAR(r1[t], r2[t], 1e-12);
+        EXPECT_NEAR(i1[t], -M_PI * d1[t], 1e-12);
+    }
+}
+
+TEST(CApi, BandDeltaWeights)
+{
+    const CosineBands cb(2, 6, 5, 4);
+    const double e[3] = {0.7, 1.9, 4.2};
+    tsrls_band_grid g{};
+    g.n_bands = 2;
+    g.shape[0] = 6;
+    g.shape[1] = 5;
+    g.shape[2] = 4;
+    g.values = cb.values.data();
+    const int64_t vs[4] = {6 * 5 * 4, 5 * 4, 4, 1};
+    const int64_t gs[5] = {3 * 6 * 5 * 4, 3 * 5 * 4, 3 * 4, 3, 1};
+    std::copy(vs, vs + 4, g.values_strides);
+    g.gradients = cb.gradients.data();
+    std::copy(gs, gs + 5, g.gradients_strides);
+    tsrls_band_weights* w = nullptr;
+    ASSERT_EQ(tsrls_band_delta_weights(&g, e, 3, nullptr, nullptr, &w),
+              TSRLS_OK);
+    const int64_t n = tsrls_band_weights_count(w);
+    std::vector<int64_t> start(4), band(n), node(n);
+    std::vector<double> value(n);
+    ASSERT_EQ(tsrls_band_weights_get(w, start.data(), band.data(),
+                                     node.data(), value.data()),
+              TSRLS_OK);
+    tsrls_band_weights_free(w);
+
+    const BandDeltaWeights ref = band_delta_weights(
+        cb.grid(), Eigen::Map<const Eigen::VectorXd>(e, 3));
+    EXPECT_EQ(n, Index(ref.value.size()));
+    for (int t = 0; t < 4; ++t)
+        EXPECT_EQ(start[t], ref.start[t]);
+    for (int64_t p = 0; p < n; ++p) {
+        EXPECT_EQ(band[p], ref.band[p]);
+        EXPECT_EQ(node[p], ref.node[p]);
+        EXPECT_EQ(value[p], ref.value[p]);
+    }
+    EXPECT_EQ(tsrls_band_weights_count(nullptr), -1);
+    EXPECT_EQ(
+        tsrls_band_delta_weights(&g, e, 3, nullptr, nullptr, nullptr),
+        TSRLS_INVALID_INPUT);
+}
+
+TEST(CApi, ReportsErrors)
+{
+    tsrls_band_grid g{};
+    double out[1];
+    const double e[1] = {0.0};
+    EXPECT_EQ(tsrls_band_dos(&g, e, 1, nullptr, nullptr, out, out),
+              TSRLS_INVALID_INPUT);
+    EXPECT_STRNE(tsrls_last_error(), "");
+    EXPECT_STREQ(tsrls_version(), TRES_SEROLS_TEST_VERSION);
+}

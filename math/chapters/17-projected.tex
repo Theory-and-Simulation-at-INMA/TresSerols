@@ -1,0 +1,179 @@
+\chapter{Projected quantities}
+\label{ch:projected}
+
+So far the integrands have depended on the bands alone. Many applications
+need them weighted by the eigenvectors: the density of states projected on
+one atom or one direction, or the lattice Green's function between two
+atoms, which is what the scattering problem of \cref{sec:why-re-g} needs
+for real crystals. This chapter extends the engine to such integrals,
+\begin{equation}
+  \int_{[0,1)^3} \sum_\lambda f_\lambda(\vb u)\,
+  \delta\pqty*{W - W_\lambda(\vb u)}\dvol{u}
+  \quad\text{and}\quad
+  \PV\int_{[0,1)^3} \sum_\lambda \frac{f_\lambda(\vb u)}{W - W_\lambda(\vb u)}\dvol{u},
+  \label{eq:weighted}
+\end{equation}
+where $f_\lambda$ is a smooth function known at the nodes, possibly times a
+phase $\ee^{2\cpi\ii\vb q\cdot\vb R}$.
+
+\section{Definitions}
+\label{sec:projected-defs}
+
+\paragraph{The projected density of states.} For each \emph{mode} $a$ (a
+row of the eigenvector matrix: one Cartesian component of one atom),
+\begin{equation}
+  g_a(\omega) = 2\abs{\omega}\int\sum_\lambda \abs{U_{a\lambda}(\vb u)}^2\,
+  \delta\pqty*{\omega^2 - W_\lambda(\vb u)}\dvol{u} .
+  \label{eq:pdos}
+\end{equation}
+Since the eigenvectors are orthonormal, $\sum_a\abs{U_{a\lambda}}^2 = 1$
+and the projected densities add up to $g$.
+
+\paragraph{The supercell Green's matrix.} The resolvent of the crystal between
+the modes of two cells $\vb R_c$ and $\vb R_{c'}$ is
+\begin{equation}
+  G_{cc'}(W) = \int \ee^{2\cpi\ii\vb q\cdot(\vb R_c - \vb R_{c'})}\,
+  U(\vb q)\pqty*{W + \ii 0 - \Lambda(\vb q)}^{-1}U(\vb q)\hc\dvol{u},
+  \label{eq:greens-matrix}
+\end{equation}
+an $n \times n$ matrix for each pair of cells, for the dynamical matrix in
+the periodic gauge. For the cells of a supercell of $L_1 \times L_2 \times
+L_3$ unit cells, these blocks form a matrix of dimension $nL_1L_2L_3$, which
+is what a defect calculation needs (\cref{ex:mass-defect}, with several
+atoms and directions). It splits as
+$G = \Gamma^\up{PV} - \ii\cpi\Gamma^\delta$, two Hermitian matrices, by
+\cref{thm:plemelj}.
+
+\section{The numerators}
+\label{sec:numerators}
+
+Both integrals have the form~\eqref{eq:weighted}, with numerators
+$f_\lambda = U_{a\lambda}\overline{U_{b\lambda}}$ times a phase. The product
+$U_{a\lambda}\overline{U_{b\lambda}}$ is the $(a, b)$ element of the
+band's projector $\ket{\vb e_\lambda}\bra{\vb e_\lambda}$: it does not depend
+on the phase of the eigenvector, so it is a well-defined function of
+$\vb u$, smooth wherever the band is separated from the others. The library
+interpolates it \emph{trilinearly} in each cube from its values at the
+eight corners, and integrates the rest exactly.
+
+\paragraph{Corner weights.} A trilinear function is a combination of the eight
+corner functions
+$\phi_{\vb c}(\vb x) = \prod_a\bqty{c_a x_a + (1 - c_a)(1 - x_a)}$,
+$\vb c \in \Bqty{0, 1}^3$, which are $1$ at their corner and $0$ at the
+others. So the integrals reduce to the eight \emph{corner weights}
+\begin{equation}
+  w^\delta_{\vb c}(W) = \int_\up{cube}\phi_{\vb c}\,\delta(W - P)\dvol{x},
+  \qquad
+  w^\up{PV}_{\vb c}(W) = \PV\int_\up{cube}\frac{\phi_{\vb c}}{W - P}\dvol{x},
+\end{equation}
+for the band's patch $P$, and the result is $\sum_{\vb c} w_{\vb c} f(\vb c)$.
+Along a line of the engine, the transverse factors of $\phi_{\vb c}$ are
+constants and the factor along the line is $x$ or $1 - x$; so each line
+needs only the moments $\int\{1, x\}\,\delta(W - A)$ and
+$\PV\int\{1, x\}/(W - A)$. The first are sums over the crossings; the
+second follow from the partial fractions of \cref{sec:partial-fractions}
+with the numerator $x$, which multiplies each simple pole's term by $z_r$
+(and has its own double-root form). Summed over the corners, the weights
+are the cube's $g$ and $\Re G$: the traces of the projected quantities are
+the scalar results to rounding.
+
+\paragraph{Accuracy.} Trilinear interpolation of the numerators is second
+order, so the projected quantities converge as $h^2$, not $h^4$. The traces
+are unaffected, since the numerators add up to one exactly.
+\Cref{fig:greens-matrix} measures the convergence on a two-atom spring
+crystal of the CsCl type, at energies below and above its spectrum, where
+the periodic trapezoid rule on a fine grid gives an exponentially accurate
+reference (\cref{sec:trapezoid}): the on-site block and the blocks between
+neighbouring cells all converge as $h^2$, the latter with larger constants,
+since their numerators carry the phase's variation too.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[
+      width = 0.62\textwidth, height = 0.44\textwidth,
+      xmin = 5, xmax = 28, ymin = 1e-4, ymax = 0.3,
+      xtick = {6, 8, 12, 16, 24}, xticklabels = {6, 8, 12, 16, 24},
+      xlabel = {$n$ (grid $n^3$)}, ylabel = {relative error},
+      legend pos = south west, legend cell align = left,
+    ]
+      \addplot[cerulean, thick, mark = *, mark size = 1.2pt]
+        table[x = n, y = R000] {data/bey_greens.dat};
+      \addlegendentry{$\vb R = (0, 0, 0)$}
+      \addplot[broom, thick, mark = square*, mark size = 1.2pt]
+        table[x = n, y = R100] {data/bey_greens.dat};
+      \addlegendentry{$\vb R = (1, 0, 0)$}
+      \addplot[slate, thick, mark = triangle*, mark size = 1.2pt]
+        table[x = n, y = R110] {data/bey_greens.dat};
+      \addlegendentry{$\vb R = (1, 1, 0)$}
+      \addplot[ink, thin, densely dotted, domain = 6:24] {2/x^2};
+      \addlegendentry{$\propto n^{-2}$}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{The supercell Green's matrix of a CsCl spring crystal: relative
+    errors of its blocks between the cells $\vb R$ and $0$, at
+    $W = -0.3$ and $11$ (outside the spectrum), against the periodic
+    trapezoid rule on $40^3$ points. Data: \file{math/scripts/beyond/beyond.py}.}
+  \label{fig:greens-matrix}
+\end{figure}
+
+\section{Exact integration of the phase}
+\label{sec:phase}
+
+The phase $\ee^{2\cpi\ii\vb q\cdot\vb R}$ oscillates faster than the
+numerators for distant cells, and interpolating it would introduce an
+error growing with $\abs{\vb R}$. The library integrates it exactly. In a
+cube with lowest node $\vb q_m$ and local coordinates $\vb x$,
+$\vb q\cdot\vb R = \vb q_m\cdot\vb R + \sum_a x_a R_a/N_a$, so the phase is the
+node's phase times $\ee^{\ii\boldsymbol\theta\cdot\vb x}$ with
+$\theta_a = 2\cpi R_a/N_a$. Along a line only the component $\kappa =
+\theta_a$ of the line's axis varies, and the line integrals become
+\begin{equation*}
+  \int \frac{x^k\ee^{\ii\kappa x}}{W - A(x)}\dl{x}
+  \quad\text{and}\quad
+  \sum_\text{crossings}\frac{x_*^k\ee^{\ii\kappa x_*}}{\abs{A'(x_*)}} .
+\end{equation*}
+The second follows directly. For the first, each pole of the partial fractions
+is split off exactly,
+\begin{equation}
+  \frac{\ee^{\ii\kappa x}}{x - z} = \frac{\ee^{\ii\kappa z}}{x - z}
+  + \ee^{\ii\kappa z}\,\frac{\ee^{\ii\kappa(x - z)} - 1}{x - z},
+\end{equation}
+where the first term integrates to the logarithm of
+\cref{sec:partial-fractions} and the second is an entire function of $x$,
+integrated with the $16$-point Gauss--Legendre rule. (The function
+$(\ee^w - 1)/w$ is evaluated without cancellation for small $w$.) A pole
+farther than twice the line's length needs no splitting.
+
+\paragraph{Aliasing.} The grid resolves cell separations $\abs{R_a} < N_a/2$
+only: beyond, $\vb R$ and $\vb R - \vb N$ have the same phases at every
+node, and the numerators, interpolated from the nodes, cannot distinguish
+them. The library warns when a supercell reaches beyond $N_a/4$.
+
+\section{Weights at the nodes}
+\label{sec:node-weights}
+
+The corner weights of all cubes that share a node add up to a weight per
+node, band and energy. Where bands are integrated jointly, through a pair's
+or the acoustic block's frame, the numerators are not per band: the block's
+contribution involves $F\,\adj(W - H)\,F\hc/P$ (\cref{thm:char-poly}), and
+its weights are $2 \times 2$ or $3 \times 3$ matrices in band space,
+rotated from the cube's frame into each node's eigenvectors. In all cases
+the result is a small Hermitian matrix $\mathrm{Wt}_m$ in the basis of the
+eigenvectors $U_m$ of each node $m$, and
+\begin{equation}
+  \Gamma(\vb R, W) = \sum_m \ee^{2\cpi\ii\vb q_m\cdot\vb R}\,
+  U_m\,\mathrm{Wt}_m(\vb R, W)\,U_m\hc .
+  \label{eq:node-contraction}
+\end{equation}
+\Cref{ch:delta-weights} makes these weights themselves the result.
+
+\begin{incode}
+  The corner moments are \code{CornerSink} and \code{PhaseCornerSink} in
+  \file{cpp/src/quadrature.cpp}, with the phase integrals in
+  \file{cpp/src/phase\_line.hpp} and \code{regf1\_from\_roots},
+  \code{pv\_phase\_moments} in \file{cpp/src/cubic\_line.hpp}; the node
+  weights and the contraction~\eqref{eq:node-contraction} in
+  \file{cpp/src/projected.cpp}. Python: \code{phonon\_pdos} and
+  \code{phonon\_greens\_matrix} in \file{src/tres\_serols/phonons.py}.
+\end{incode}

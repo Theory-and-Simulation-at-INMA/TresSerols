@@ -1,0 +1,258 @@
+\chapter{The acoustic bands at \texorpdfstring{$\GP$}{Gamma}}
+\label{ch:gamma}
+
+At $\GP$ the three acoustic bands vanish together. Near it each is
+homogeneous of degree two with a direction-dependent coefficient
+(\cref{sec:acoustic-gamma}), so no per-band patch represents it; the
+transverse pair has a direction-dependent subspace, so no pair block
+represents it either; and at low frequency the isosurfaces are smaller than
+the grid step, so no model built from the nodes can resolve them
+(\cref{sec:tetra-small}). Yet the long-wavelength limit is the simplest
+part of the spectrum: elasticity theory. This chapter treats the three
+acoustic bands jointly, through their $3 \times 3$ block, as in
+\cref{ch:pairs}; models that block near $\GP$ by a polynomial; and
+integrates the model in radial coordinates that resolve isosurfaces of any
+size.
+
+\section{The acoustic block}
+\label{sec:acoustic-block}
+
+In a dynamically stable crystal, the three acoustic bands are separated from
+the optical ones near $\GP$: at $\GP$ they are zero and the optical bands
+are positive. By \cref{thm:kato}, their subspace, and its projector
+$\Pi_A$, are analytic there, even though the three bands meet at $\GP$ and
+two of them along lines through it. In a smooth frame $F$ of that subspace
+the effective block $H_A = F\hc DF$ is a smooth $3 \times 3$ Hermitian
+matrix, and the three bands are its eigenvalues.
+
+\paragraph{Its form near $\GP$.} At $\GP$ the acoustic subspace is spanned by the
+uniform translations, $e_{\kappa\alpha} \propto \sqrt{m_\kappa}\,
+\delta_{\alpha\beta}$ (\cref{thm:dynmat}). Expanding in $\vb q$ by
+perturbation theory, with $D(\vb q)$ even in $\vb q$ in a non-polar crystal
+($D(-\vb q) = \overline{D(\vb q)}$ and, in a suitable gauge, real), the
+block in the frame of the translations is
+\begin{equation}
+  (H_A)_{\alpha\beta}(\vb q) = \sum_{\gamma\delta}
+    \widetilde C_{\alpha\gamma\beta\delta}\, q_\gamma q_\delta
+    + O\pqty*{\abs{\vb q}^4},
+  \label{eq:christoffel}
+\end{equation}
+the \emph{Christoffel matrix} of elasticity: $\widetilde C$ contains the
+elastic constants divided by the density (with the internal relaxation of
+the atoms included). Each entry is, to leading order, a homogeneous
+quadratic polynomial in $\vb q$. A tricubic patch represents quadratics
+exactly, so in the cubes around $\GP$ the block's interpolation error is
+set by the quartic terms, $O(h^4)$ in absolute terms and $O(h^2)$ relative
+to $W$, which is itself $O(h^2)$ there. The individual bands, eigenvalues of
+\eqref{eq:christoffel}, do not converge in the cubes that touch $\GP$ at
+all.
+
+\section{Three bands through one determinant}
+\label{sec:three-bands}
+
+\Cref{thm:char-poly} holds for any group. For three bands,
+\begin{equation}
+  P(W) = \det(W - H_A) = W^3 - c_1W^2 + c_2W - c_3,
+  \qquad P_W = 3W^2 - 2c_1W + c_2,
+  \label{eq:p3}
+\end{equation}
+with the invariants
+\begin{align*}
+  c_1 &= \tr H_A = H_{11} + H_{22} + H_{33},\\
+  c_2 &= H_{11}H_{22} + H_{11}H_{33} + H_{22}H_{33}
+    - \abs{H_{12}}^2 - \abs{H_{13}}^2 - \abs{H_{23}}^2,\\
+  c_3 &= \det H_A,
+\end{align*}
+polynomials in the nine real components of $H_A$ (three diagonal entries,
+and the real and imaginary parts of three off-diagonal ones). Then, as for
+pairs, $\Re G_A = \PV\int P_W/P$ and $g_A = \int\delta(P)\abs{P_W}$; the
+number of bands below $W$ is $3$ minus the number of sign changes in
+$(1,\ 3W - c_1,\ P_W,\ P)$, the coefficients of $P(W + x)$ in powers of
+$x$ (\cref{thm:char-poly}).
+
+Along a line through a cube in which each component is a tricubic patch,
+$c_1$ is a cubic, $c_2$ and $P_W$ have degree six, and $c_3$ and $P$ degree
+nine. The line integrals are those of \cref{sec:pair-lines} with degree
+nine. Certification needs a condition for all three sheets to be monotonic
+along axis $a$. By the Hellmann--Feynman theorem, $\partial_a W_\lambda =
+\mel{\vb e_\lambda}{\partial_a H_A}{\vb e_\lambda}$ lies between the smallest
+and largest eigenvalue of $\partial_a H_A$; so if $\partial_a H_A$ is
+\emph{definite}, every sheet has derivative of one sign. By Sylvester's
+criterion a Hermitian matrix is positive definite exactly when its leading
+principal minors are positive, and negative definite when they alternate in
+sign starting negative; each minor is a polynomial on the leaf, certified by
+its Bernstein coefficients. (For a pair this condition is $R_a > 0$.)
+
+\section{The model around \texorpdfstring{$\GP$}{Gamma}}
+\label{sec:gamma-model}
+
+Block patches still converge slowly in the cubes that touch $\GP$, and the
+leaves touching $\GP$ can never be certified, since $\partial_a H_A$ vanishes
+there. The library therefore replaces the patches in the $64$ cubes within
+two grid steps of $\GP$ by a single model of the block.
+
+\begin{definition}{The acoustic model}{gamma-model}
+  In grid-index offsets $\vb x$ from the $\GP$ node, and in one frame for
+  the whole box, the frame closest to the acoustic eigenvectors at $\GP$
+  (\cref{def:lowdin}), each of the nine components of the block is
+  modelled as
+  \begin{equation}
+    H_c(\vb x) = \sum_{2 \le i+j+k \le 8} a_{c,ijk}\, x^iy^jz^k,
+    \label{eq:gamma-model}
+  \end{equation}
+  with no constant or linear terms. The coefficients are fitted by linear
+  least squares to the block's values, with weights $1/\abs{\vb x}^2$, and
+  its gradients~\eqref{eq:heff-gradient}, with weights $1/\abs{\vb x}$, at
+  the $124$ nodes of the box $\norm{\vb x}_\infty \le 2$ other than $\GP$.
+\end{definition}
+
+The absence of constant and linear terms encodes what is known exactly: the
+bands vanish at $\GP$, and the block is even in $\vb q$. The weights make
+the fit uniform in \emph{relative} accuracy, the relevant measure for
+quantities that go to zero. The box is exactly the stencil the tricubic
+patches of the cubes touching $\GP$ would read: nothing beyond it is used.
+No information about the branches is supplied either. A linear branch appears as the
+quadratic part of the model, and a branch that is quadratic in $\vb q$ in
+some direction (as the flexural branch of a layered crystal) as a quadratic
+form that vanishes along that direction, completed by the quartic terms.
+
+\section{Radial quadrature}
+\label{sec:radial}
+
+The model is integrated in coordinates centred on $\GP$, in which
+isosurfaces of any size are treated with the same accuracy. Each of the eight octants of the
+box around $\GP$, $\boldsymbol\sigma \odot [0, 2]^3$ with
+$\boldsymbol\sigma \in \Bqty{\pm1}^3$, is split into three
+\emph{pyramids} with apex at $\GP$, one per far face. In the pyramid of
+the face $x_a = 2\sigma_a$,
+\begin{equation}
+  \vb x = 2\rho\,\boldsymbol\sigma\odot(1, s, t)_{(a)},
+  \qquad \rho, s, t \in [0, 1],
+  \qquad \dvol{x} = 8\rho^2\dl{\rho}\dl{s}\dl{t},
+  \label{eq:pyramid}
+\end{equation}
+where $(1, s, t)_{(a)}$ puts the $1$ in position $a$. Along a ray (fixed
+$s$, $t$) every component of the model is a polynomial in $\rho$ with no
+terms below $\rho^2$, so $P$ is a polynomial of degree up to $24$ in
+$\rho$, and the integrals along the ray are those of \cref{sec:three-bands}
+with the Jacobian $\rho^2$ folded into the numerator.
+
+\paragraph{Logarithmic panels.} At low $W$ the isosurface crosses a ray at
+small $\rho$, proportional to $\sqrt W$ for a linear branch. The interval
+$[0, 1]$ is cut into panels $[2^{-k-1}, 2^{-k}]$ for $k = 0, \dots, 23$,
+plus $[0, 2^{-24}]$, so that every scale is resolved with the same relative
+accuracy, down to $W \sim 10^{-14}$ of the box's range.
+
+\paragraph{$\Re G$ on a panel.} The roots of $P$ within a distance of one
+panel length are integrated in closed form, with residues
+$r_i = N(z_i)/P'(z_i)$, $P'(z_i)$ in product form; the rest of the
+integrand, $N/P$ minus those pole terms, is smooth on the panel and is
+integrated with the $16$-point Gauss--Legendre rule. This avoids dividing
+polynomials of high degree, which is ill-conditioned when trimmed leading
+coefficients push a root far away. At $W = 0$ exactly, every entry
+vanishes at the apex, and the common power of $\rho$ is divided out
+first.
+
+\paragraph{Across the rays.} The base $(s, t) \in [0, 1]^2$ is integrated with
+the six-point rule in each direction, split where the isosurface crosses
+the pyramid's base (the roots of $P$ along its edges and lines), as in
+\cref{ch:transverse}.
+
+The cost does not depend on the grid: the same number of rays is used for
+any $N$.
+
+\section{Rules and checks}
+\label{sec:gamma-rules}
+
+The treatment is applied with the argument \code{gamma\_acoustic\_radius}
+of the phonon functions, and rests on assumptions that it checks where it
+can.
+\begin{itemize}
+  \item $\GP$ must be a node of the grid, and the three lowest bands must
+    vanish there; they are then set to exactly zero, values and gradients.
+  \item No acoustic band may meet another band within the nodes read: the
+    gap to the fourth band must stay open, and the acoustic subspace must
+    be continuous between adjacent nodes (overlap at least $0.5$) and close
+    enough to the frame at $\GP$ for the closest frame to be defined
+    (overlap at least $0.1$). Otherwise the calculation stops with an error
+    and asks for a finer grid: a crossing inside the box would make the
+    block non-smooth and the fit meaningless.
+  \item Only the acoustic $3 \times 3$ block of the velocity matrices is
+    read, never the elements between acoustic and optical bands.
+  \item Beyond the box, a radius $r \ge 2$ adds tricubic block patches in
+    the layers of cubes up to $r$ steps from $\GP$, with the guards of
+    \cref{sec:pair-plan}.
+  \item In the cubes it covers, the acoustic block replaces every other
+    treatment of the three bands; every (band, cube) is still integrated
+    exactly once.
+\end{itemize}
+
+\paragraph{Polar crystals.} In a polar crystal the long-range dipole forces
+add to $D$ at $\GP$ a non-analytic term,
+$(\vb q\cdot Z^*)(\vb q\cdot Z^*)^\up{T}/(\vb q\cdot\varepsilon_\infty\vb q)$,
+which depends on the direction of $\vb q$: then $D$ itself, not only its
+eigenvalues, is not smooth at $\GP$, and no block of it is. This case is
+outside the scope of the library.
+
+\section{Effect on the results}
+\label{sec:gamma-results}
+
+\Cref{fig:debye} shows the density of states of silicon at the lowest
+frequencies, divided by $\omega^2$, so that the Debye law is a constant.
+With the treatment of this chapter the curves from $12^3$, $16^3$ and
+$24^3$ grids agree with each other to about $10^{-5}$ relative, down to
+$\omega = \qty{0.05}{\rad\per\pico\second}$, the smallest frequency shown:
+the Debye limit is reached on the coarsest grid. Without it, the patches of
+the cubes around $\GP$ give an incorrect and erratic limit on every grid, as
+the
+tetrahedron method did in \cref{fig:tetra-si}: at the smallest frequency,
+$3.6$ times too low on the $12^3$ grid and $2.5$ times too high on the
+$24^3$ one. Over the whole spectrum the treatment changes little
+(\cref{tab:plans}); it is important where the reference methods are
+weakest.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width = 0.72\textwidth, height = 0.46\textwidth,
+      xmin = 0, xmax = 12, ymin = 0, ymax = 200,
+      xlabel = {$\omega$ (\unit{\rad\per\pico\second})},
+      ylabel = {$g(\omega)/\omega^2$ (\num{e-6}\,\unit{(\rad\per\pico\second)^{-3}})},
+      legend pos = outer north east, legend cell align = left,
+    ]
+      \addplot[cerulean, thick] table[x = omega, y expr = \thisrow{gamma12}*1e6]
+        {data/ph_debye.dat};
+      \addlegendentry{with $\GP$ block, $12^3$}
+      \addplot[cerulean, thick, dashed] table[x = omega, y expr = \thisrow{gamma16}*1e6]
+        {data/ph_debye.dat};
+      \addlegendentry{with $\GP$ block, $16^3$}
+      \addplot[ceruleanlight, thick, densely dotted] table[x = omega,
+        y expr = \thisrow{gamma24}*1e6] {data/ph_debye.dat};
+      \addlegendentry{with $\GP$ block, $24^3$}
+      \addplot[broom, thick] table[x = omega, y expr = \thisrow{nogamma12}*1e6]
+        {data/ph_debye.dat};
+      \addlegendentry{without, $12^3$}
+      \addplot[broom, thick, dashed] table[x = omega,
+        y expr = \thisrow{nogamma24}*1e6] {data/ph_debye.dat};
+      \addlegendentry{without, $24^3$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Silicon: the density of states divided by $\omega^2$ at low
+    frequency, from the DOS path with and without the treatment of the
+    acoustic bands at $\GP$, on three grids. Data:
+    \file{math/scripts/phonons/phonon\_parts.py}.}
+  \label{fig:debye}
+\end{figure}
+
+\begin{incode}
+  \file{src/tres\_serols/acoustic.py} (the Python layer:
+  \code{fit\_gamma\_model}, \code{integrate\_gamma\_cubes},
+  \code{check\_gamma\_isolation}); \file{cpp/src/gamma.cpp} (the model's
+  fit, \code{BOX} $= 2$, degree $8$) and
+  \file{cpp/src/gamma\_quadrature.cpp} (the pyramids, the $24$ logarithmic
+  panels, the $16$-point rule); \file{cpp/src/block3\_quadrature.cpp} (the
+  $3 \times 3$ block patches beyond the box, with Sylvester's
+  certification). \file{docs/acoustic\_gamma\_block.md} is the design
+  note.
+\end{incode}

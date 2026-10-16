@@ -1,0 +1,666 @@
+#include "tres_serols/phonons_1d.hpp"
+
+#include "cubic_line.hpp"
+#include "flexural.hpp"
+#include "lowdim_projected.hpp"
+#include "phase_line.hpp"
+#include "phase_moments.hpp"
+#include "poly_roots.hpp"
+#include "segment_1d.hpp"
+#include "tres_serols/errors.hpp"
+
+#include <Eigen/Dense>
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <limits>
+#include <set>
+#include <vector>
+
+namespace tres_serols
+{
+
+namespace
+{
+
+using C = std::complex<double>;
+
+// The node at Gamma (offset + i/N an integer), or -1.
+Index gamma_node(Index n, double offset)
+{
+    const double x = -offset * double(n);
+    const double i = std::round(x);
+    if (std::abs(x - i) > 1e-9 * double(n))
+        return -1;
+    return ((Index(i) % n) + n) % n;
+}
+
+constexpr int K = 4; // the model's terms, u^2 ... u^8
+using Coeffs = std::array<double, K>;
+
+// The model's value, W(u) = sum_k a_k u^(2k), and derivative (also at
+// complex u, for the partial fractions).
+template<class T> T model(const Coeffs& a, T u)
+{
+    const T s = u * u;
+    T out = 0.0;
+    for (int k = K - 1; k >= 0; --k)
+        out = s * (a[k] + out);
+    return out;
+}
+template<class T> T model_derivative(const Coeffs& a, T u)
+{
+    const T s = u * u;
+    T out = 0.0;
+    for (int k = K - 1; k >= 0; --k)
+        out = 2.0 * (k + 1) * a[k] + s * out;
+    return u * out;
+}
+
+// Rows of u^(2k) and of h d/du u^(2k), k = 1 ... K.
+Eigen::RowVectorXd value_row(double u)
+{
+    Eigen::RowVectorXd r(K);
+    for (int k = 0; k < K; ++k)
+        r[k] = std::pow(u, 2 * (k + 1));
+    return r;
+}
+Eigen::RowVectorXd derivative_row(double u, double h)
+{
+    Eigen::RowVectorXd r(K);
+    for (int k = 0; k < K; ++k)
+        r[k] = h * 2.0 * (k + 1) * std::pow(u, 2 * k + 1);
+    return r;
+}
+
+// Fit band b's model on the window of m segments on each side of the
+// node i0: exact (value and derivative) at the window's edge; at the nodes
+// inside, values and derivatives (times the spacing) exactly for m = 2 and
+// by least squares beyond (for m = 1, only a1 and a2); the data
+// symmetrized over +-u (each branch is even). A flexural band has a1 = 0
+// (for m = 1, only a2 and a3; for m = 2, least squares too).
+AcousticModel1D fit_model(const BandGrid1D& bands, Index b, Index i0,
+                          Index m, bool flexural)
+{
+    const Index n = bands.n_nodes();
+    const double h = 1.0 / double(n);
+    auto w = [&](Index i) {
+        return 0.5 * (bands.value(b, (i0 + i) % n) +
+                      bands.value(b, ((i0 - i) % n + n) % n));
+    };
+    auto d = [&](Index i) {
+        return 0.5 * (bands.gradient(b, (i0 + i) % n) -
+                      bands.gradient(b, ((i0 - i) % n + n) % n));
+    };
+    AcousticModel1D out;
+    out.band = b;
+    const double um = double(m) * h;
+    out.u_max = um;
+    out.flexural = flexural;
+    // the unknowns: a_first ... a_K
+    const int first = flexural ? 1 : 0, J = K - first;
+    // the edge's two conditions (the derivative's row times h)
+    Eigen::MatrixXd Cm(2, J);
+    Cm.row(0) = value_row(um).tail(J);
+    Cm.row(1) = derivative_row(um, h).tail(J);
+    const Eigen::Vector2d cm(w(m), h * d(m));
+    Eigen::VectorXd a = Eigen::VectorXd::Zero(K);
+    if (m == 1)
+        a.segment<2>(first) = Cm.leftCols<2>().fullPivLu().solve(cm);
+    else {
+        // a = ap + Z t over the edge conditions' null space Z, t by least
+        // squares at the inner nodes
+        const Eigen::VectorXd ap =
+            Cm.completeOrthogonalDecomposition().solve(cm);
+        const Eigen::MatrixXd Z = Cm.fullPivLu().kernel();
+        Eigen::MatrixXd R(2 * (m - 1), J);
+        Eigen::VectorXd y(2 * (m - 1));
+        for (Index i = 1; i < m; ++i) {
+            const double u = double(i) * h;
+            R.row(2 * (i - 1)) = value_row(u).tail(J);
+            R.row(2 * (i - 1) + 1) = derivative_row(u, h).tail(J);
+            y[2 * (i - 1)] = w(i);
+            y[2 * (i - 1) + 1] = h * d(i);
+        }
+        const Eigen::VectorXd t =
+            (R * Z).completeOrthogonalDecomposition().solve(y - R * ap);
+        a.tail(J) = ap + Z * t;
+    }
+    for (int k = 0; k < K; ++k)
+        out.a[k] = a[k];
+    double sum = 0.0;
+    for (Index i = 1; i < m; ++i) {
+        const double r = model(out.a, double(i) * h) - w(i);
+        sum += r * r;
+    }
+    out.misfit = m > 1 ? std::sqrt(sum / double(m - 1)) /
+                             std::max(std::abs(w(m)), 1e-300)
+                       : 0.0;
+    return out;
+}
+
+// The model's N, g and PV int du / (W - model) over u in [0, u_max], from
+// the roots of model(u) - W (a polynomial of degree <= 2 K in u).
+void model_integrals(const AcousticModel1D& mo, double W,
+                     bool want_re_g, double& n, double& g, double& re)
+{
+    n = g = re = 0.0;
+    if (W == 0.0) {
+        // the branch's bottom, a multiple root at Gamma: no states below,
+        // and PV int du / (0 - W(u)) diverges (to -infinity) in one
+        // dimension
+        if (want_re_g)
+            re = -std::numeric_limits<double>::infinity();
+        return;
+    }
+    double c[2 * K + 1] = {};
+    c[0] = -W;
+    for (int k = 0; k < K; ++k)
+        c[2 * (k + 1)] = mo.a[k];
+    C z[2 * K];
+    const int nz = poly_roots(c, 2 * K, z);
+    if (nz == 0) // a flat zero model: W constant 0
+        return;
+    double x[2 * K];
+    int nx = 0;
+    for (int k = 0; k < nz; ++k)
+        if (std::abs(z[k].imag()) < 1e-9 * mo.u_max &&
+            z[k].real() > 0.0 && z[k].real() < mo.u_max)
+            x[nx++] = z[k].real();
+    std::sort(x, x + nx);
+    // below W at u = 0 iff W > model(0) = 0
+    bool below = W > 0.0;
+    double start = 0.0;
+    for (int k = 0; k < nx; ++k) {
+        if (below)
+            n += x[k] - start;
+        start = x[k];
+        below = !below;
+        const double dd = std::abs(model_derivative(mo.a, x[k]));
+        if (dd > 0.0)
+            g += 1.0 / dd;
+    }
+    if (below)
+        n += mo.u_max - start;
+    if (!want_re_g)
+        return;
+    // 1 / (W - model) = -1 / (model - W) = -sum_k 1 / (P'(z_k) (u - z_k))
+    C sum = 0.0;
+    for (int k = 0; k < nz; ++k)
+        sum += cubic_line::clog(z[k], 0.0, mo.u_max) /
+               model_derivative<C>(mo.a, z[k]);
+    re = -std::real(sum);
+}
+
+struct Plan1D
+{
+    Index gamma = -1;
+    Index radius = 0;
+    std::vector<Index> acoustic; // W = 0 at Gamma
+    std::vector<AcousticModel1D> models;
+    std::vector<std::uint8_t>
+        mask; // (n_bands, N): segments to integrate
+    std::vector<std::string> warnings;
+};
+
+Plan1D plan(const PhononGrid1D& grid, const PhononOptions& options)
+{
+    const BandGrid1D& bands = grid.bands;
+    const Index nb = bands.n_bands(), n = bands.n_nodes();
+    Plan1D p;
+    p.mask.assign(nb * n, 1);
+    flexural::check_options(options, nb);
+    p.gamma = gamma_node(n, grid.offset);
+    if (p.gamma < 0) {
+        if (options.gamma_acoustic_radius)
+            p.warnings.push_back(
+                "Gamma is not a node of the grid: no acoustic model");
+        return p;
+    }
+    double scale = 0.0;
+    for (Index b = 0; b < nb; ++b)
+        for (Index i = 0; i < n; ++i)
+            scale = std::max(scale, std::abs(bands.value(b, i)));
+    const double tol = 1e-6 * scale;
+    std::vector<Index>& acoustic = p.acoustic;
+    for (Index b = 0; b < nb; ++b)
+        if (std::abs(bands.value(b, p.gamma)) <= tol)
+            acoustic.push_back(b);
+    const double h = 1.0 / double(n);
+    // imaginary acoustic frequencies near Gamma in the data itself
+    for (Index b : acoustic)
+        for (Index i = 1; i <= std::min<Index>(3, n / 2); ++i)
+            for (Index j :
+                 {(p.gamma + i) % n, (p.gamma - i % n + n) % n})
+                if (bands.value(b, j) < -tol) {
+                    p.warnings.push_back(fmt::format(
+                        "band {} is negative (imaginary frequencies) "
+                        "next "
+                        "to Gamma: the force constants likely break "
+                        "rotational invariance (the Born-Huang sum "
+                        "rules "
+                        "and Huang invariances); correct them before "
+                        "integrating",
+                        b));
+                    i = n; // one warning per band
+                    break;
+                }
+    if (!options.gamma_acoustic_radius) {
+        // the plain segments next to Gamma: negative somewhere?
+        for (Index b : acoustic)
+            for (Index i : {p.gamma, (p.gamma + n - 1) % n}) {
+                const Index j = (i + 1) % n;
+                double A[4];
+                segment_1d::hermite(bands.value(b, i),
+                                    bands.value(b, j),
+                                    h * bands.gradient(b, i),
+                                    h * bands.gradient(b, j), A);
+                // relative to the segment's own scale (through a u^4
+                // branch the cubic dips to -1/27 of W at the next node)
+                const double seg = std::max(
+                    std::abs(A[0]), std::abs(bands.value(b, j)));
+                const double seg_tol = 1e-3 * seg + 1e-12 * scale;
+                const auto r = line::bernstein_range01(A, 3);
+                if (r[0] < -seg_tol) {
+                    double lo = 0.0;
+                    for (int s = 0; s <= 64; ++s)
+                        lo = std::min(lo,
+                                      line::eval_real(A, 3, s / 64.0));
+                    if (lo < -seg_tol) {
+                        p.warnings.push_back(fmt::format(
+                            "band {}'s cubic segments next to Gamma go "
+                            "negative (a branch like q^4, which no "
+                            "cubic "
+                            "can follow): set gamma_acoustic_radius",
+                            b));
+                        break;
+                    }
+                }
+            }
+        return p;
+    }
+    const Index m = *options.gamma_acoustic_radius;
+    if (m < 1 || 2 * m >= n)
+        throw InvalidInput(fmt::format(
+            "gamma_acoustic_radius must be between 1 and {}",
+            (n - 1) / 2));
+    p.radius = m;
+    // each acoustic band's order at Gamma from the nodes +-1: u W' / W is 2
+    // for a branch like u^2 and 4 for one like u^4 (Euler)
+    std::vector<double> order;
+    for (Index b : acoustic) {
+        double sum = 0.0;
+        int count = 0;
+        for (Index i : {Index(1), Index(-1)}) {
+            const Index j = ((p.gamma + i) % n + n) % n;
+            const double w = bands.value(b, j);
+            if (!(w > 0.0))
+                continue;
+            sum += double(i) * h * bands.gradient(b, j) / w;
+            ++count;
+        }
+        order.push_back(count > 0 ? sum / count : 0.0);
+    }
+    const std::set<Index> flexural_set =
+        flexural::resolve(options, acoustic, order);
+    for (Index b : acoustic) {
+        const bool flex = flexural_set.count(b) > 0;
+        AcousticModel1D mo = fit_model(bands, b, p.gamma, m, flex);
+        // the u^2 term as the data have it (a flexural band's model has
+        // none)
+        const AcousticModel1D free =
+            flex ? fit_model(bands, b, p.gamma, m, false) : mo;
+        if (free.a[0] < -1e-6 * std::abs(model(free.a, free.u_max)) /
+                            (free.u_max * free.u_max))
+            p.warnings.push_back(fmt::format(
+                "band {}'s model has a negative u^2 term (a1 = "
+                "{:.3g}): "
+                "imaginary frequencies at small q, the signature of "
+                "force "
+                "constants that break rotational invariance",
+                b, free.a[0]));
+        for (int s = 1; s <= 64; ++s)
+            if (model_derivative(mo.a, mo.u_max * s / 64.0) <= 0.0) {
+                p.warnings.push_back(
+                    fmt::format("band {}'s model is not monotonic "
+                                "within the window: "
+                                "reduce gamma_acoustic_radius",
+                                b));
+                break;
+            }
+        if (mo.misfit > 1e-2)
+            p.warnings.push_back(
+                fmt::format("band {}'s model misfits the nodes inside "
+                            "the window by "
+                            "{:.2g} (a band crossing?): reduce "
+                            "gamma_acoustic_radius",
+                            b, mo.misfit));
+        for (Index i = -m; i < m; ++i)
+            p.mask[b * n + ((p.gamma + i) % n + n) % n] = 0;
+        p.models.push_back(mo);
+    }
+    return p;
+}
+
+// Per band, N, g and (with want_re_g) Re G at the energies W, unscaled.
+void scan(const PhononGrid1D& grid, const Plan1D& p,
+          const Eigen::VectorXd& W, const PhononOptions& options,
+          bool want_re_g, BandArray& N, BandArray& g, BandArray& re)
+{
+    const BandGrid1D& bands = grid.bands;
+    SpectraOptions so;
+    so.num_threads = options.num_threads;
+    const BandSegmentMask mask = BandSegmentMask::row_major(
+        p.mask.data(), {bands.n_bands(), bands.n_nodes()});
+    if (want_re_g) {
+        const BandGreens s = band_greens(bands, W, so, &mask);
+        re = s.re_g;
+        g = -s.im_g / M_PI;
+        N = BandArray::Zero(re.rows(), re.cols());
+    }
+    else {
+        const BandDos s = band_dos(bands, W, so, &mask);
+        N = s.N;
+        g = s.dos;
+        re = BandArray::Zero(N.rows(), N.cols());
+    }
+    for (const AcousticModel1D& mo : p.models)
+        for (Index w = 0; w < W.size(); ++w) {
+            double n, gg, r;
+            model_integrals(mo, W[w], want_re_g, n, gg, r);
+            // both sides of Gamma
+            N(mo.band, w) += 2.0 * n;
+            g(mo.band, w) += 2.0 * gg;
+            re(mo.band, w) += 2.0 * r;
+        }
+}
+
+void check_grid(const PhononGrid1D& grid)
+{
+    const Index n = grid.bands.n_nodes(), nb = grid.bands.n_bands();
+    for (const auto* v : {&grid.eigenvectors, &grid.velocities})
+        if (*v && ((*v)->shape(0) != n || (*v)->shape(1) != nb ||
+                   (*v)->shape(2) != nb))
+            throw InvalidInput("the eigenvectors and velocity matrices "
+                               "must have shape "
+                               "(N, n_bands, n_bands)");
+}
+
+void fill_run(PhononRun1D& run, Plan1D& p, Index n_bands)
+{
+    for (Index b = 0; b < n_bands; ++b)
+        run.channels.push_back({b});
+    run.acoustic = p.models;
+    run.warnings = std::move(p.warnings);
+}
+
+// --- the projected paths ---------------------------------------------------
+
+// The model on the segment from node gamma + k to gamma + k + 1, in its
+// local x in [0, 1] (u - u_Gamma = (k + x) h): degree 8.
+void model_on_segment(const AcousticModel1D& mo, Index k, double h,
+                      double out[9])
+{
+    // y = (k + x) h, powers of y as polynomials in x
+    double y[9] = {double(k) * h, h}, pw[9] = {1.0};
+    int deg = 0;
+    for (int e = 0; e <= 8; ++e)
+        out[e] = 0.0;
+    for (int j = 1; j <= 8; ++j) {
+        double next[9] = {};
+        for (int e = 0; e <= deg; ++e) {
+            next[e] += pw[e] * y[0];
+            next[e + 1] += pw[e] * y[1];
+        }
+        ++deg;
+        std::copy(next, next + 9, pw);
+        if (j % 2 == 0)
+            for (int e = 0; e <= deg; ++e)
+                out[e] += mo.a[j / 2 - 1] * pw[e];
+    }
+}
+
+// The weights of one segment (local x in [0, 1], the band A(x) of degree
+// `degree`) at energy W: into nodes i0 and i1 = i0 + 1, per R.
+void add_segment(const double* A, int degree, double W,
+                 const std::vector<PhaseLine>& lines,
+                 const std::vector<C>& phase_i0, double h,
+                 bool want_re_g, lowdim::NodeWeights& nw, Index e,
+                 Index i0, Index i1, Index b)
+{
+    const phase_moments::Roots roots(A, degree, W);
+    for (std::size_t r = 0; r < lines.size(); ++r) {
+        phase_moments::Values d, v;
+        phase_moments::moments(roots, lines[r], 1, want_re_g, d, v);
+        const Index nb = nw.n_bands;
+        for (int part = 0; part < (want_re_g ? 2 : 1); ++part) {
+            const phase_moments::Values& m = part ? v : d;
+            C* w = nw.at(part, e, Index(r));
+            const C f = h * phase_i0[r];
+            w[i0 * nb + b] += f * (m[0] - m[1]);
+            w[i1 * nb + b] += f * m[1];
+        }
+    }
+}
+
+lowdim::Fill<1> weights_1d(const PhononGrid1D& grid, const Plan1D& p,
+                           const PhononOptions& options)
+{
+    return [&grid, &p,
+            &options](const Eigen::VectorXd& W,
+                      const std::vector<std::array<int, 1>>& Rs,
+                      lowdim::NodeWeights& nw) {
+        const BandGrid1D& bands = grid.bands;
+        const Index n = bands.n_nodes(), nb = bands.n_bands();
+        const double h = 1.0 / double(n);
+        const bool want_re_g = nw.has(1);
+        // per R: the phase along a segment, e^{2 pi i R h x}
+        std::vector<PhaseLine> lines;
+        for (const auto& R : Rs)
+            lines.emplace_back(0.0, 1.0, 2.0 * M_PI * R[0] * h);
+        // e^{2 pi i R u_i} per node and R
+        std::vector<std::vector<C>> node_phase(
+            n, std::vector<C>(Rs.size()));
+        for (Index i = 0; i < n; ++i)
+            for (std::size_t r = 0; r < Rs.size(); ++r)
+                node_phase[i][r] =
+                    std::polar(1.0, 2.0 * M_PI * Rs[r][0] *
+                                        (grid.offset + double(i) * h));
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)                             \
+    num_threads(lowdim::thread_count(options.num_threads))
+#endif
+        for (Index e = 0; e < W.size(); ++e) {
+            for (Index b = 0; b < nb; ++b)
+                for (Index i = 0; i < n; ++i) {
+                    if (!p.mask[b * n + i])
+                        continue;
+                    const Index j = (i + 1) % n;
+                    double A[4];
+                    segment_1d::hermite(bands.value(b, i),
+                                        bands.value(b, j),
+                                        h * bands.gradient(b, i),
+                                        h * bands.gradient(b, j), A);
+                    add_segment(A, 3, W[e], lines, node_phase[i], h,
+                                want_re_g, nw, e, i, j, b);
+                }
+            for (const AcousticModel1D& mo : p.models) {
+                for (Index k = -p.radius; k < p.radius; ++k) {
+                    const Index i = ((p.gamma + k) % n + n) % n,
+                                j = (i + 1) % n;
+                    if (W[e] == 0.0) {
+                        // the bottom of the branch: PV diverges
+                        if (want_re_g)
+                            for (std::size_t r = 0; r < Rs.size(); ++r)
+                                for (Index m : {i, j})
+                                    nw.at(1, e,
+                                          Index(r))[m * nb + mo.band] =
+                                        std::numeric_limits<
+                                            double>::quiet_NaN();
+                        continue;
+                    }
+                    double A[9];
+                    model_on_segment(mo, k, h, A);
+                    add_segment(A, 8, W[e], lines, node_phase[i], h,
+                                want_re_g, nw, e, i, j, mo.band);
+                }
+            }
+            // the acoustic bands at Gamma: the node's value extrapolated
+            // from +-1 and +-2 (an even function: (4 f1 - f2) / 3, f_k
+            // the mean of the nodes +-k)
+            if (p.gamma < 0)
+                continue;
+            auto at = [&](Index k) {
+                return ((p.gamma + k) % n + n) % n;
+            };
+            for (int part = 0; part < (want_re_g ? 2 : 1); ++part)
+                for (std::size_t r = 0; r < Rs.size(); ++r) {
+                    C* w = nw.at(part, e, Index(r));
+                    for (Index b : p.acoustic) {
+                        const C w0 = w[p.gamma * nb + b];
+                        w[p.gamma * nb + b] = 0.0;
+                        if (n >= 5) {
+                            for (Index k : {Index(1), Index(-1)})
+                                w[at(k) * nb + b] += 2.0 / 3.0 * w0;
+                            for (Index k : {Index(2), Index(-2)})
+                                w[at(k) * nb + b] -= 1.0 / 6.0 * w0;
+                        }
+                        else
+                            for (Index k : {Index(1), Index(-1)})
+                                w[at(k) * nb + b] += 0.5 * w0;
+                    }
+                }
+        }
+    };
+}
+
+lowdim::Stacked stacked_eigenvectors(const PhononGrid1D& grid)
+{
+    if (!grid.eigenvectors)
+        throw InvalidInput(
+            "projected quantities need the eigenvectors");
+    const Index n = grid.bands.n_bands(),
+                n_nodes = grid.bands.n_nodes();
+    const auto& U = *grid.eigenvectors;
+    lowdim::Stacked out(n, n * n_nodes);
+    for (Index m = 0; m < n_nodes; ++m)
+        for (Index b = 0; b < n; ++b)
+            for (Index a = 0; a < n; ++a)
+                out(a, m * n + b) = U(m, a, b);
+    return out;
+}
+
+} // namespace
+
+std::string PhononRun1D::summary() const
+{
+    std::string s = fmt::format("One-dimensional grid, {} bands\n",
+                                channels.size());
+    if (acoustic.empty())
+        s += "  no acoustic model at Gamma\n";
+    for (const AcousticModel1D& mo : acoustic)
+        s += fmt::format(
+            "  acoustic band {}{}: W(u) = {:.6g} u^2 + {:.6g} u^4 + "
+            "{:.6g} u^6 "
+            "+ {:.6g} u^8 for |u| <= {:.4g} (misfit {:.2g})\n",
+            mo.band, mo.flexural ? " (flexural)" : "", mo.a[0], mo.a[1],
+            mo.a[2], mo.a[3], mo.u_max, mo.misfit);
+    for (const std::string& w : warnings)
+        s += "warning: " + w + "\n";
+    return s;
+}
+
+PhononDos1D phonon_dos(const PhononGrid1D& grid,
+                       const Eigen::Ref<const Eigen::VectorXd>& omega,
+                       const PhononOptions& options)
+{
+    check_grid(grid);
+    Plan1D p = plan(grid, options);
+    const Eigen::VectorXd W = omega.cwiseProduct(omega.cwiseAbs());
+    PhononDos1D out;
+    out.omega = omega;
+    BandArray re;
+    scan(grid, p, W, options, false, out.N, out.dos, re);
+    // g(omega) = 2 |omega| g_W(omega^2)
+    for (Index w = 0; w < omega.size(); ++w)
+        out.dos.col(w) *= 2.0 * std::abs(omega[w]);
+    out.N *= options.volume_prefactor;
+    out.dos *= options.volume_prefactor;
+    fill_run(out, p, grid.bands.n_bands());
+    return out;
+}
+
+PhononGreens1D phonon_greens(const PhononGrid1D& grid,
+                             const Eigen::Ref<const Eigen::VectorXd>& W,
+                             const PhononOptions& options)
+{
+    check_grid(grid);
+    Plan1D p = plan(grid, options);
+    PhononGreens1D out;
+    out.W = W;
+    BandArray N, g;
+    scan(grid, p, out.W, options, true, N, g, out.re_g);
+    out.re_g *= options.volume_prefactor;
+    out.im_g = -M_PI * options.volume_prefactor * g;
+    fill_run(out, p, grid.bands.n_bands());
+    return out;
+}
+
+PhononPdos1D phonon_pdos(const PhononGrid1D& grid,
+                         const Eigen::Ref<const Eigen::VectorXd>& omega,
+                         const PhononOptions& options)
+{
+    check_grid(grid);
+    const lowdim::Stacked U = stacked_eigenvectors(grid);
+    Plan1D p = plan(grid, options);
+    PhononPdos1D out;
+    out.omega = omega;
+    out.pdos = lowdim::pdos<1>(U, grid.bands.n_nodes(), omega, options,
+                               weights_1d(grid, p, options));
+    fill_run(out, p, grid.bands.n_bands());
+    return out;
+}
+
+PhononGreensMatrix1D phonon_greens_matrix(
+    const PhononGrid1D& grid,
+    const Eigen::Ref<const Eigen::VectorXd>& W, int supercell,
+    const PhononOptions& options)
+{
+    check_grid(grid);
+    const lowdim::Stacked U = stacked_eigenvectors(grid);
+    Plan1D p = plan(grid, options);
+    lowdim::check_supercell<1>({supercell}, {grid.bands.n_nodes()},
+                               p.warnings);
+    const auto Rs = lowdim::half_differences<1>({supercell});
+    std::vector<std::vector<Eigen::MatrixXcd>> per_R[2];
+    lowdim::greens_per_R<1>(U, grid.bands.n_nodes(), W, Rs, options,
+                            weights_1d(grid, p, options), per_R);
+    PhononGreensMatrix1D out;
+    out.W = W;
+    out.supercell = supercell;
+    lowdim::supercell_matrices<1>({supercell}, Rs, per_R,
+                                  grid.bands.n_bands(), W.size(),
+                                  out.gamma_pv, out.gamma_delta);
+    fill_run(out, p, grid.bands.n_bands());
+    return out;
+}
+
+PhononDeltaWeights1D phonon_delta_weights(
+    const PhononGrid1D& grid,
+    const Eigen::Ref<const Eigen::VectorXd>& W,
+    const PhononOptions& options)
+{
+    check_grid(grid);
+    const lowdim::Stacked U = stacked_eigenvectors(grid);
+    Plan1D p = plan(grid, options);
+    PhononDeltaWeights1D out;
+    lowdim::delta_weights<1>(U, grid.bands.n_nodes(), W, options,
+                             weights_1d(grid, p, options), out);
+    fill_run(out, p, grid.bands.n_bands());
+    return out;
+}
+
+} // namespace tres_serols

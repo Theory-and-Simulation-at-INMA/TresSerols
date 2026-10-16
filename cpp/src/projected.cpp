@@ -1,0 +1,810 @@
+// Projected quantities of the phonon bands (phonon_pdos,
+// phonon_greens_matrix): every channel's weights are gathered at the grid
+// nodes as band-space matrices (banded: the bands' own diagonal, the
+// touching pairs' adjacent entries and the acoustic block's 3x3), rotated
+// from the blocks' frames into each node's eigenvectors, and contracted
+//   Gamma(R, E) = sum_m e^{2 pi i q_m.R} U_m Wt_m(R, E) U_m^H.
+#include "tres_serols/phonons.hpp"
+
+#include "band_integrals.hpp"
+#include "block3_quadrature.hpp"
+#include "blocks.hpp"
+#include "gamma.hpp"
+#include "pair_quadrature.hpp"
+#include "phonon_setup.hpp"
+#include "tres_serols/errors.hpp"
+
+#include <Eigen/Dense>
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <functional>
+#include <set>
+#include <vector>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+namespace tres_serols
+{
+
+Eigen::MatrixXcd PhononGreensMatrix::greens(Index w) const
+{
+    return gamma_pv[w] -
+           std::complex<double>(0.0, M_PI) * gamma_delta[w];
+}
+
+namespace
+{
+
+using Cx = std::complex<double>;
+
+int thread_count(int requested)
+{
+#ifdef _OPENMP
+    return requested > 0 ? requested : omp_get_max_threads();
+#else
+    (void)requested;
+    return 1;
+#endif
+}
+
+// The band-space weights at the nodes for a chunk of energies, per R:
+// banded slots (the diagonal, the entries next to it, and (0, 2), (2, 0)
+// of the acoustic block), part 0 the delta part, part 1 the PV part.
+class NodeWeights
+{
+public:
+    NodeWeights(Index n_R, Index n_nodes, Index n_bands, Index n_e,
+                bool want_re_g)
+        : n_R_(n_R), n_nodes_(n_nodes), n_b_(n_bands), n_e_(n_e)
+    {
+        const std::size_t size = n_R * n_nodes * slots() * n_e;
+        data_[0].assign(size, 0.0);
+        if (want_re_g)
+            data_[1].assign(size, 0.0);
+    }
+
+    Index slots() const
+    {
+        return 3 * n_b_;
+    }
+    Index n_e() const
+    {
+        return n_e_;
+    }
+    bool has(int part) const
+    {
+        return !data_[part].empty();
+    }
+
+    // the slot of band-space entry (i, j)
+    Index slot(Index i, Index j) const
+    {
+        if (i == j)
+            return i;
+        if (j == i + 1)
+            return n_b_ + i;
+        if (i == j + 1)
+            return 2 * n_b_ - 1 + j;
+        if (i == 0 && j == 2)
+            return 3 * n_b_ - 2;
+        if (i == 2 && j == 0)
+            return 3 * n_b_ - 1;
+        throw std::logic_error("NodeWeights: entry outside the band");
+    }
+    // the band-space entry (i, j) of a slot (the inverse of `slot`)
+    std::array<Index, 2> entry(Index s) const
+    {
+        if (s < n_b_)
+            return {s, s};
+        if (s < 2 * n_b_ - 1)
+            return {s - n_b_, s - n_b_ + 1};
+        if (s < 3 * n_b_ - 2)
+            return {s - (2 * n_b_ - 1) + 1, s - (2 * n_b_ - 1)};
+        return s == 3 * n_b_ - 2 ? std::array<Index, 2>{0, 2}
+                                 : std::array<Index, 2>{2, 0};
+    }
+
+    Cx* at(int part, Index r, Index node, Index slot)
+    {
+        return data_[part].data() +
+               ((r * n_nodes_ + node) * slots() + slot) * n_e_;
+    }
+    const Cx* at(int part, Index r, Index node, Index slot) const
+    {
+        return data_[part].data() +
+               ((r * n_nodes_ + node) * slots() + slot) * n_e_;
+    }
+
+    // Adds the M x M block X (per R and energy, X[(r n_e + w) M^2 + M i +
+    // j]) at bands b0 .. b0 + M - 1 of a node.
+    template<int M>
+    void add_block(int part, Index node, Index b0, const Cx* X)
+    {
+        for (Index r = 0; r < n_R_; ++r)
+            for (int i = 0; i < M; ++i)
+                for (int j = 0; j < M; ++j) {
+                    Cx* dst = at(part, r, node, slot(b0 + i, b0 + j));
+                    for (Index w = 0; w < n_e_; ++w)
+                        dst[w] += X[(r * n_e_ + w) * M * M + M * i + j];
+                }
+    }
+
+private:
+    Index n_R_, n_nodes_, n_b_, n_e_;
+    std::vector<Cx> data_[2];
+};
+
+std::vector<std::array<double, 3>> phases_of(
+    const std::vector<std::array<int, 3>>& Rs, const GridShape& shape)
+{
+    std::vector<std::array<double, 3>> theta;
+    for (const auto& R : Rs)
+        theta.push_back({2.0 * M_PI * R[0] / double(shape[0]),
+                         2.0 * M_PI * R[1] / double(shape[1]),
+                         2.0 * M_PI * R[2] / double(shape[2])});
+    return theta;
+}
+
+// Q C Q^H per R and energy for the corner moments C of a block, into X.
+template<int M>
+void rotate(const blocks::Small<M>& Q, Index n_R, Index n_e,
+            const std::function<blocks::Small<M>(Index, Index)>& C,
+            std::vector<Cx>& X)
+{
+    X.resize(n_R * n_e * M * M);
+    for (Index r = 0; r < n_R; ++r)
+        for (Index w = 0; w < n_e; ++w) {
+            const blocks::Small<M> Y = Q * C(r, w) * Q.adjoint();
+            for (int i = 0; i < M; ++i)
+                for (int j = 0; j < M; ++j)
+                    X[(r * n_e + w) * M * M + M * i + j] = Y(i, j);
+        }
+}
+
+// The cubes of `wanted` (flat indices) by colour class.
+std::vector<std::vector<Index>> coloured(
+    const GridShape& shape, const std::vector<Index>& wanted)
+{
+    std::vector<std::uint8_t> in(shape.n_cubes(), 0);
+    for (Index p : wanted)
+        in[p] = 1;
+    std::vector<std::vector<Index>> out;
+    for (const auto& cls : colour_classes(shape)) {
+        std::vector<Index> c;
+        for (Index p : cls)
+            if (in[p])
+                c.push_back(p);
+        if (!c.empty())
+            out.push_back(std::move(c));
+    }
+    return out;
+}
+
+struct Context
+{
+    const detail::PhononSetup& setup;
+    const PhononGrid& grid;
+    const PhononOptions& options;
+    std::vector<std::array<int, 3>> Rs;
+    std::vector<std::array<double, 3>> theta;
+    bool want_re_g;
+};
+
+// --- the channels' weights ----------------------------------------------
+
+void add_single_bands(const Context& ctx, const Eigen::VectorXd& E,
+                      NodeWeights& nw)
+{
+    const BandGrid& bands = *ctx.setup.bands;
+    const GridShape& shape = bands.shape();
+    const Index n_bands = bands.n_bands(), n_nodes = shape.n_nodes();
+    const BandCubeMask single = BandCubeMask::row_major(
+        ctx.setup.run.plan.single_cubes.data(),
+        {n_bands, shape[0], shape[1], shape[2]});
+    SpectraOptions so;
+    so.max_depth = ctx.options.max_depth;
+    so.volume_prefactor = ctx.options.volume_prefactor;
+    so.num_threads = ctx.options.num_threads;
+    const std::vector<BandNodePhaseWeights> w = band_node_phase_weights(
+        bands, E, ctx.Rs, so, &single, ctx.want_re_g);
+    for (std::size_t r = 0; r < ctx.Rs.size(); ++r)
+        for (int part = 0; part < 2; ++part) {
+            if (!nw.has(part))
+                continue;
+            const Eigen::MatrixXcd& src = part ? w[r].pv : w[r].delta;
+            for (Index b = 0; b < n_bands; ++b)
+                for (Index m = 0; m < n_nodes; ++m) {
+                    Cx* dst = nw.at(part, r, m, b);
+                    for (Index e = 0; e < nw.n_e(); ++e)
+                        dst[e] += src(b * n_nodes + m, e);
+                }
+        }
+}
+
+// A block's corner moments (per cube, from `scan`) rotated into its nodes'
+// eigenvectors: the cube's frame is the one closest to the block's
+// eigenvectors at its first corner, corner c's to its own (Q_c).
+template<int M, class Scan, class Moments>
+void add_block_cubes(const Context& ctx, Index b0,
+                     const std::vector<Index>& cubes, NodeWeights& nw,
+                     Scan&& scan, Moments&& moments)
+{
+    const GridShape& shape = ctx.grid.bands.shape();
+    const blocks::BlockSource<M> block(*ctx.setup.block_in, b0);
+    const Index n_R = ctx.Rs.size(), n_e = nw.n_e();
+    const double scale =
+        shape.cube_volume() * ctx.options.volume_prefactor;
+    for (const std::vector<Index>& cls : coloured(shape, cubes)) {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)                             \
+    num_threads(thread_count(ctx.options.num_threads))
+#endif
+        for (Index idx = 0; idx < Index(cls.size()); ++idx) {
+            const Index p = cls[idx];
+            const auto [i, j, k] = shape.unflat(p);
+            std::vector<Cx> pv, delta, X;
+            scan(p, pv, delta);
+            const blocks::Vectors<M> T = block.vectors(i, j, k);
+            for (int c = 0; c < 8; ++c) {
+                const Index ni = i + (c >> 2), nj = j + ((c >> 1) & 1),
+                            nk = k + (c & 1);
+                const blocks::Small<M> Q =
+                    blocks::closest_frame<M>(block.vectors(ni, nj, nk),
+                                             block.values(ni, nj, nk),
+                                             T)
+                        .Q;
+                const Index node = shape.flat(ni, nj, nk);
+                for (int part = 0; part < 2; ++part) {
+                    if (!nw.has(part))
+                        continue;
+                    const std::vector<Cx>& src = part ? pv : delta;
+                    rotate<M>(
+                        Q, n_R, n_e,
+                        [&](Index r, Index w) {
+                            return blocks::Small<M>(
+                                scale * moments(src, r, c, w, n_e));
+                        },
+                        X);
+                    nw.add_block<M>(part, node, b0, X.data());
+                }
+            }
+        }
+    }
+}
+
+void add_pairs(const Context& ctx, const Eigen::VectorXd& E,
+               NodeWeights& nw)
+{
+    const GridShape& shape = ctx.grid.bands.shape();
+    const std::vector<double> e(E.data(), E.data() + E.size());
+    const Index n_R = ctx.Rs.size();
+    for (const auto& [pair, pp] : ctx.setup.pair_patches) {
+        const GridMask& mask = ctx.setup.run.plan.pair_cubes.at(pair);
+        std::vector<Index> cubes;
+        for (Index p = 0; p < shape.n_cubes(); ++p)
+            if (mask[p])
+                cubes.push_back(p);
+        auto scan = [&, &pp = pp](Index p, std::vector<Cx>& pv,
+                                  std::vector<Cx>& delta) {
+            const PairPatch patch{pp.S[p].data(),
+                                  {pp.v[p][0].data(), pp.v[p][1].data(),
+                                   pp.v[p][2].data()}};
+            const auto leaves = build_pair_leaf_decomposition(
+                patch, ctx.options.pair_max_depth);
+            pv.assign(n_R * 8 * 4 * e.size(), 0.0);
+            delta.assign(pv.size(), 0.0);
+            pair_cube_scan_phase_corners(patch, leaves, e, ctx.theta,
+                                         pv, delta, ctx.want_re_g);
+        };
+        // C_c = m0 1 + (m . sigma) / 2
+        auto moments = [](const std::vector<Cx>& s, Index r, int c,
+                          Index w, Index n_e) {
+            auto m = [&](int k) {
+                return s[((r * 8 + c) * 4 + k) * n_e + w];
+            };
+            const Cx i1(0.0, 1.0);
+            blocks::Small<2> C;
+            C << m(0) + 0.5 * m(3), 0.5 * (m(1) - i1 * m(2)),
+                0.5 * (m(1) + i1 * m(2)), m(0) - 0.5 * m(3);
+            return C;
+        };
+        add_block_cubes<2>(ctx, pair[0], cubes, nw, scan, moments);
+    }
+}
+
+void add_acoustic_patches(const Context& ctx, const Eigen::VectorXd& E,
+                          NodeWeights& nw)
+{
+    const detail::PhononSetup& s = ctx.setup;
+    const GridShape& shape = ctx.grid.bands.shape();
+    const std::vector<double> e(E.data(), E.data() + E.size());
+    const Index n_R = ctx.Rs.size();
+    std::vector<Index> cubes;
+    std::vector<Index> list_of(shape.n_cubes(), -1);
+    for (std::size_t c = 0; c < s.acoustic_list.size(); ++c) {
+        const auto& q = s.acoustic_list[c];
+        const Index p = shape.flat(q[0], q[1], q[2]);
+        if ((*s.run.plan.acoustic_cubes)[p]) {
+            cubes.push_back(p);
+            list_of[p] = c;
+        }
+    }
+    auto scan = [&](Index p, std::vector<Cx>& pv,
+                    std::vector<Cx>& delta) {
+        Block3Patch patch;
+        for (int k = 0; k < BLOCK3_COMPONENTS; ++k)
+            patch.H[k] = s.acoustic.coeffs[list_of[p]][k].data();
+        const auto leaves = build_block3_leaf_decomposition(
+            patch, ctx.options.acoustic_max_depth);
+        pv.assign(n_R * 8 * 9 * e.size(), 0.0);
+        delta.assign(pv.size(), 0.0);
+        block3_cube_scan_phase_corners(patch, leaves, e, ctx.theta, pv,
+                                       delta, ctx.want_re_g);
+    };
+    auto moments = [](const std::vector<Cx>& src, Index r, int c,
+                      Index w, Index n_e) {
+        blocks::Small<3> C;
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                C(i, j) = src[((r * 8 + c) * 9 + 3 * i + j) * n_e + w];
+        return C;
+    };
+    add_block_cubes<3>(ctx, gamma::FIRST_BAND, cubes, nw, scan,
+                       moments);
+}
+
+// The model's box: its node weights are in the frame at Gamma (closest
+// frames Q_m) and carry the whole phase e^{2 pi i q.R} (the node phase at
+// Gamma is 1), so the contraction's node phase is taken out here.
+void add_gamma_model(const Context& ctx, const Eigen::VectorXd& E,
+                     NodeWeights& nw)
+{
+    const detail::PhononSetup& s = ctx.setup;
+    const GridShape& shape = ctx.grid.bands.shape();
+    const Index n_R = ctx.Rs.size(), n_e = nw.n_e();
+    const gamma::ModelNodeWeights mw = gamma::model_node_weights(
+        *s.model, shape, E, ctx.theta, 4, ctx.options.volume_prefactor,
+        gamma::BOX, 24, ctx.options.num_threads, ctx.want_re_g);
+    const blocks::BlockSource<3> block(*s.block_in, gamma::FIRST_BAND);
+    const auto& g = *s.gamma_node;
+    const blocks::Vectors<3> T0 = block.vectors(g[0], g[1], g[2]);
+    const Index n_box = mw.nodes.size();
+    std::vector<Cx> X;
+    for (Index m = 0; m < n_box; ++m) {
+        const Index i = g[0] + mw.nodes[m][0],
+                    j = g[1] + mw.nodes[m][1],
+                    k = g[2] + mw.nodes[m][2];
+        const blocks::Small<3> Q =
+            blocks::closest_frame<3>(block.vectors(i, j, k),
+                                     block.values(i, j, k), T0)
+                .Q;
+        const Index node = shape.flat(i, j, k);
+        std::vector<Cx> back(n_R);
+        for (Index r = 0; r < n_R; ++r) {
+            double q_R = 0.0;
+            const Index idx[3] = {i, j, k};
+            for (int a = 0; a < 3; ++a)
+                q_R += (double(idx[a]) / double(shape[a]) +
+                        ctx.grid.offset[a]) *
+                       ctx.Rs[r][a];
+            back[r] = std::polar(1.0, -2.0 * M_PI * q_R);
+        }
+        for (int part = 0; part < 2; ++part) {
+            if (!nw.has(part))
+                continue;
+            const std::vector<Cx>& src = part ? mw.pv : mw.delta;
+            rotate<3>(
+                Q, n_R, n_e,
+                [&](Index r, Index w) {
+                    blocks::Small<3> C;
+                    for (int a = 0; a < 3; ++a)
+                        for (int b = 0; b < 3; ++b)
+                            C(a, b) =
+                                src[((r * n_box + m) * 9 + 3 * a + b) *
+                                        n_e +
+                                    w];
+                    return blocks::Small<3>(back[r] * C);
+                },
+                X);
+            nw.add_block<3>(part, node, gamma::FIRST_BAND, X.data());
+        }
+    }
+}
+
+// --- the contraction ------------------------------------------------------
+
+// The eigenvectors at the nodes side by side: column m n + b is U_m[:, b].
+Eigen::MatrixXcd stacked_eigenvectors(const PhononGrid& grid)
+{
+    const GridShape& shape = grid.bands.shape();
+    const Index n = grid.bands.n_bands(), n_nodes = shape.n_nodes();
+    const auto& U = *grid.eigenvectors;
+    Eigen::MatrixXcd out(n, n * n_nodes);
+    for (Index m = 0; m < n_nodes; ++m) {
+        const auto [i, j, k] = shape.unflat(m);
+        for (Index b = 0; b < n; ++b)
+            for (Index a = 0; a < n; ++a)
+                out(a, m * n + b) = U(i, j, k, a, b);
+    }
+    return out;
+}
+
+// e^{2 pi i q_m.R} per node
+std::vector<Cx> node_phases(const PhononGrid& grid,
+                            const std::array<int, 3>& R)
+{
+    const GridShape& shape = grid.bands.shape();
+    std::vector<Cx> out(shape.n_nodes());
+    for (Index m = 0; m < shape.n_nodes(); ++m) {
+        const auto idx = shape.unflat(m);
+        double q_R = 0.0;
+        for (int a = 0; a < 3; ++a)
+            q_R +=
+                (double(idx[a]) / double(shape[a]) + grid.offset[a]) *
+                R[a];
+        out[m] = std::polar(1.0, 2.0 * M_PI * q_R);
+    }
+    return out;
+}
+
+// Column b of U_m Wt_m (Wt banded) at energy w, times `phase`, into y.
+void times_weights(const Eigen::MatrixXcd& U, Index m, Index n,
+                   const NodeWeights& nw, int part, Index r, Index w,
+                   Cx phase, Cx* y /* n x n column-major */)
+{
+    auto u = [&](Index a, Index b) { return U(a, m * n + b); };
+    auto wt = [&](Index i, Index j) {
+        return nw.at(part, r, m, nw.slot(i, j))[w];
+    };
+    for (Index b = 0; b < n; ++b) {
+        Cx c0 = phase * wt(b, b), cm = 0.0, cp = 0.0, cx = 0.0;
+        if (b > 0)
+            cm = phase * wt(b - 1, b);
+        if (b + 1 < n)
+            cp = phase * wt(b + 1, b);
+        Index bx = -1; // the acoustic block's (0, 2) and (2, 0)
+        if (n >= 3 && b == 2) {
+            bx = 0;
+            cx = phase * wt(0, 2);
+        }
+        else if (n >= 3 && b == 0) {
+            bx = 2;
+            cx = phase * wt(2, 0);
+        }
+        for (Index a = 0; a < n; ++a) {
+            Cx v = u(a, b) * c0;
+            if (b > 0)
+                v += u(a, b - 1) * cm;
+            if (b + 1 < n)
+                v += u(a, b + 1) * cp;
+            if (bx >= 0)
+                v += u(a, bx) * cx;
+            y[b * n + a] = v;
+        }
+    }
+}
+
+// Gamma(R_r, E_w) for the chunk, full matrices: out[part][r][w0 + w]
+void contract_full(const PhononGrid& grid, const Eigen::MatrixXcd& U,
+                   const std::vector<std::array<int, 3>>& Rs,
+                   const NodeWeights& nw, Index w0,
+                   std::vector<std::vector<Eigen::MatrixXcd>>* out,
+                   int num_threads)
+{
+    const Index n = grid.bands.n_bands(),
+                n_nodes = grid.bands.shape().n_nodes(), n_e = nw.n_e();
+    // energies per GEMM: Y (n bw x n n_nodes) of about 64 MB
+    const Index bw = std::clamp<Index>(
+        Index((64 << 20) / (16 * n * n * n_nodes)), 1, n_e);
+    for (std::size_t r = 0; r < Rs.size(); ++r) {
+        const std::vector<Cx> ph = node_phases(grid, Rs[r]);
+        for (int part = 0; part < 2; ++part) {
+            if (!nw.has(part))
+                continue;
+            for (Index e0 = 0; e0 < n_e; e0 += bw) {
+                const Index nb = std::min(bw, n_e - e0);
+                Eigen::MatrixXcd Y(n * nb, n * n_nodes);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(num_threads)
+#endif
+                for (Index m = 0; m < n_nodes; ++m) {
+                    std::vector<Cx> y(n * n);
+                    for (Index w = 0; w < nb; ++w) {
+                        times_weights(U, m, n, nw, part, r, e0 + w,
+                                      ph[m], y.data());
+                        for (Index b = 0; b < n; ++b)
+                            for (Index a = 0; a < n; ++a)
+                                Y(w * n + a, m * n + b) = y[b * n + a];
+                    }
+                }
+                const Eigen::MatrixXcd G = Y * U.adjoint();
+                for (Index w = 0; w < nb; ++w)
+                    out[part][r][w0 + e0 + w] = G.middleRows(w * n, n);
+            }
+        }
+    }
+}
+
+// The diagonal of Gamma(0, E_w), delta part, for the chunk: (n, n_e)
+void contract_diagonal(const PhononGrid& grid,
+                       const Eigen::MatrixXcd& U, const NodeWeights& nw,
+                       Index w0, Eigen::MatrixXd& pdos, int num_threads)
+{
+    const Index n = grid.bands.n_bands(),
+                n_nodes = grid.bands.shape().n_nodes(), n_e = nw.n_e();
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(num_threads)
+#endif
+    for (Index w = 0; w < n_e; ++w) {
+        std::vector<Cx> y(n * n);
+        Eigen::VectorXd d = Eigen::VectorXd::Zero(n);
+        for (Index m = 0; m < n_nodes; ++m) {
+            times_weights(U, m, n, nw, 0, 0, w, 1.0, y.data());
+            for (Index b = 0; b < n; ++b)
+                for (Index a = 0; a < n; ++a)
+                    d[a] += (y[b * n + a] * std::conj(U(a, m * n + b)))
+                                .real();
+        }
+        pdos.col(w0 + w) = d;
+    }
+}
+
+// --- the driver -------------------------------------------------------------
+
+std::vector<Channel> channels_of(const detail::PhononSetup& s,
+                                 Index n_bands)
+{
+    std::vector<Channel> out;
+    for (Index b = 0; b < n_bands; ++b)
+        out.push_back({b});
+    for (const auto& [pair, pp] : s.pair_patches)
+        out.push_back({pair[0], pair[1]});
+    if (s.gamma_node)
+        out.push_back({0, 1, 2});
+    std::sort(out.begin(), out.end(),
+              [](const Channel& a, const Channel& b) {
+                  return std::make_pair(a.front(), a.size()) <
+                         std::make_pair(b.front(), b.size());
+              });
+    return out;
+}
+
+// The weights of every channel for the energies, chunked, each chunk
+// contracted by `contract(nw, w0)`.
+template<class Contract>
+void projected(const Context& ctx, const Eigen::VectorXd& energies,
+               Contract&& contract)
+{
+    const GridShape& shape = ctx.grid.bands.shape();
+    const Index n_bands = ctx.grid.bands.n_bands();
+    const Index n_R = ctx.Rs.size(), n_e = energies.size();
+    // node weights, the per-band engine's own and the model's, per energy
+    const double per_energy = 16.0 * (ctx.want_re_g ? 2 : 1) * n_R *
+                              shape.n_nodes() * (4 * n_bands);
+    const Index chunk = std::clamp<Index>(
+        Index(ctx.options.projected_memory_mb * (1 << 20) / per_energy),
+        1, std::max<Index>(n_e, 1));
+    for (Index w0 = 0; w0 < n_e; w0 += chunk) {
+        const Index nc = std::min(chunk, n_e - w0);
+        const Eigen::VectorXd E = energies.segment(w0, nc);
+        NodeWeights nw(n_R, shape.n_nodes(), n_bands, nc,
+                       ctx.want_re_g);
+        add_single_bands(ctx, E, nw);
+        add_pairs(ctx, E, nw);
+        if (ctx.setup.gamma_node) {
+            add_acoustic_patches(ctx, E, nw);
+            add_gamma_model(ctx, E, nw);
+        }
+        contract(nw, w0);
+    }
+}
+
+void check_projected_input(const PhononGrid& grid)
+{
+    if (!grid.eigenvectors)
+        throw InvalidInput(
+            "projected quantities need the eigenvectors");
+}
+
+} // namespace
+
+PhononPdos phonon_pdos(const PhononGrid& grid,
+                       const Eigen::Ref<const Eigen::VectorXd>& omega,
+                       const PhononOptions& options)
+{
+    check_projected_input(grid);
+    detail::PhononSetup setup = detail::phonon_setup(grid, options);
+    const Index n = grid.bands.n_bands();
+    // W = omega^2 (-omega^2 for imaginary modes, as negative frequencies)
+    const Eigen::VectorXd W = omega.cwiseProduct(omega.cwiseAbs());
+    const std::vector<std::array<int, 3>> R0(1, {0, 0, 0});
+    const Context ctx{
+        setup, grid, options, R0, phases_of(R0, grid.bands.shape()),
+        false};
+    const Eigen::MatrixXcd U = stacked_eigenvectors(grid);
+    Eigen::MatrixXd pdos(n, W.size());
+    projected(ctx, W, [&](const NodeWeights& nw, Index w0) {
+        contract_diagonal(grid, U, nw, w0, pdos,
+                          thread_count(options.num_threads));
+    });
+    // g(omega) = g_W(W) |dW/domega| = 2 |omega| g_W(omega^2)
+    for (Index e = 0; e < omega.size(); ++e)
+        pdos.col(e) *= 2.0 * std::abs(omega[e]);
+    PhononPdos out{std::move(setup.run), omega, std::move(pdos)};
+    out.channels = channels_of(setup, n);
+    return out;
+}
+
+PhononGreensMatrix phonon_greens_matrix(
+    const PhononGrid& grid, const Eigen::Ref<const Eigen::VectorXd>& W,
+    const std::array<int, 3>& supercell, const PhononOptions& options)
+{
+    check_projected_input(grid);
+    for (int a = 0; a < 3; ++a)
+        if (supercell[a] < 1)
+            throw InvalidInput("the supercell's sizes must be >= 1");
+    detail::PhononSetup setup = detail::phonon_setup(grid, options);
+    const GridShape& shape = grid.bands.shape();
+    const Index n = grid.bands.n_bands(), n_e = W.size();
+    for (int a = 0; a < 3; ++a)
+        if (4 * (supercell[a] - 1) > shape[a])
+            detail::add_warning(
+                setup.run,
+                fmt::format(
+                    "the supercell spans {} cells along axis {} on a "
+                    "grid "
+                    "of {}: lattice vectors beyond N/4 = {:.3g} are "
+                    "resolved poorly, and beyond N/2 they alias",
+                    supercell[a], a, shape[a], shape[a] / 4.0));
+
+    // the lattice vectors between the supercell's cells, half of them
+    // (Gamma(-R) = Gamma(R)^H)
+    std::vector<std::array<int, 3>> Rs;
+    auto key = [&](const std::array<int, 3>& d) {
+        return ((d[0] + supercell[0] - 1) * (2 * supercell[1] - 1) +
+                d[1] + supercell[1] - 1) *
+                   (2 * supercell[2] - 1) +
+               d[2] + supercell[2] - 1;
+    };
+    std::vector<int> index_of((2 * supercell[0] - 1) *
+                                  (2 * supercell[1] - 1) *
+                                  (2 * supercell[2] - 1),
+                              -1);
+    for (int a = 1 - supercell[0]; a < supercell[0]; ++a)
+        for (int b = 1 - supercell[1]; b < supercell[1]; ++b)
+            for (int c = 1 - supercell[2]; c < supercell[2]; ++c) {
+                const std::array<int, 3> d{a, b, c};
+                if (d >= std::array<int, 3>{0, 0, 0}) {
+                    index_of[key(d)] = static_cast<int>(Rs.size());
+                    Rs.push_back(d);
+                }
+            }
+    const Context ctx{setup, grid, options, Rs, phases_of(Rs, shape),
+                      true};
+    const Eigen::MatrixXcd U = stacked_eigenvectors(grid);
+    std::vector<std::vector<Eigen::MatrixXcd>> per_R[2];
+    for (auto& p : per_R)
+        p.assign(Rs.size(), std::vector<Eigen::MatrixXcd>(n_e));
+    projected(ctx, W, [&](const NodeWeights& nw, Index w0) {
+        contract_full(grid, U, Rs, nw, w0, per_R,
+                      thread_count(options.num_threads));
+    });
+    // Gamma(0) is Hermitian up to rounding in the weights: made exactly so
+    const int r0 = index_of[key({0, 0, 0})];
+    for (auto& p : per_R)
+        for (Eigen::MatrixXcd& G : p[r0])
+            G = 0.5 * (G + G.adjoint()).eval();
+
+    // the supercell's matrices: block (c, c') = Gamma(R_c - R_c')
+    std::vector<std::array<int, 3>> cells;
+    for (int a = 0; a < supercell[0]; ++a)
+        for (int b = 0; b < supercell[1]; ++b)
+            for (int c = 0; c < supercell[2]; ++c)
+                cells.push_back({a, b, c});
+    const Index n_cells = cells.size(), dim = n * n_cells;
+    PhononGreensMatrix out{std::move(setup.run), W, supercell, {}, {}};
+    out.channels = channels_of(setup, n);
+    for (int part = 0; part < 2; ++part) {
+        auto& dst = part ? out.gamma_pv : out.gamma_delta;
+        dst.assign(n_e, Eigen::MatrixXcd(dim, dim));
+        for (Index c = 0; c < n_cells; ++c)
+            for (Index c2 = 0; c2 < n_cells; ++c2) {
+                std::array<int, 3> d;
+                for (int a = 0; a < 3; ++a)
+                    d[a] = cells[c][a] - cells[c2][a];
+                const int r = index_of[key(d)];
+                const std::array<int, 3> md{-d[0], -d[1], -d[2]};
+                const int rm = r >= 0 ? r : index_of[key(md)];
+                for (Index w = 0; w < n_e; ++w) {
+                    auto block = dst[w].block(c * n, c2 * n, n, n);
+                    if (r >= 0)
+                        block = per_R[part][r][w];
+                    else
+                        block = per_R[part][rm][w].adjoint();
+                }
+            }
+    }
+    return out;
+}
+
+PhononDeltaWeights phonon_delta_weights(
+    const PhononGrid& grid, const Eigen::Ref<const Eigen::VectorXd>& W,
+    const PhononOptions& options)
+{
+    check_projected_input(grid);
+    detail::PhononSetup setup = detail::phonon_setup(grid, options);
+    const GridShape& shape = grid.bands.shape();
+    const Index n = grid.bands.n_bands(), n_e = W.size(),
+                n_nodes = shape.n_nodes();
+    const std::vector<std::array<int, 3>> R0(1, {0, 0, 0});
+    const Context ctx{setup, grid, options, R0, phases_of(R0, shape),
+                      true};
+    const Eigen::MatrixXcd U = stacked_eigenvectors(grid);
+    std::vector<std::vector<Eigen::MatrixXcd>> per_R[2];
+    for (auto& p : per_R)
+        p.assign(1, std::vector<Eigen::MatrixXcd>(n_e));
+    struct Entry
+    {
+        Index node, row, col;
+        Cx value;
+    };
+    std::vector<std::vector<Entry>> entries(n_e);
+    projected(ctx, W, [&](const NodeWeights& nw, Index w0) {
+        contract_full(grid, U, R0, nw, w0, per_R,
+                      thread_count(options.num_threads));
+        // the delta part's nonzero entries, made Hermitian as Gamma(0)
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)                             \
+    num_threads(thread_count(options.num_threads))
+#endif
+        for (Index w = 0; w < nw.n_e(); ++w) {
+            std::vector<Entry>& out = entries[w0 + w];
+            for (Index m = 0; m < n_nodes; ++m)
+                for (Index s = 0; s < nw.slots(); ++s) {
+                    const auto [i, j] = nw.entry(s);
+                    if (i >= n || j >= n)
+                        continue;
+                    const Cx v =
+                        0.5 *
+                        (nw.at(0, 0, m, s)[w] +
+                         std::conj(nw.at(0, 0, m, nw.slot(j, i))[w]));
+                    if (v != 0.0)
+                        out.push_back({m, i, j, v});
+                }
+        }
+    });
+    for (auto& p : per_R)
+        for (Eigen::MatrixXcd& G : p[0])
+            G = 0.5 * (G + G.adjoint()).eval();
+
+    PhononDeltaWeights out{{std::move(setup.run),
+                            W,
+                            {1, 1, 1},
+                            std::move(per_R[1][0]),
+                            std::move(per_R[0][0])},
+                           {},
+                           {},
+                           {},
+                           {},
+                           {}};
+    out.channels = channels_of(setup, n);
+    out.start.assign(1, 0);
+    for (const std::vector<Entry>& es : entries) {
+        for (const Entry& e : es) {
+            out.node.push_back(e.node);
+            out.row.push_back(e.row);
+            out.col.push_back(e.col);
+            out.value.push_back(e.value);
+        }
+        out.start.push_back(static_cast<Index>(out.node.size()));
+    }
+    return out;
+}
+
+} // namespace tres_serols

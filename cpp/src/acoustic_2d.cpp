@@ -1,0 +1,967 @@
+#include "acoustic_2d.hpp"
+
+#include "line_tools.hpp"
+#include "phase_line.hpp"
+#include "poly_roots.hpp"
+#include "sectors_2d.hpp"
+#include "tres_serols/errors.hpp"
+
+#include <Eigen/Dense>
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+
+namespace tres_serols::acoustic2d
+{
+
+namespace
+{
+
+Index wrap(Index i, Index n)
+{
+    return ((i % n) + n) % n;
+}
+
+// The terms x1^p x2^q of total degree lo ... hi (every other degree if
+// `even`), by degree and, within a degree, by decreasing p.
+std::vector<Term> terms(int lo, int hi, bool even)
+{
+    std::vector<Term> out;
+    for (int d = lo; d <= hi; d += even ? 2 : 1)
+        for (int p = d; p >= 0; --p)
+            out.push_back({p, d - p});
+    return out;
+}
+
+double term_value(const Term& t, double x1, double x2)
+{
+    return std::pow(x1, t.p) * std::pow(x2, t.q);
+}
+
+// d/dx_a of the term
+double term_gradient(const Term& t, double x1, double x2, int a)
+{
+    if (a == 0)
+        return t.p > 0 ? t.p * std::pow(x1, t.p - 1) * std::pow(x2, t.q)
+                       : 0.0;
+    return t.q > 0 ? t.q * std::pow(x1, t.p) * std::pow(x2, t.q - 1)
+                   : 0.0;
+}
+
+// elementary symmetric polynomials e_0 ... e_K of w
+std::vector<double> symmetric(const std::vector<double>& w)
+{
+    std::vector<double> e(w.size() + 1, 0.0);
+    e[0] = 1.0;
+    for (std::size_t i = 0; i < w.size(); ++i)
+        for (std::size_t k = i + 1; k >= 1; --k)
+            e[k] += w[i] * e[k - 1];
+    return e;
+}
+
+// --- complex polynomials -----------------------------------------------
+
+CPoly mul(const CPoly& a, const CPoly& b)
+{
+    if (a.empty() || b.empty())
+        return {};
+    CPoly out(a.size() + b.size() - 1, 0.0);
+    for (std::size_t i = 0; i < a.size(); ++i)
+        for (std::size_t j = 0; j < b.size(); ++j)
+            out[i + j] += a[i] * b[j];
+    return out;
+}
+
+CPoly add(const CPoly& a, const CPoly& b, double s = 1.0)
+{
+    CPoly out(std::max(a.size(), b.size()), 0.0);
+    for (std::size_t i = 0; i < a.size(); ++i)
+        out[i] += a[i];
+    for (std::size_t i = 0; i < b.size(); ++i)
+        out[i] += s * b[i];
+    return out;
+}
+
+using PolyMatrix = std::vector<CPoly>; // K x K, row-major
+
+// The determinant of the K x K polynomial matrix (rows and columns as
+// listed), by expansion along the first listed row.
+CPoly det(const PolyMatrix& A, Index K, const std::vector<Index>& rows,
+          const std::vector<Index>& cols)
+{
+    if (rows.size() == 1)
+        return A[rows[0] * K + cols[0]];
+    CPoly out;
+    std::vector<Index> sub_rows(rows.begin() + 1, rows.end());
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        std::vector<Index> sub_cols;
+        for (std::size_t k = 0; k < cols.size(); ++k)
+            if (k != c)
+                sub_cols.push_back(cols[k]);
+        const CPoly minor = det(A, K, sub_rows, sub_cols);
+        out = add(out, mul(A[rows[0] * K + cols[c]], minor),
+                  c % 2 == 0 ? 1.0 : -1.0);
+    }
+    return out;
+}
+
+std::vector<Index> range(Index K)
+{
+    std::vector<Index> out(K);
+    for (Index i = 0; i < K; ++i)
+        out[i] = i;
+    return out;
+}
+
+// adj(A)_ij = (-1)^(i + j) det(A without row j and column i)
+PolyMatrix adjugate(const PolyMatrix& A, Index K)
+{
+    PolyMatrix out(K * K);
+    if (K == 1) {
+        out[0] = {1.0};
+        return out;
+    }
+    for (Index i = 0; i < K; ++i)
+        for (Index j = 0; j < K; ++j) {
+            std::vector<Index> rows, cols;
+            for (Index k = 0; k < K; ++k) {
+                if (k != j)
+                    rows.push_back(k);
+                if (k != i)
+                    cols.push_back(k);
+            }
+            const CPoly m = det(A, K, rows, cols);
+            out[i * K + j] = (i + j) % 2 == 0 ? m : add({}, m, -1.0);
+        }
+    return out;
+}
+
+std::vector<double> real_part(const CPoly& p)
+{
+    std::vector<double> out(p.size());
+    for (std::size_t i = 0; i < p.size(); ++i)
+        out[i] = p[i].real();
+    while (out.size() > 1 && out.back() == 0.0)
+        out.pop_back();
+    return out;
+}
+
+// W - H as a polynomial matrix in s, H = sum over terms of coef * s^power
+// (power: the term's power of s along the ray or the side)
+PolyMatrix shifted(
+    const Model& mo, double W,
+    const std::vector<std::pair<int, double>>& power_scale)
+{
+    const Index K = mo.K();
+    PolyMatrix A(K * K);
+    for (std::size_t t = 0; t < mo.h_terms.size(); ++t) {
+        const auto [pw, sc] = power_scale[t];
+        for (Index i = 0; i < K; ++i)
+            for (Index j = 0; j < K; ++j) {
+                CPoly& a = A[i * K + j];
+                if (Index(a.size()) <= pw)
+                    a.resize(pw + 1, 0.0);
+                a[pw] -= sc * mo.h_coef[t](i, j);
+            }
+    }
+    for (Index i = 0; i < K; ++i) {
+        CPoly& a = A[i * K + i];
+        if (a.empty())
+            a.resize(1, 0.0);
+        a[0] += W;
+    }
+    return A;
+}
+
+// P (and P_W) of the invariants with e_k given as polynomials in s
+void invariant_P(const std::vector<std::vector<double>>& e, Index K,
+                 double W, std::vector<double>& P,
+                 std::vector<double>& PW)
+{
+    std::size_t len = 1;
+    for (const auto& ek : e)
+        len = std::max(len, ek.size());
+    P.assign(len, 0.0);
+    PW.assign(len, 0.0);
+    P[0] = std::pow(W, double(K));
+    PW[0] = double(K) * std::pow(W, double(K - 1));
+    for (Index k = 1; k <= K; ++k) {
+        const double sg = k % 2 == 0 ? 1.0 : -1.0;
+        const double wp = std::pow(W, double(K - k));
+        const double wpd =
+            k < K ? double(K - k) * std::pow(W, double(K - k - 1))
+                  : 0.0;
+        for (std::size_t i = 0; i < e[k - 1].size(); ++i) {
+            P[i] += sg * wp * e[k - 1][i];
+            PW[i] += sg * wpd * e[k - 1][i];
+        }
+    }
+}
+
+// minimum-norm least squares (singular values below eps max(m, n) s_max
+// treated as zero)
+Eigen::VectorXd solve(const Eigen::MatrixXd& A,
+                      const Eigen::VectorXd& b)
+{
+    Eigen::BDCSVD<Eigen::MatrixXd,
+                  Eigen::ComputeThinU | Eigen::ComputeThinV>
+        svd(A);
+    svd.setThreshold(std::numeric_limits<double>::epsilon() *
+                     double(std::max(A.rows(), A.cols())));
+    return svd.solve(b);
+}
+
+// --- integration ---------------------------------------------------------
+
+constexpr double TOL = 1e-7;
+constexpr int MAX_REFINE = 10;
+
+// A ray's N (sigma-weighted length below W, counted over the bands), g
+// and PV int sigma Tr (W - H)^-1 dsigma, sigma in [0, 1].
+Sums ray(const Model& mo, double d1, double d2, double W,
+         bool want_re_g)
+{
+    const RayPolys rp = ray_polys(mo, d1, d2, W, false);
+    const phase_moments::BlockRoots roots(rp.P);
+    const std::vector<double> cross =
+        phase_moments::crossings(roots, 0.0, 1.0);
+    Sums s;
+    double a = 0.0;
+    for (std::size_t k = 0; k <= cross.size(); ++k) {
+        const double b = k < cross.size() ? cross[k] : 1.0;
+        if (b > a) {
+            const double mid = 0.5 * (a + b);
+            int count = 0;
+            for (double l : eigenvalues(mo, mid * d1, mid * d2))
+                count += l < W;
+            s.n += count * 0.5 * (b * b - a * a);
+        }
+        a = b;
+    }
+    for (double c : cross) {
+        const double dP = roots.derivative(c);
+        if (std::abs(dP) > 1e-300)
+            s.g += c * std::abs(phase_moments::eval_real(rp.PW, c)) /
+                   std::abs(dP);
+    }
+    if (want_re_g) {
+        CPoly num(rp.PW.size() + 1, 0.0);
+        for (std::size_t i = 0; i < rp.PW.size(); ++i)
+            num[i + 1] = rp.PW[i];
+        std::vector<Cx> dd, vv;
+        phase_moments::block_moments(roots, {num}, rp.PW,
+                                     PhaseLine(0.0, 1.0, 0.0), true, dd,
+                                     vv);
+        s.re = vv[0].real();
+    }
+    return s;
+}
+
+Sums across(const Model& mo, int side, double t0, double t1, double W,
+            bool want_re_g)
+{
+    Sums s;
+    const double h = t1 - t0;
+    for (int i = 0; i < 6; ++i) {
+        const double t = 0.5 * (line::GL6_X[i] + 1.0);
+        const double x = t0 + h * t * t * (3.0 - 2.0 * t);
+        const double w = 0.5 * line::GL6_W[i] * h * 6.0 * t * (1.0 - t);
+        for (double eps : {1.0, -1.0}) {
+            const Sums r = side == 0
+                               ? ray(mo, eps, eps * x, W, want_re_g)
+                               : ray(mo, eps * x, eps, W, want_re_g);
+            s.n += w * r.n;
+            s.g += w * r.g;
+            s.re += w * r.re;
+        }
+    }
+    return s;
+}
+
+// The final intervals are appended to `intervals` if given.
+Sums across_adaptive(const Model& mo, int side, double t0, double t1,
+                     double W, bool want_re_g, const Sums& whole,
+                     int depth,
+                     std::vector<std::array<double, 2>>* intervals)
+{
+    const double tm = 0.5 * (t0 + t1);
+    const Sums l = across(mo, side, t0, tm, W, want_re_g),
+               r = across(mo, side, tm, t1, W, want_re_g);
+    const Sums s{l.n + r.n, l.g + r.g, l.re + r.re};
+    auto close = [](double a, double b) {
+        return std::abs(a - b) <=
+               TOL * std::max(std::abs(a), std::abs(b));
+    };
+    if (depth <= 0 || (close(s.n, whole.n) && close(s.g, whole.g) &&
+                       (!want_re_g || close(s.re, whole.re)))) {
+        if (intervals) {
+            intervals->push_back({t0, tm});
+            intervals->push_back({tm, t1});
+        }
+        return s;
+    }
+    const Sums a = across_adaptive(mo, side, t0, tm, W, want_re_g, l,
+                                   depth - 1, intervals),
+               b = across_adaptive(mo, side, tm, t1, W, want_re_g, r,
+                                   depth - 1, intervals);
+    return {a.n + b.n, a.g + b.g, a.re + b.re};
+}
+
+// The window's integrals on one side, and its final intervals in t.
+Sums side_integrals(const Model& mo, int side, double W, bool want_re_g,
+                    std::vector<std::array<double, 2>>* intervals)
+{
+    std::vector<double> cuts{-1.0, 1.0};
+    const std::vector<double> sp = side_poly(mo, side, W);
+    if (sp.size() > 1) {
+        std::vector<Cx> z(sp.size());
+        const int nz =
+            poly_roots(sp.data(), int(sp.size()) - 1, z.data());
+        for (int k = 0; k < nz; ++k)
+            if (std::abs(z[k].imag()) < 1e-9 &&
+                std::abs(z[k].real()) < 1.0)
+                cuts.push_back(z[k].real());
+    }
+    std::sort(cuts.begin(), cuts.end());
+    Sums out;
+    for (std::size_t k = 0; k + 1 < cuts.size(); ++k) {
+        const double t0 = cuts[k], t1 = cuts[k + 1];
+        if (t1 - t0 <= 1e-14)
+            continue;
+        const Sums s =
+            across_adaptive(mo, side, t0, t1, W, want_re_g,
+                            across(mo, side, t0, t1, W, want_re_g),
+                            MAX_REFINE, intervals);
+        out.n += s.n;
+        out.g += s.g;
+        out.re += s.re;
+    }
+    return out;
+}
+
+} // namespace
+
+std::vector<std::array<double, 2>> intervals(const Model& mo, int side,
+                                             double W, bool want_re_g)
+{
+    std::vector<std::array<double, 2>> out;
+    side_integrals(mo, side, W, want_re_g, &out);
+    return out;
+}
+
+// --- the models -----------------------------------------------------------
+
+Model fit_invariants(const BandGrid2D& bands,
+                     const std::vector<Index>& acoustic, Index g0,
+                     Index g1, Index m, const std::set<Index>& flexural,
+                     bool discriminant)
+{
+    const Index na = bands.n_a(), nb = bands.n_b(),
+                K = Index(acoustic.size());
+    Model mo;
+    mo.kind = Model::Kind::invariants;
+    mo.bands = acoustic;
+    mo.g0 = g0;
+    mo.g1 = g1;
+    mo.radius = m;
+    mo.u_max = {double(m) / double(na), double(m) / double(nb)};
+    // the bands' orders at Gamma (q^2, or q^4 if flexural): e_k starts at
+    // the sum of the k lowest
+    std::vector<int> order;
+    for (Index b : acoustic)
+        order.push_back(flexural.count(b) ? 4 : 2);
+    std::sort(order.begin(), order.end());
+    // per e_k, as many even degrees above the lowest as the data determine
+    // (at most 3, with at most 0.8 times as many coefficients as equations:
+    // a value and a gradient per pair of nodes +-x)
+    const Index n_equations = 3 * ((2 * m + 1) * (2 * m + 1) - 1) / 2;
+    auto extra_for = [&](int lo) {
+        int extra = 0;
+        for (int e = 1; e <= 3; ++e) {
+            Index n_terms = 0;
+            for (int d = lo; d <= lo + 2 * e; d += 2)
+                n_terms += d + 1;
+            if (double(n_terms) <= 0.8 * double(n_equations))
+                extra = e;
+        }
+        return extra;
+    };
+    // the window's nodes, one of each pair +-x (the data symmetrized)
+    struct Node
+    {
+        double x1, x2;
+        std::vector<double> w;
+        std::vector<std::array<double, 2>> dw;
+    };
+    std::vector<Node> nodes;
+    for (Index i = 0; i <= m; ++i)
+        for (Index j = -m; j <= m; ++j) {
+            if (i == 0 && j <= 0)
+                continue;
+            Node nd{
+                double(i) / double(m), double(j) / double(m), {}, {}};
+            const Index pi = wrap(g0 + i, na), pj = wrap(g1 + j, nb),
+                        mi = wrap(g0 - i, na), mj = wrap(g1 - j, nb);
+            for (Index b : acoustic) {
+                nd.w.push_back(0.5 * (bands.value(b, pi, pj) +
+                                      bands.value(b, mi, mj)));
+                std::array<double, 2> g;
+                for (int a = 0; a < 2; ++a)
+                    g[a] = 0.5 *
+                           (bands.gradient(b, pi, pj, a) -
+                            bands.gradient(b, mi, mj, a)) *
+                           mo.u_max[a];
+                nd.dw.push_back(g);
+            }
+            nodes.push_back(nd);
+        }
+    int lo = 0;
+    for (Index k = 1; k <= K; ++k) {
+        lo += order[k - 1];
+        const int hi = lo + 2 * extra_for(lo);
+        const std::vector<Term> t = terms(lo, hi, true);
+        // for a pair, the discriminant rather than the product
+        const bool pair_discriminant = discriminant && K == 2 && k == 2;
+        Eigen::MatrixXd A(3 * nodes.size(), t.size());
+        Eigen::VectorXd y(3 * nodes.size());
+        for (std::size_t r = 0; r < nodes.size(); ++r) {
+            const Node& nd = nodes[r];
+            const double rad = std::hypot(nd.x1, nd.x2);
+            // e_k and its gradient from the bands
+            const std::vector<double> e = symmetric(nd.w);
+            std::array<double, 2> de{0.0, 0.0};
+            for (Index b = 0; b < K; ++b) {
+                std::vector<double> others;
+                for (Index c = 0; c < K; ++c)
+                    if (c != b)
+                        others.push_back(nd.w[c]);
+                const double e_rest = symmetric(others)[k - 1];
+                for (int a = 0; a < 2; ++a)
+                    de[a] += nd.dw[b][a] * e_rest;
+            }
+            const double wv = std::pow(rad, -lo),
+                         wg = std::pow(rad, 1 - lo);
+            for (std::size_t c = 0; c < t.size(); ++c) {
+                A(3 * r, c) = wv * term_value(t[c], nd.x1, nd.x2);
+                for (int a = 0; a < 2; ++a)
+                    A(3 * r + 1 + a, c) =
+                        wg * term_gradient(t[c], nd.x1, nd.x2, a);
+            }
+            y[3 * r] = wv * e[k];
+            for (int a = 0; a < 2; ++a)
+                y[3 * r + 1 + a] = wg * de[a];
+            if (pair_discriminant) {
+                // instead of e2 = w0 w1: D = (w1 - w0)^2
+                const double dw = nd.w[1] - nd.w[0];
+                y[3 * r] = wv * dw * dw;
+                for (int a = 0; a < 2; ++a)
+                    y[3 * r + 1 + a] =
+                        wg * 2.0 * dw * (nd.dw[1][a] - nd.dw[0][a]);
+            }
+        }
+        const Eigen::VectorXd c = solve(A, y);
+        if (pair_discriminant) {
+            // e2 = (e1^2 - D) / 4, a polynomial
+            std::map<std::pair<int, int>, double> e2;
+            const auto& t1 = mo.e_terms[0];
+            const auto& c1 = mo.e_coef[0];
+            for (std::size_t a = 0; a < t1.size(); ++a)
+                for (std::size_t b = 0; b < t1.size(); ++b)
+                    e2[{t1[a].p + t1[b].p, t1[a].q + t1[b].q}] +=
+                        0.25 * c1[a] * c1[b];
+            for (std::size_t a = 0; a < t.size(); ++a)
+                e2[{t[a].p, t[a].q}] -= 0.25 * c[Index(a)];
+            std::vector<Term> t2;
+            std::vector<double> c2;
+            int top = 0;
+            for (const auto& [pq, v] : e2) {
+                t2.push_back({pq.first, pq.second});
+                c2.push_back(v);
+                top = std::max(top, pq.first + pq.second);
+            }
+            mo.e_terms.push_back(t2);
+            mo.e_coef.push_back(c2);
+            mo.degree = std::max(mo.degree, top);
+            continue;
+        }
+        mo.e_terms.push_back(t);
+        mo.e_coef.emplace_back(c.data(), c.data() + c.size());
+        mo.degree = std::max(mo.degree, hi);
+    }
+    // the misfit of the eigenvalues
+    double num = 0.0, den = 0.0;
+    for (const Node& nd : nodes) {
+        bool cplx = false;
+        const std::vector<double> l =
+            eigenvalues(mo, nd.x1, nd.x2, &cplx);
+        std::vector<double> w = nd.w;
+        std::sort(w.begin(), w.end());
+        for (Index b = 0; b < K; ++b) {
+            num += std::pow(l[b] - w[b], 2);
+            den += w[b] * w[b];
+        }
+        if (cplx)
+            num += den; // a complex pair: a misfit of order 1
+    }
+    mo.misfit = std::sqrt(num / std::max(den, 1e-300));
+    return mo;
+}
+
+Eigen::MatrixXcd frame(const PhononGrid2D& grid, const Model& mo,
+                       Index di, Index dj)
+{
+    const Index na = grid.bands.n_a(), nb = grid.bands.n_b(),
+                n = grid.bands.n_bands(), K = mo.K();
+    const auto& U = *grid.eigenvectors;
+    const Index i = wrap(mo.g0 + di, na), j = wrap(mo.g1 + dj, nb);
+    Eigen::MatrixXcd Ua(n, K), F0(n, K);
+    for (Index a = 0; a < n; ++a)
+        for (Index b = 0; b < K; ++b) {
+            Ua(a, b) = U(i, j, a, mo.bands[b]);
+            F0(a, b) = U(mo.g0, mo.g1, a, mo.bands[b]);
+        }
+    const Eigen::MatrixXcd O = Ua.adjoint() * F0;
+    Eigen::JacobiSVD<Eigen::MatrixXcd> svd(O, Eigen::ComputeFullU |
+                                                  Eigen::ComputeFullV);
+    return svd.matrixU() * svd.matrixV().adjoint();
+}
+
+Model fit_block(const PhononGrid2D& grid,
+                const std::vector<Index>& acoustic, Index g0, Index g1,
+                Index m, const std::set<Index>& flexural)
+{
+    const BandGrid2D& bands = grid.bands;
+    const Index na = bands.n_a(), nb = bands.n_b(),
+                K = Index(acoustic.size());
+    Model mo;
+    mo.kind = Model::Kind::block;
+    mo.bands = acoustic;
+    mo.g0 = g0;
+    mo.g1 = g1;
+    mo.radius = m;
+    mo.u_max = {double(m) / double(na), double(m) / double(nb)};
+    const bool velocities = bool(grid.velocities);
+    // the window's nodes other than Gamma
+    struct Node
+    {
+        double x1, x2;
+        Eigen::MatrixXcd H, S;
+        std::array<Eigen::MatrixXcd, 2> dH; // with the velocities
+        std::vector<double> w;
+        std::vector<std::array<double, 2>> dw;
+    };
+    std::vector<Node> nodes;
+    for (Index i = -m; i <= m; ++i)
+        for (Index j = -m; j <= m; ++j) {
+            if (i == 0 && j == 0)
+                continue;
+            Node nd;
+            nd.x1 = double(i) / double(m);
+            nd.x2 = double(j) / double(m);
+            nd.S = frame(grid, mo, i, j);
+            const Index pi = wrap(g0 + i, na), pj = wrap(g1 + j, nb);
+            Eigen::VectorXd w(K);
+            for (Index b = 0; b < K; ++b) {
+                w[b] = bands.value(acoustic[b], pi, pj);
+                nd.w.push_back(w[b]);
+                nd.dw.push_back(
+                    {bands.gradient(acoustic[b], pi, pj, 0) *
+                         mo.u_max[0],
+                     bands.gradient(acoustic[b], pi, pj, 1) *
+                         mo.u_max[1]});
+            }
+            nd.H = nd.S.adjoint() * w.cast<Cx>().asDiagonal() * nd.S;
+            if (velocities)
+                for (int a = 0; a < 2; ++a) {
+                    Eigen::MatrixXcd V(K, K);
+                    for (Index r = 0; r < K; ++r)
+                        for (Index c = 0; c < K; ++c)
+                            V(r, c) = (*grid.velocities)(
+                                pi, pj, a, acoustic[r], acoustic[c]);
+                    nd.dH[a] = mo.u_max[a] * nd.S.adjoint() * V * nd.S;
+                }
+            nodes.push_back(nd);
+        }
+    // the degree: the largest of 8, 6, 4 with at most 0.8 times as many
+    // parameters as equations
+    const Index n_eq_node = K * K + (velocities ? 2 * K * K : 2 * K);
+    int D = 4;
+    for (int d : {8, 6}) {
+        const Index n_terms =
+            (d + 1) * (d + 2) / 2 - 3; // degrees 2 ... d
+        if (double(K * K * n_terms) <=
+            0.8 * double(nodes.size() * n_eq_node)) {
+            D = d;
+            break;
+        }
+    }
+    const std::vector<Term> t = terms(2, D, false);
+    const Index nt = Index(t.size()), np = K * K * nt;
+    // parameter index of (term, component): component c < K the diagonal
+    // (c, c); then per pair a < b, Re and Im of (a, b)
+    std::vector<std::array<Index, 2>> pairs;
+    for (Index a = 0; a < K; ++a)
+        for (Index b = a + 1; b < K; ++b)
+            pairs.push_back({a, b});
+    auto pidx = [&](Index term, Index comp) {
+        return term * K * K + comp;
+    };
+    // the coefficient of parameter (term, comp) in Re or Im of entry (r, c)
+    // of the term's matrix: diag -> 1 on (r, r); pair -> Re 1, Im +-1
+    std::vector<Eigen::RowVectorXd> rows;
+    std::vector<double> rhs;
+    auto add_matrix_rows = [&](const std::vector<double>& basis,
+                               const Eigen::MatrixXcd& target,
+                               double weight) {
+        // diagonal entries
+        for (Index a = 0; a < K; ++a) {
+            Eigen::RowVectorXd row = Eigen::RowVectorXd::Zero(np);
+            for (Index k = 0; k < nt; ++k)
+                row[pidx(k, a)] = weight * basis[k];
+            rows.push_back(row);
+            rhs.push_back(weight * target(a, a).real());
+        }
+        for (std::size_t p = 0; p < pairs.size(); ++p) {
+            const auto [a, b] = pairs[p];
+            for (int part = 0; part < 2; ++part) {
+                Eigen::RowVectorXd row = Eigen::RowVectorXd::Zero(np);
+                for (Index k = 0; k < nt; ++k)
+                    row[pidx(k, K + 2 * Index(p) + part)] =
+                        weight * basis[k];
+                rows.push_back(row);
+                rhs.push_back(weight * (part == 0
+                                            ? target(a, b).real()
+                                            : target(a, b).imag()));
+            }
+        }
+    };
+    for (const Node& nd : nodes) {
+        const double rad = std::hypot(nd.x1, nd.x2);
+        std::vector<double> bv(nt);
+        for (Index k = 0; k < nt; ++k)
+            bv[k] = term_value(t[k], nd.x1, nd.x2);
+        add_matrix_rows(bv, nd.H, 1.0 / (rad * rad));
+        for (int a = 0; a < 2; ++a) {
+            std::vector<double> bg(nt);
+            for (Index k = 0; k < nt; ++k)
+                bg[k] = term_gradient(t[k], nd.x1, nd.x2, a);
+            if (velocities) {
+                add_matrix_rows(bg, nd.dH[a], 1.0 / rad);
+                continue;
+            }
+            // <b|dH|b> = dW_b, |b> = S^H e_b
+            for (Index b = 0; b < K; ++b) {
+                const Eigen::VectorXcd v = nd.S.adjoint().col(b);
+                Eigen::RowVectorXd row = Eigen::RowVectorXd::Zero(np);
+                for (Index k = 0; k < nt; ++k) {
+                    for (Index c = 0; c < K; ++c)
+                        row[pidx(k, c)] = std::norm(v[c]) * bg[k];
+                    for (std::size_t p = 0; p < pairs.size(); ++p) {
+                        const auto [c, e] = pairs[p];
+                        const Cx z = std::conj(v[c]) * v[e];
+                        row[pidx(k, K + 2 * Index(p))] =
+                            2.0 * z.real() * bg[k];
+                        row[pidx(k, K + 2 * Index(p) + 1)] =
+                            -2.0 * z.imag() * bg[k];
+                    }
+                }
+                rows.push_back(row / rad);
+                rhs.push_back(nd.dw[b][a] / rad);
+            }
+        }
+    }
+    // flexural bands: the degree-2 coefficients annihilate the flexural
+    // polarizations at Gamma, the eigenvectors of the q^2 estimate sum H /
+    // |x|^2 with the smallest eigenvalues
+    Index n_flex = 0;
+    for (Index b : acoustic)
+        n_flex += flexural.count(b);
+    if (n_flex > 0) {
+        Eigen::MatrixXcd M = Eigen::MatrixXcd::Zero(K, K);
+        for (const Node& nd : nodes)
+            M += nd.H / (nd.x1 * nd.x1 + nd.x2 * nd.x2);
+        Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> es(M);
+        const double big = 1e6;
+        for (Index f = 0; f < n_flex; ++f) {
+            const Eigen::VectorXcd v = es.eigenvectors().col(f);
+            for (Index k = 0; k < nt; ++k) {
+                if (t[k].p + t[k].q != 2)
+                    continue;
+                // (C v)_r = sum_c C_rc v_c, C_rc from the parameters
+                for (Index r = 0; r < K; ++r)
+                    for (int part = 0; part < 2; ++part) {
+                        Eigen::RowVectorXd row =
+                            Eigen::RowVectorXd::Zero(np);
+                        for (Index c = 0; c < K; ++c) {
+                            Cx coef_re,
+                                coef_im; // d(C_rc v_c)/d(Re), d/d(Im)
+                            if (r == c) {
+                                const Cx z = v[c];
+                                row[pidx(k, r)] +=
+                                    part == 0 ? z.real() : z.imag();
+                                continue;
+                            }
+                            const Index a = std::min(r, c),
+                                        b = std::max(r, c);
+                            Index p = 0;
+                            while (pairs[p][0] != a || pairs[p][1] != b)
+                                ++p;
+                            // C_rc = Re + i Im (r < c) or Re - i Im
+                            coef_re = v[c];
+                            coef_im =
+                                (r < c ? Cx(0.0, 1.0) : Cx(0.0, -1.0)) *
+                                v[c];
+                            row[pidx(k, K + 2 * p)] +=
+                                part == 0 ? coef_re.real()
+                                          : coef_re.imag();
+                            row[pidx(k, K + 2 * p + 1)] +=
+                                part == 0 ? coef_im.real()
+                                          : coef_im.imag();
+                        }
+                        rows.push_back(big * row);
+                        rhs.push_back(0.0);
+                    }
+            }
+        }
+    }
+    Eigen::MatrixXd A(rows.size(), np);
+    Eigen::VectorXd y(rows.size());
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+        A.row(Index(r)) = rows[r];
+        y[Index(r)] = rhs[r];
+    }
+    const Eigen::VectorXd sol = solve(A, y);
+    mo.h_terms = t;
+    for (Index k = 0; k < nt; ++k) {
+        Eigen::MatrixXcd C = Eigen::MatrixXcd::Zero(K, K);
+        for (Index a = 0; a < K; ++a)
+            C(a, a) = sol[pidx(k, a)];
+        for (std::size_t p = 0; p < pairs.size(); ++p) {
+            const auto [a, b] = pairs[p];
+            C(a, b) = Cx(sol[pidx(k, K + 2 * Index(p))],
+                         sol[pidx(k, K + 2 * Index(p) + 1)]);
+            C(b, a) = std::conj(C(a, b));
+        }
+        mo.h_coef.push_back(C);
+    }
+    mo.degree = int(K) * D;
+    double num = 0.0, den = 0.0;
+    for (const Node& nd : nodes) {
+        Eigen::MatrixXcd Hf = Eigen::MatrixXcd::Zero(K, K);
+        for (Index k = 0; k < nt; ++k)
+            Hf += term_value(t[k], nd.x1, nd.x2) * mo.h_coef[k];
+        num += (Hf - nd.H).squaredNorm();
+        den += nd.H.squaredNorm();
+    }
+    mo.misfit = std::sqrt(num / std::max(den, 1e-300));
+    return mo;
+}
+
+std::vector<double> eigenvalues(const Model& mo, double x1, double x2,
+                                bool* complex)
+{
+    const Index K = mo.K();
+    if (complex)
+        *complex = false;
+    // the coefficients e_k of the characteristic polynomial
+    // lambda^K - e1 lambda^(K-1) + e2 lambda^(K-2) - ...
+    // (for the block, from H's invariants: no eigensolver, which would
+    // call LAPACK, here run from several threads at once)
+    std::vector<double> e(K + 1, 0.0);
+    if (mo.kind == Model::Kind::block) {
+        Eigen::Matrix3cd H = Eigen::Matrix3cd::Zero();
+        for (std::size_t k = 0; k < mo.h_terms.size(); ++k) {
+            const double v = term_value(mo.h_terms[k], x1, x2);
+            for (Index i = 0; i < K; ++i)
+                for (Index j = 0; j < K; ++j)
+                    H(i, j) += v * mo.h_coef[k](i, j);
+        }
+        // e1 = Tr H, e2 = the principal 2 x 2 minors, e3 = det H
+        for (Index i = 0; i < K; ++i)
+            e[1] += H(i, i).real();
+        for (Index i = 0; i < K; ++i)
+            for (Index j = i + 1; j < K; ++j)
+                e[2] += (H(i, i) * H(j, j) - H(i, j) * H(j, i)).real();
+        if (K == 3)
+            e[3] = (H(0, 0) * (H(1, 1) * H(2, 2) - H(1, 2) * H(2, 1)) -
+                    H(0, 1) * (H(1, 0) * H(2, 2) - H(1, 2) * H(2, 0)) +
+                    H(0, 2) * (H(1, 0) * H(2, 1) - H(1, 1) * H(2, 0)))
+                       .real();
+    }
+    else
+        for (Index k = 1; k <= K; ++k)
+            for (std::size_t i = 0; i < mo.e_terms[k - 1].size(); ++i)
+                e[k] += mo.e_coef[k - 1][i] *
+                        term_value(mo.e_terms[k - 1][i], x1, x2);
+    std::vector<double> c(K + 1, 0.0);
+    c[K] = 1.0;
+    for (Index k = 1; k <= K; ++k)
+        c[K - k] = (k % 2 == 0 ? 1.0 : -1.0) * e[k];
+    const double scale = std::abs(e[1]);
+    if (mo.kind == Model::Kind::block)
+        complex = nullptr; // Hermitian: real up to rounding
+    std::vector<Cx> z(K);
+    const int nz = poly_roots(c.data(), int(K), z.data());
+    std::vector<double> out;
+    for (int i = 0; i < nz; ++i) {
+        out.push_back(z[i].real());
+        if (complex && std::abs(z[i].imag()) > 1e-8 * (scale + 1e-300))
+            *complex = true;
+    }
+    while (Index(out.size()) < K)
+        out.push_back(0.0);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+RayPolys ray_polys(const Model& mo, double d1, double d2, double W,
+                   bool want_adj)
+{
+    const Index K = mo.K();
+    RayPolys out;
+    if (mo.kind == Model::Kind::invariants) {
+        std::vector<std::vector<double>> e(K);
+        for (Index k = 0; k < K; ++k) {
+            for (std::size_t i = 0; i < mo.e_terms[k].size(); ++i) {
+                const Term& t = mo.e_terms[k][i];
+                const std::size_t pw = std::size_t(t.p + t.q);
+                if (e[k].size() <= pw)
+                    e[k].resize(pw + 1, 0.0);
+                e[k][pw] += mo.e_coef[k][i] * term_value(t, d1, d2);
+            }
+        }
+        invariant_P(e, K, W, out.P, out.PW);
+        return out;
+    }
+    std::vector<std::pair<int, double>> ps;
+    for (const Term& t : mo.h_terms)
+        ps.push_back({t.p + t.q, term_value(t, d1, d2)});
+    const PolyMatrix A = shifted(mo, W, ps);
+    out.P = real_part(det(A, K, range(K), range(K)));
+    const PolyMatrix adj = adjugate(A, K);
+    CPoly tr;
+    for (Index i = 0; i < K; ++i)
+        tr = add(tr, adj[i * K + i]);
+    out.PW = real_part(tr);
+    if (want_adj)
+        out.adj = adj;
+    return out;
+}
+
+std::vector<double> side_poly(const Model& mo, int side, double W)
+{
+    const Index K = mo.K();
+    if (mo.kind == Model::Kind::invariants) {
+        std::vector<std::vector<double>> e(K);
+        for (Index k = 0; k < K; ++k)
+            for (std::size_t i = 0; i < mo.e_terms[k].size(); ++i) {
+                const Term& t = mo.e_terms[k][i];
+                const std::size_t pw =
+                    std::size_t(side == 0 ? t.q : t.p);
+                if (e[k].size() <= pw)
+                    e[k].resize(pw + 1, 0.0);
+                e[k][pw] += mo.e_coef[k][i];
+            }
+        std::vector<double> P, PW;
+        invariant_P(e, K, W, P, PW);
+        return P;
+    }
+    std::vector<std::pair<int, double>> ps;
+    for (const Term& t : mo.h_terms)
+        ps.push_back({side == 0 ? t.q : t.p, 1.0});
+    return real_part(det(shifted(mo, W, ps), K, range(K), range(K)));
+}
+
+Sums integrals(const Model& mo, double W, bool want_re_g)
+{
+    Sums out;
+    if (W == 0.0) {
+        if (want_re_g)
+            out.re = -std::numeric_limits<double>::infinity();
+        return out;
+    }
+    for (int side = 0; side < 2; ++side) {
+        const Sums s = side_integrals(mo, side, W, want_re_g, nullptr);
+        out.n += s.n;
+        out.g += s.g;
+        out.re += s.re;
+    }
+    // both sides and both signs cover the window, d^2x = sigma dsigma dt
+    const double area = mo.u_max[0] * mo.u_max[1];
+    return {area * out.n, area * out.g, area * out.re};
+}
+
+std::string usable(const PhononGrid2D& grid,
+                   const std::vector<Index>& acoustic, Index g0,
+                   Index g1, Index m, bool block)
+{
+    const BandGrid2D& bands = grid.bands;
+    const Index na = bands.n_a(), nb = bands.n_b(), n = bands.n_bands(),
+                K = Index(acoustic.size());
+    if (K < 1 || K > 3)
+        return fmt::format("{} acoustic bands (at most 3 are treated "
+                           "jointly)",
+                           K);
+    for (Index b = 1; b < K; ++b)
+        if (acoustic[b] != acoustic[0] + b)
+            return "the jointly treated bands are not consecutive";
+    // within one sector (see PhononGrid2D), the lowest of it
+    const std::vector<Index>& sec = grid.sectors;
+    if (!sectors2d::same(sec, acoustic[0], acoustic[K - 1]))
+        return "the jointly treated bands are in different sectors";
+    if (block && acoustic[0] != sectors2d::begin(sec, acoustic[0]))
+        return "the acoustic bands are not the lowest ones";
+    // isolated: the bands next to the group in its sector, below and above,
+    // apart from it at every node of the window but Gamma (where all
+    // acoustic bands meet)
+    const Index lo = acoustic[0], hi = acoustic[K - 1];
+    const Index first = sectors2d::begin(sec, lo),
+                stop = sectors2d::end(sec, n, hi);
+    for (Index i = -m; i <= m; ++i)
+        for (Index j = -m; j <= m; ++j) {
+            if (i == 0 && j == 0)
+                continue;
+            const Index pi = wrap(g0 + i, na), pj = wrap(g1 + j, nb);
+            if (hi + 1 < stop) {
+                const double top = bands.value(hi, pi, pj),
+                             next = bands.value(hi + 1, pi, pj);
+                if (!(next - top > 1e-6 * std::abs(next)))
+                    return fmt::format("band {} touches band {} within "
+                                       "the window",
+                                       hi + 1, hi);
+            }
+            if (lo > first) {
+                const double bottom = bands.value(lo, pi, pj),
+                             below = bands.value(lo - 1, pi, pj);
+                if (!(bottom - below > 1e-6 * std::abs(bottom)))
+                    return fmt::format("band {} touches band {} within "
+                                       "the window",
+                                       lo - 1, lo);
+            }
+        }
+    if (!block)
+        return "";
+    const auto& U = *grid.eigenvectors;
+    for (Index i = -m; i <= m; ++i)
+        for (Index j = -m; j <= m; ++j) {
+            const Index pi = wrap(g0 + i, na), pj = wrap(g1 + j, nb);
+            Eigen::MatrixXcd Ua(n, K), F0(n, K);
+            for (Index a = 0; a < n; ++a)
+                for (Index b = 0; b < K; ++b) {
+                    Ua(a, b) = U(pi, pj, a, acoustic[b]);
+                    F0(a, b) = U(g0, g1, a, acoustic[b]);
+                }
+            const Eigen::MatrixXcd O = Ua.adjoint() * F0;
+            const Eigen::VectorXd sv =
+                Eigen::JacobiSVD<Eigen::MatrixXcd>(O).singularValues();
+            if (sv.minCoeff() < 0.1)
+                return "the acoustic subspace turns too far within the "
+                       "window for an aligned frame";
+        }
+    return "";
+}
+
+} // namespace tres_serols::acoustic2d
