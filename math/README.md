@@ -9,7 +9,13 @@ From this directory:
 ```sh
 sh fetch_fonts.sh   # once: downloads the fonts into fonts/ (not tracked)
 latexmk             # writes build/tres_serols_math.pdf
+latexmk tres_serols_paths.tex   # one-page chart of the code paths (A3)
 ```
+
+`tres_serols_paths.tex` uses the book's preamble and writes
+`build/tres_serols_paths.pdf`: the per-band engine in three, two and one
+dimensions, the per-cube plan of the phonon driver, and what comes out of
+each entry point.
 
 `fetch_fonts.sh` fetches Source Sans 3, Source Serif 4, Source Code Pro and
 Noto Sans Math 3.000 at pinned versions and checks their SHA-256 sums. A
@@ -64,32 +70,4 @@ clone of BoltzTraP2 it is extracted from `data.tar.xz`):
 
 ```sh
 uv run --no-sync --with-editable ../boltztrap2 python math/scripts/engine/electrons.py
-```
-
-`fetch_fonts.sh` fetches Source Sans 3, Source Serif 4, Source Code Pro and
-Noto Sans Math 3.000 at pinned versions and checks their SHA-256 sums. A
-TeX Live with LuaLaTeX, biber and latexmk is needed.
-
-## Figure data
-
-The plots read plain tables from `data/`, which are tracked so that the
-book builds without running anything else. The scripts in `scripts/`
-regenerate them by running the library; from the repository root:
-
-```sh
-uv run --no-sync python math/scripts/problem/si_dispersion.py
-uv run --no-sync python math/scripts/model_bands.py
-uv run --no-sync python math/scripts/integration/primer.py
-uv run --no-sync python math/scripts/integration/tetrahedron.py  # about a minute
-uv run --no-sync python math/scripts/interpolation/interpolation.py
-uv run --no-sync python math/scripts/interpolation/smoothness.py
-uv run --no-sync python math/scripts/engine/engine.py       # after si_spectra.py
-uv run --no-sync python math/scripts/phonons/phonon_parts.py # several minutes
-uv run --no-sync python math/scripts/beyond/beyond.py       # about ten minutes
-uv run --no-sync python math/scripts/lowdim/lowdim.py
-uv run --no-sync python math/scripts/lowdim/lowdim_real.py  # tens of minutes
-uv run --no-sync python math/scripts/validation/lowfreq.py      # a few minutes
-uv run --no-sync python math/scripts/problem/si_spectra.py   # several minutes
-uv run --no-sync python math/scripts/alternatives.py # after si_spectra.py; a few minutes
-BOLTZTRAP2_DATA=../boltztrap2/data uv run --no-sync --with-editable ../boltztrap2 python math/scripts/engine/electrons.py
 ```
