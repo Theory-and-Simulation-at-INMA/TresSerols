@@ -17,6 +17,11 @@ latexmk tres_serols_paths.tex   # one-page chart of the code paths (A3)
 dimensions, the per-cube plan of the phonon driver, and what comes out of
 each entry point.
 
+The logo on the title page, `logo.pdf`, is the documentation's
+`docs/_static/logo.svg` converted with
+`rsvg-convert -f pdf -o math/logo.pdf docs/_static/logo.svg` (from the
+repository root).
+
 `fetch_fonts.sh` fetches Source Sans 3, Source Serif 4, Source Code Pro and
 Noto Sans Math 3.000 at pinned versions and checks their SHA-256 sums. A
 TeX Live with LuaLaTeX, biber and latexmk is needed.
