@@ -1,10 +1,13 @@
 #include "gamma.hpp"
+#include "gamma_quadrature.hpp"
 
 #include "tres_serols/errors.hpp"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
+#include <vector>
 
 using namespace tres_serols;
 
@@ -53,4 +56,53 @@ TEST(Gamma, BoxHasTheModelsCubes)
     EXPECT_FALSE(box[s.flat(2, 0, 0)]);
     EXPECT_THROW(gamma::box_cubes(GridShape(8, 8, 4), {0, 0, 0}),
                  InvalidInput);
+}
+
+TEST(GammaQuadrature, ClosedFaceContoursMatchEllipsoidCaps)
+{
+    // q = x^2 + y^2 + z^2 - (xy + xz + yz)/2. For 5/6 < w <
+    // 15/16 the ellipsoid clips six disjoint face caps, without reaching
+    // any edge of [-1,1]^3. An edge-only outer split misses these cuts.
+    constexpr int n = 3;
+    std::vector<double> coeffs(9 * n * n * n, 0.0);
+    const double mu[3] = {1.0, 2.0, 4.0};
+    auto at = [&](int b, int i, int j, int k) -> double& {
+        return coeffs[((b * n + i) * n + j) * n + k];
+    };
+    for (int b = 0; b < 3; ++b) {
+        at(b, 2, 0, 0) = at(b, 0, 2, 0) = at(b, 0, 0, 2) = mu[b];
+        at(b, 1, 1, 0) = at(b, 1, 0, 1) = at(b, 0, 1, 1) = -0.5 * mu[b];
+    }
+    int signs[24];
+    for (int k = 0; k < 8; ++k)
+        for (int a = 0; a < 3; ++a)
+            signs[3 * k + a] = (k & (1 << a)) ? 1 : -1;
+    // Include a contour just born inside a face: no fixed outer-node
+    // sampling can reliably detect such a narrow pocket.
+    const double W[] = {0.7, 5.0 / 6.0 + 1e-5, 0.85, 0.9, 0.93};
+    double volume[5], dos[5], reg[5];
+    scan_gamma_cubes({coeffs.data(), 2}, signs, 8, W, 5, 24, 1, volume,
+                     reg, dos, nullptr);
+    const double pi = std::acos(-1.0);
+    for (int k = 0; k < 5; ++k) {
+        double exact_n = 0.0, exact_g = 0.0;
+        for (double m : mu) {
+            const double w = W[k] / m;
+            double v = 4.0 * pi * std::pow(w, 1.5) /
+                       (3.0 * std::sqrt(25.0 / 32.0));
+            double g = 2.0 * pi * std::sqrt(w) / std::sqrt(25.0 / 32.0);
+            if (w > 5.0 / 6.0) {
+                v -= 6.0 * pi / std::sqrt(15.0 / 16.0) *
+                     (2.0 / 3.0 * std::pow(w, 1.5) /
+                          std::sqrt(5.0 / 6.0) -
+                      w + 5.0 / 18.0);
+                g -= 6.0 * pi / std::sqrt(15.0 / 16.0) *
+                     (std::sqrt(w / (5.0 / 6.0)) - 1.0);
+            }
+            exact_n += v;
+            exact_g += g / m;
+        }
+        EXPECT_NEAR(volume[k], exact_n, 3e-6 * exact_n);
+        EXPECT_NEAR(dos[k], exact_g, 3e-6 * exact_g);
+    }
 }

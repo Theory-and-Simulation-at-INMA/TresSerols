@@ -25,7 +25,11 @@ eta -> 0 of G(W + i eta) computed on the real axis (a few minutes more).
 
 Plots (tres_serols_phonopy_silicon_low_frequency_demo.png / .pdf), against
 omega on a logarithmic axis: Re G and -Im G, and the relative deviation of
-each from the reference.
+each from the reference. Use ``--grid 24`` to exercise the point where
+an acoustic isosurface first cuts the interior of a model-box face: the
+face quadrature splits at interior turning points as well as edge crossings.
+The model remains active inside its box; this is not a frequency fallback
+to the regular interpolants outside it.
 
 Runtime: about 10 minutes on a 20-core machine (plus ~1 with --eta-check).
 
@@ -743,13 +747,35 @@ def main():
         action="store_true",
         help="also compare with an eta -> 0 extrapolation at W = 1 (slower)",
     )
+    parser.add_argument(
+        "--grid",
+        type=int,
+        default=N,
+        help="Gamma-centred grid size per direction (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--omega-points",
+        type=int,
+        default=N_OMEGA,
+        help="number of logarithmically spaced frequencies (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--output-stem",
+        default=_OUTPUT_STEM,
+        help="output filename stem (default: %(default)s)",
+    )
     args = parser.parse_args()
+    if args.grid < 9 or args.omega_points < 11:
+        parser.error(
+            "--grid must be at least 9 and --omega-points at least 11"
+        )
     low_frequency_comparison(
         load_silicon_calculator(),
-        np.geomspace(*OMEGA_RANGE, N_OMEGA),
+        np.geomspace(*OMEGA_RANGE, args.omega_points),
         "Silicon",
-        _OUTPUT_STEM,
+        args.output_stem,
         eta_check=args.eta_check,
+        grid=args.grid,
     )
 
 

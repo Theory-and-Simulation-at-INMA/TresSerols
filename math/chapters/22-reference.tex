@@ -161,13 +161,9 @@ the density of states is correct to about $10^{-4}$ on that grid
 the Debye coefficient comes from the model of the acoustic block, fitted to
 the nodes around $\GP$, and converges with the grid. $\Re G$, which depends
 on the whole zone, is offset by $\num{-1.4e-4}$, $\num{-6.1e-5}$ and
-$\num{-1.6e-5}$ of its value on the three grids, nearly constant in
-$\omega$. One defect stands out: on the $24^3$ grid $\Im G$ deviates by
-$\qty{0.7}{\percent}$ at $\omega \approx \qty{4}{\rad\per\pico\second}$, where the
-isosurfaces reach the edge of the box of the acoustic model, two grid steps
-from $\GP$, and pass from the model to the cubes beyond it. This interface is
-the main remaining limitation of the treatment at $\GP$; on the coarser
-grids it lies at higher frequencies, outside the range shown.
+$\num{-1.6e-5}$ of its value on the three grids, nearly constant in $\omega$.
+
+On the $24^3$ grid the first acoustic isosurface meets the interior of a model-box face at $\omega\approx\qty{3.843}{\rad\per\pico\second}$, before reaching a face edge. Splitting the face quadrature only at edge crossings misses the resulting closed contour: at $\omega=\qty{4.064473885}{\rad\per\pico\second}$ the older rule gave relative errors of $\qty{-0.7156}{\percent}$ in $\Im G$ and $\qty{0.09064}{\percent}$ in $\Re G$. The interior turning points and endpoint smoothing of \cref{sec:radial} reduce these to $\qty{-0.1346}{\percent}$ and $\qty{0.000234}{\percent}$, respectively, with the same $24^3$ grid and the same polynomial model. The corrected acoustic contribution agrees with an independently refined integration of that polynomial. The remaining total error also includes the surrounding interpolants, their quadrature, and their matching to the model; this comparison does not separate those contributions. Over the $31$ frequencies shown, the maximum absolute relative deviations on $24^3$ are $\qty{0.135}{\percent}$ in $\Im G$ and $\qty{0.0279}{\percent}$ in $\Re G$. The model is used throughout its fixed box, with regular interpolation outside; there is no switch back to the regular model based on frequency. On the coarser grids this transition lies above the frequency range shown.
 
 For comparison, the tetrahedron reference on $64^3$ points misses about
 \qty{6}{\percent} of the states at $W \approx \qty{3}{(\rad\per\pico\second)^2}$

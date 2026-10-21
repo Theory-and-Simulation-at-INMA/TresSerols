@@ -5,6 +5,7 @@
 #include "line_tools.hpp"
 #include "phase_line.hpp"
 #include "poly3.hpp"
+#include "turning_curves.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -201,7 +202,7 @@ int breakpoints_from_cubics(const double* const cubics[], int n_cubics,
 // inner-axis breakpoint count can change, i.e. where the transverse clip
 // boundary curve crosses in or out through an inner edge -- and at the
 // turning points of that curve inside the box (where wtilde_lo/hi is
-// stationary along the inner axis; TurningCurves, traced once per leaf),
+// stationary along the inner axis; line::TurningCurves, traced once per leaf),
 // where it folds back without touching an inner edge. Segments ending at
 // those points get the smoothstep substitution.
 //
@@ -518,126 +519,6 @@ struct LocalPatch
 // energy, a branch whose W crosses the energy between two nodes is
 // located by bisection.
 
-class TurningCurves
-{
-public:
-    // W at the family's points at outer position x, ordered by position
-    using Slice = std::function<void(double, std::vector<double>&)>;
-
-    explicit TurningCurves(Slice slice, int n_samples = 32)
-        : slice_(std::move(slice))
-    {
-        std::vector<double> xs;
-        for (int j = 0; j <= n_samples; ++j)
-            xs.push_back(double(j) / n_samples);
-        std::vector<std::vector<double>> ws(xs.size());
-        for (std::size_t j = 0; j < xs.size(); ++j)
-            slice_(xs[j], ws[j]);
-        std::vector<double> extra;
-        for (std::size_t j = 0; j + 1 < xs.size(); ++j)
-            if (ws[j].size() != ws[j + 1].size()) {
-                // the number of points changes: bracket where
-                double a = xs[j], b = xs[j + 1];
-                const std::size_t na = ws[j].size();
-                std::vector<double> w;
-                for (int it = 0; it < 50 && b - a > 1e-13; ++it) {
-                    const double m = 0.5 * (a + b);
-                    slice_(m, w);
-                    (w.size() == na ? a : b) = m;
-                }
-                extra.push_back(a);
-                extra.push_back(b);
-            }
-        for (std::size_t j = 1; j + 1 < xs.size(); ++j) {
-            const auto &l = ws[j - 1], &m = ws[j], &r = ws[j + 1];
-            if (l.size() != m.size() || m.size() != r.size())
-                continue;
-            for (std::size_t k = 0; k < m.size(); ++k)
-                if ((m[k] - l[k]) * (r[k] - m[k]) < 0.0)
-                    extra.push_back(extremum(xs[j - 1], xs[j + 1], k,
-                                             m.size(), m[k] < l[k]));
-        }
-        x_ = xs;
-        x_.insert(x_.end(), extra.begin(), extra.end());
-        std::sort(x_.begin(), x_.end());
-        x_.erase(std::unique(x_.begin(), x_.end()), x_.end());
-        w_.resize(x_.size());
-        for (std::size_t j = 0; j < x_.size(); ++j)
-            slice_(x_[j], w_[j]);
-    }
-
-    bool empty() const
-    {
-        for (const auto& w : w_)
-            if (!w.empty())
-                return false;
-        return true;
-    }
-
-    // the x where a branch's W crosses E, appended to `out`
-    void breakpoints(double E, std::vector<double>& out) const
-    {
-        std::vector<double> w;
-        for (std::size_t j = 0; j + 1 < x_.size(); ++j) {
-            const auto &a = w_[j], &b = w_[j + 1];
-            if (a.size() != b.size())
-                continue;
-            for (std::size_t k = 0; k < a.size(); ++k) {
-                if (!((a[k] - E) * (b[k] - E) < 0.0))
-                    continue;
-                double lo = x_[j], hi = x_[j + 1];
-                const bool rising = a[k] < E;
-                for (int it = 0; it < 60 && hi - lo > 1e-14; ++it) {
-                    const double m = 0.5 * (lo + hi);
-                    slice_(m, w);
-                    if (w.size() != a.size())
-                        break;
-                    ((w[k] < E) == rising ? lo : hi) = m;
-                }
-                out.push_back(0.5 * (lo + hi));
-            }
-        }
-    }
-
-private:
-    // the extremum of branch k (minimum if `minimum`) on [a, b]
-    double extremum(double a, double b, std::size_t k, std::size_t n,
-                    bool minimum) const
-    {
-        const double g = 0.5 * (std::sqrt(5.0) - 1.0);
-        std::vector<double> w;
-        auto f = [&](double x) {
-            slice_(x, w);
-            if (w.size() != n)
-                return minimum ? 1e300 : -1e300;
-            return minimum ? w[k] : -w[k];
-        };
-        double c = b - g * (b - a), d = a + g * (b - a);
-        double fc = f(c), fd = f(d);
-        for (int it = 0; it < 80 && b - a > 1e-13; ++it) {
-            if (fc < fd) {
-                b = d;
-                d = c;
-                fd = fc;
-                c = b - g * (b - a);
-                fc = f(c);
-            }
-            else {
-                a = c;
-                c = d;
-                fc = fd;
-                d = a + g * (b - a);
-                fd = f(d);
-            }
-        }
-        return 0.5 * (a + b);
-    }
-
-    Slice slice_;
-    std::vector<double> x_;
-    std::vector<std::vector<double>> w_;
-};
-
 // The real roots in [0, 1] of q0 + q1 s + q2 s^2, ascending.
 int unit_quadratic_roots(double q0, double q1, double q2, double s[2])
 {
@@ -686,9 +567,10 @@ void face_cubic(const LocalPatch& P, double t0, double x, double b[4])
 
 // The face curves' turning family: on the height face t0, the points where
 // the face's band is stationary along the inner axis.
-TurningCurves face_turning(const LocalPatch& P, double t0)
+line::TurningCurves face_turning(const LocalPatch& P, double t0)
 {
-    return TurningCurves([&P, t0](double x, std::vector<double>& w) {
+    return line::TurningCurves([&P, t0](double x,
+                                        std::vector<double>& w) {
         double b[4], s[2];
         face_cubic(P, t0, x, b);
         const int n =
@@ -698,18 +580,6 @@ TurningCurves face_turning(const LocalPatch& P, double t0)
             w.push_back(((b[3] * s[i] + b[2]) * s[i] + b[1]) * s[i] +
                         b[0]);
     });
-}
-
-// The 6-point Gauss-Legendre rule after the smoothstep substitution on
-// [a, b] (x and w overwritten).
-void smoothstep6(double a, double b, double x[6], double w[6])
-{
-    const double h = b - a;
-    for (int i = 0; i < 6; ++i) {
-        const double t = 0.5 * (line::GL6_X[i] + 1.0);
-        x[i] = a + h * t * t * (3.0 - 2.0 * t);
-        w[i] = 0.5 * line::GL6_W[i] * h * 6.0 * t * (1.0 - t);
-    }
 }
 
 
@@ -781,9 +651,9 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                                (leaf.hi[2] - leaf.lo[2]);
     // the face curves' turning points (energy-independent families)
     const LocalPatch local(c, leaf, axis, inner_global, outer_global);
-    std::vector<TurningCurves> turning;
+    std::vector<line::TurningCurves> turning;
     for (double t0 : {0.0, 1.0}) {
-        TurningCurves tc = face_turning(local, t0);
+        line::TurningCurves tc = face_turning(local, t0);
         if (!tc.empty())
             turning.push_back(std::move(tc));
     }
@@ -802,7 +672,7 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                                    outer_hi, W, edge_bp));
         if (!turning.empty()) {
             std::vector<double> tp;
-            for (const TurningCurves& t : turning)
+            for (const line::TurningCurves& t : turning)
                 t.breakpoints(W, tp);
             for (double x : tp)
                 outer_breakpoints.push_back(outer_lo +
@@ -822,9 +692,9 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
         for (int oseg = 0; oseg + 1 < n_obp; ++oseg) {
             // segment ends carry square-root (N, g) and log (Re G)
             // endpoints: the smoothstep substitution
-            smoothstep6(outer_breakpoints[oseg],
-                        outer_breakpoints[oseg + 1], &xo_all[6 * oseg],
-                        &wo_all[6 * oseg]);
+            line::smoothstep6(outer_breakpoints[oseg],
+                              outer_breakpoints[oseg + 1],
+                              &xo_all[6 * oseg], &wo_all[6 * oseg]);
             for (int io = 0; io < 6; ++io) {
                 const int node = 6 * oseg + io;
                 double wlo_cubic[4], whi_cubic[4];
@@ -867,8 +737,8 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
             const double* breakpoints = bp_all[node].data();
             for (int seg = 0; seg + 1 < n_bp_all[node]; ++seg) {
                 double xi[6], wi[6];
-                smoothstep6(breakpoints[seg], breakpoints[seg + 1], xi,
-                            wi);
+                line::smoothstep6(breakpoints[seg],
+                                  breakpoints[seg + 1], xi, wi);
                 for (int ii = 0; ii < 6; ++ii) {
                     const double va =
                         (inner_local == 0) ? xi[ii] : outer_val;

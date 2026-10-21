@@ -553,7 +553,27 @@ the relative deviations from this reference at $\omega = 0.01$ rad/ps are
 | 16³ | −6.1·10⁻⁵ | −7.8·10⁻⁶ |
 | 24³ | −1.6·10⁻⁵ | −3.3·10⁻⁶ |
 
-nearly constant up to a few rad/ps. The largest remaining defect is on 24³
-at $\omega \approx 4$ rad/ps ($\operatorname{Im} G$ off by 0.7 %), where
-the isosurfaces cross the edge of the model's box, two grid steps from Γ.
+nearly constant up to a few rad/ps. On 24³, the first acoustic sheet
+meets the interior of a model-box face at about 3.843 rad/ps, before
+reaching a face edge. An older face quadrature split only at edge
+crossings and missed the resulting closed contour. At
+$\omega=4.064473885$ rad/ps its relative errors were −0.7156 % in
+$\operatorname{Im}G$ and +0.09064 % in $\operatorname{Re}G$.
+Including interior turning points and smoothing the face endpoints reduces
+these to −0.1346 % and +0.000234 %, respectively, on the **same 24³ grid
+and the same fitted model**. The corrected acoustic contribution agrees
+with an independently refined integration of that polynomial. The
+remaining total error includes the surrounding interpolants, their
+quadrature, and their matching to the model; this test does not isolate
+those contributions. The maximum absolute relative errors over the 31
+frequencies are 0.135 % in $\operatorname{Im}G$ and 0.0279 % in
+$\operatorname{Re}G$. No frequency-based fallback disables the model:
+it is integrated throughout its fixed box, with regular interpolation
+outside. See `acoustic_gamma_block.md`, §9, for the face rule and analytic
+closed-contour regressions. To exercise this transition together with all
+reference self-checks, run
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python examples/phonopy_silicon_low_frequency_demo.py --grid 24 --omega-points 31
+```
 The math book (`math/`, chapter 22) discusses these results.

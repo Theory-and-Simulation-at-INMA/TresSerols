@@ -520,3 +520,113 @@ def test_gamma_treatment_rejects_a_crossing_within_reach():
             [0.1],
             gamma_acoustic_radius=2,
         )
+
+
+def _tilted_gamma_model(mu, rotated=False):
+    q = dict(_R2)
+    q.update({(1, 1, 0): -0.5, (1, 0, 1): -0.5, (0, 1, 1): -0.5})
+    c = _gamma_model_coeffs(
+        {b: {m: mu[b] * v for m, v in q.items()} for b in range(3)},
+        degree=2,
+    )
+    U = np.eye(3, dtype=complex)
+    if rotated:
+        rng = np.random.default_rng(971)
+        U, _ = np.linalg.qr(
+            rng.normal(size=(3, 3)) + 1j * rng.normal(size=(3, 3))
+        )
+        H = hermitian3_from_components(np.moveaxis(c, 0, -1))
+        H = np.einsum("ai,...ij,bj->...ab", U, H, U.conj())
+        c = np.moveaxis(hermitian3_components(H), -1, 0)
+    return c, U
+
+
+@pytest.mark.parametrize("rotated", [False, True])
+def test_closed_face_contours_in_projected_gamma_moments(rotated):
+    # Tilted ellipsoids clip six disjoint caps before reaching any edge.
+    # The analytic cap DOS also tests the matrix elements after a complex
+    # frame rotation, not just the trace of the unweighted result.
+    mu = np.array([1.0, 2.0, 4.0])
+    c, U = _tilted_gamma_model(mu, rotated)
+    W = np.array([5 / 6 + 1e-5, 0.85, 0.9, 0.93])
+    w = W[None, :] / mu[:, None]
+    g = (
+        2 * np.pi * np.sqrt(w) / np.sqrt(25 / 32)
+        - 6
+        * np.pi
+        / np.sqrt(15 / 16)
+        * np.maximum(np.sqrt(w / (5 / 6)) - 1, 0)
+    ) / mu[:, None]
+    exact = np.einsum("ib,bw,jb->ijw", U, g, U.conj())
+    delta, pv = _core.scan_gamma_moments(
+        c, _OCTANTS, W, [(0.0, 0.0, 0.0)], degree=0, num_threads=1
+    )
+    assert np.allclose(delta[0, 0], exact, rtol=3e-6, atol=1e-8)
+    _, reg, dos, _ = _core.scan_gamma_cubes(c, _OCTANTS, W, num_threads=1)
+    assert np.allclose(np.trace(delta[0, 0]), dos, rtol=1e-10)
+    # The just-born contour puts radial poles nearly on panel endpoints;
+    # the two numerator evaluations lose a few digits there.
+    assert np.allclose(np.trace(pv[0, 0]), reg, rtol=1e-7)
+    only_delta, no_pv = _core.scan_gamma_moments(
+        c,
+        _OCTANTS,
+        W,
+        [(0.0, 0.0, 0.0)],
+        degree=0,
+        num_threads=1,
+        want_re_g=False,
+    )
+    assert no_pv is None
+    assert np.allclose(only_delta, delta, rtol=1e-11, atol=1e-12)
+
+
+def _tilted_positive_face_pv(w):
+    # Independent reference: integrate rho analytically for a homogeneous
+    # quadratic band, then adaptive scipy quadrature over a positive face.
+    from scipy.integrate import quad
+
+    def roots(a, b, c):
+        return [
+            r.real
+            for r in np.roots([a, b, c])
+            if abs(r.imag) < 1e-10 and 0 < r.real < 1
+        ]
+
+    outer_breaks = roots(15 / 16, -5 / 8, 15 / 16 - w)
+
+    def outer(s):
+        def inner(t):
+            q = 1 + s * s + t * t - (s + t + s * t) / 2
+            r = np.sqrt(w / q)
+            return (-1 + r / 2 * np.log(abs((r + 1) / (r - 1)))) / q
+
+        return quad(
+            inner,
+            0,
+            1,
+            points=roots(1, -(1 + s) / 2, 1 + s * s - s / 2 - w),
+            epsabs=2e-9,
+            epsrel=2e-9,
+        )[0]
+
+    return quad(outer, 0, 1, points=outer_breaks, epsabs=5e-8, epsrel=5e-8)[0]
+
+
+def test_closed_face_contours_pv_against_adaptive_integration():
+    mu = np.array([1.0, 2.0, 4.0])
+    c, U = _tilted_gamma_model(mu, rotated=True)
+    W = np.array([5 / 6 + 1e-5, 0.85, 0.9])
+    # The three positive faces are equivalent by permutation symmetry.
+    diagonal = np.array(
+        [[3 * _tilted_positive_face_pv(w / m) / m for w in W] for m in mu]
+    )
+    exact = np.einsum("ib,bw,jb->ijw", U, diagonal, U.conj())
+    _, pv = _core.scan_gamma_moments(
+        c,
+        np.array([[1, 1, 1]], dtype=np.int32),
+        W,
+        [(0.0, 0.0, 0.0)],
+        degree=0,
+        num_threads=1,
+    )
+    assert np.max(np.abs(pv[0, 0] - exact)) < 1e-4 * np.max(np.abs(exact))

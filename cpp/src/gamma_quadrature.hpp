@@ -15,7 +15,8 @@
 // other two axes in order), (s, t) in [0, 1]^2, rho in [0, 1], Jacobian
 // rho^2. Along a ray the integrals are exact (roots of P on log-spaced
 // panels in rho, so that isosurfaces of any size are resolved); across rays
-// Gauss-Legendre in (s, t), split where the isosurface crosses the base face.
+// Gauss-Legendre in (s, t), split at base-face edge crossings and interior
+// turning points, with endpoint smoothing on cut intervals.
 #pragma once
 
 #include <array>

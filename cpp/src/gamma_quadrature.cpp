@@ -3,6 +3,7 @@
 #include "block3_quadrature.hpp"
 #include "line_tools.hpp"
 #include "phase_line.hpp"
+#include "turning_curves.hpp"
 
 #include <Eigen/Eigenvalues>
 
@@ -652,11 +653,190 @@ struct FixedRay
         }
     }
 };
+// The acoustic block restricted to a pyramid's base face, as polynomials
+// in the two transverse coordinates. Stationary eigenvalues along the inner
+// coordinate trace the missing interior folds of the face's level curves.
+// Everything here is independent of the query energy and frame invariant.
+class PyramidFace
+{
+public:
+    PyramidFace(const GammaModel& model, const int sigma[3], int axis)
+        : degree_(model.degree)
+    {
+        int outer, inner;
+        line::other_axes(axis, outer, inner);
+        const int n = degree_ + 1;
+        for (auto& c : coeffs_)
+            c.assign(n * n, 0.0);
+        for (int i = 0; i <= degree_; ++i)
+            for (int j = 0; i + j <= degree_; ++j)
+                for (int k = 0; i + j + k <= degree_; ++k) {
+                    const int power[3] = {i, j, k};
+                    double sign = 1.0;
+                    for (int a = 0; a < 3; ++a)
+                        if (power[a] % 2)
+                            sign *= sigma[a];
+                    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+                        coeffs_[c][power[outer] * n + power[inner]] +=
+                            sign *
+                            model.coeffs[((c * n + i) * n + j) * n + k];
+                }
+    }
+
+    void stationary_values(
+        double outer, std::vector<double>& values,
+        std::vector<double>* positions = nullptr) const
+    {
+        std::array<Poly, BLOCK3_COMPONENTS> inner;
+        for (int c = 0; c < BLOCK3_COMPONENTS; ++c) {
+            inner[c].resize(degree_ + 1);
+            for (int j = 0; j <= degree_; ++j) {
+                double x = 0.0;
+                for (int i = degree_; i >= 0; --i)
+                    x = x * outer + coeffs_[c][i * (degree_ + 1) + j];
+                inner[c][j] = x;
+            }
+        }
+        const int n = std::max(32, 4 * degree_);
+        std::vector<Spectrum> samples(n + 1);
+        double scale = 0.0;
+        for (int j = 0; j <= n; ++j) {
+            samples[j] = spectrum(inner, double(j) / n);
+            scale =
+                std::max(scale, samples[j].value.cwiseAbs().maxCoeff());
+        }
+        const double tol = 1e-12 * std::max(scale, 1e-300);
+        values.clear();
+        for (int band = 0; band < 3; ++band) {
+            double variation = 0.0;
+            for (const Spectrum& sample : samples)
+                variation =
+                    std::max(variation, std::abs(sample.slope[band]));
+            // A sheet constant along the inner coordinate is already
+            // covered by the face-edge crossings; do not trace a continuum
+            // of identical stationary points.
+            if (variation <= tol)
+                continue;
+            std::vector<double> roots;
+            for (int j = 0; j <= n; ++j) {
+                if (j > 0 && j < n &&
+                    std::abs(samples[j].slope[band]) <= tol)
+                    roots.push_back(double(j) / n);
+                if (j == n || samples[j].slope[band] *
+                                      samples[j + 1].slope[band] >=
+                                  0.0)
+                    continue;
+                double lo = double(j) / n, hi = double(j + 1) / n;
+                const bool rising = samples[j].slope[band] < 0.0;
+                for (int it = 0; it < 50 && hi - lo > 1e-13; ++it) {
+                    const double mid = 0.5 * (lo + hi);
+                    const double slope =
+                        spectrum(inner, mid).slope[band];
+                    if (std::abs(slope) <= tol) {
+                        lo = hi = mid;
+                        break;
+                    }
+                    ((slope < 0.0) == rising ? lo : hi) = mid;
+                }
+                roots.push_back(0.5 * (lo + hi));
+            }
+            std::sort(roots.begin(), roots.end());
+            roots.erase(std::unique(roots.begin(), roots.end(),
+                                    [](double a, double b) {
+                                        return b - a < 1e-10;
+                                    }),
+                        roots.end());
+            for (double t : roots)
+                if (t > line::INTERVAL_EPS &&
+                    t < 1.0 - line::INTERVAL_EPS) {
+                    values.push_back(spectrum(inner, t).value[band]);
+                    if (positions)
+                        positions->push_back(t);
+                }
+        }
+    }
+
+private:
+    struct Spectrum
+    {
+        Eigen::Vector3d value, slope;
+    };
+
+    static Eigen::Matrix3cd matrix(
+        const std::array<double, BLOCK3_COMPONENTS>& c)
+    {
+        Eigen::Matrix3cd h;
+        h.diagonal() << c[0], c[1], c[2];
+        h(0, 1) = C(c[3], c[4]);
+        h(0, 2) = C(c[5], c[6]);
+        h(1, 2) = C(c[7], c[8]);
+        h(1, 0) = std::conj(h(0, 1));
+        h(2, 0) = std::conj(h(0, 2));
+        h(2, 1) = std::conj(h(1, 2));
+        return h;
+    }
+
+    static Spectrum spectrum(
+        const std::array<Poly, BLOCK3_COMPONENTS>& p, double t)
+    {
+        std::array<double, BLOCK3_COMPONENTS> value{}, slope{};
+        for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+            for (int i = static_cast<int>(p[c].size()) - 1; i >= 0;
+                 --i) {
+                slope[c] = slope[c] * t + value[c];
+                value[c] = value[c] * t + p[c][i];
+            }
+        const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3cd> eig(
+            matrix(value));
+        const Eigen::Matrix3cd gradient = eig.eigenvectors().adjoint() *
+                                          matrix(slope) *
+                                          eig.eigenvectors();
+        return {eig.eigenvalues(), gradient.diagonal().real()};
+    }
+
+    int degree_;
+    std::array<Poly, BLOCK3_COMPONENTS> coeffs_;
+};
+
+std::vector<line::TurningCurves> pyramid_turning(
+    const GammaModel& model, const int* signs, int n_cubes)
+{
+    std::vector<line::TurningCurves> out;
+    out.reserve(3 * n_cubes);
+    for (int p = 0; p < 3 * n_cubes; ++p) {
+        const PyramidFace face(model, signs + 3 * (p / 3), p % 3);
+        out.emplace_back([face](double s, std::vector<double>& values) {
+            face.stationary_values(s, values);
+        });
+    }
+    return out;
+}
+
 struct Ray
 {
     std::array<double, 3> dir;
     double weight;
 };
+
+// Smoothstep regularizes square-root and logarithmic endpoints of a
+// cut face interval. Use the higher-order rule only there; uncut faces
+// retain the cached 6 x 6 rule.
+void face_interval(double a, double b, bool cut, std::vector<double>& x,
+                   std::vector<double>& w)
+{
+    const int n = cut ? 16 : 6;
+    x.resize(n);
+    w.resize(n);
+    if (!cut) {
+        line::gauss_legendre_interval(a, b, x.data(), w.data());
+        return;
+    }
+    for (int i = 0; i < n; ++i) {
+        const double t = GL16_X[i];
+        x[i] = a + (b - a) * t * t * (3.0 - 2.0 * t);
+        w[i] = GL16_W[i] * (b - a) * 6.0 * t * (1.0 - t);
+    }
+}
 
 // The rays of one pyramid (apex at Gamma, base face x_a = sigma_a) at one
 // W, appended to `rays`: Gauss-Legendre over the base face, split where the
@@ -664,7 +844,8 @@ struct Ray
 // (then, with defer_plain, no rays are appended: the caller uses the fixed
 // rays).
 bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
-                  double W, GammaScanStats& st, bool defer_plain,
+                  const line::TurningCurves& turning, double W,
+                  GammaScanStats& st, bool defer_plain,
                   std::vector<Ray>& rays)
 {
     int b, c;
@@ -686,17 +867,22 @@ bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
                        PW, Q2);
         interior_real_roots(P, 0.0, 1.0, edge_cache[e], sbp);
     }
+    // A closed contour can appear in the face interior before it reaches
+    // any edge. Its inner stationary points are outer-axis breakpoints too.
+    turning.breakpoints(W, sbp);
     line::finish_breakpoints(sbp, 0.0, 1.0);
     lap.to(&st.seconds_breakpoints);
     // inner breakpoints at every outer node: the isosurface crossing the
     // base face along t
     std::vector<double> xs_all, ws_all;
     std::vector<std::vector<double>> tbp_all;
+    const PyramidFace face(m, sigma, a);
+    std::vector<double> stationary;
     bool plain = sbp.size() == 2;
     for (std::size_t si = 0; si + 1 < sbp.size(); ++si) {
-        double xs[6], ws[6];
-        line::gauss_legendre_interval(sbp[si], sbp[si + 1], xs, ws);
-        for (int is = 0; is < 6; ++is) {
+        std::vector<double> xs, ws;
+        face_interval(sbp[si], sbp[si + 1], sbp.size() > 2, xs, ws);
+        for (std::size_t is = 0; is < xs.size(); ++is) {
             tbp.clear();
             double base[3], dir[3];
             base[a] = sigma[a];
@@ -709,6 +895,11 @@ bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
             characteristic(invariants(model_on_line(m, base, dir)), W,
                            P, PW, Q2);
             interior_real_roots(P, 0.0, 1.0, face_cache, tbp);
+            // Just outside a closed contour the PV integrand has a sharp
+            // but finite peak at its inner stationary point. Split there
+            // too, so endpoint smoothing also resolves this near miss.
+            if (sbp.size() > 2)
+                face.stationary_values(xs[is], stationary, &tbp);
             line::finish_breakpoints(tbp, 0.0, 1.0);
             plain = plain && tbp.size() == 2;
             xs_all.push_back(xs[is]);
@@ -722,10 +913,10 @@ bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
     for (std::size_t node = 0; node < xs_all.size(); ++node) {
         const std::vector<double>& t_bp = tbp_all[node];
         for (std::size_t ti = 0; ti + 1 < t_bp.size(); ++ti) {
-            double xt[6], wt[6];
-            line::gauss_legendre_interval(t_bp[ti], t_bp[ti + 1], xt,
-                                          wt);
-            for (int it = 0; it < 6; ++it) {
+            std::vector<double> xt, wt;
+            face_interval(t_bp[ti], t_bp[ti + 1], t_bp.size() > 2, xt,
+                          wt);
+            for (std::size_t it = 0; it < xt.size(); ++it) {
                 Ray r;
                 r.dir[a] = sigma[a];
                 r.dir[b] = sigma[b] * xs_all[node];
@@ -740,15 +931,15 @@ bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
 
 // One pyramid at one W (see pyramid_rays).
 bool pyramid_contribution(const GammaModel& m, const int sigma[3],
-                          int a, double W,
-                          const std::vector<double>& edges,
+                          int a, const line::TurningCurves& turning,
+                          double W, const std::vector<double>& edges,
                           std::vector<RootCache>& ray_caches,
                           double& vol, double& regf, double& dos,
                           long long& n_rays, GammaScanStats& st,
                           bool defer_plain, bool want_re_g)
 {
     std::vector<Ray> rays;
-    if (pyramid_rays(m, sigma, a, W, st, defer_plain, rays))
+    if (pyramid_rays(m, sigma, a, turning, W, st, defer_plain, rays))
         return true;
     line::Lap lap(true);
     const double base[3] = {0.0, 0.0, 0.0};
@@ -1352,6 +1543,10 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
     pv.assign(size, 0.0);
     delta.assign(size, 0.0);
     const int n_pyr = 3 * n_cubes;
+    line::Lap turning_lap(true);
+    const auto turning = pyramid_turning(model, cube_signs, n_cubes);
+    if (stats)
+        turning_lap.to(&stats->seconds_breakpoints);
     std::vector<GammaScanStats> t_stats(nthreads);
     long long rays = 0;
 
@@ -1369,7 +1564,7 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
             std::vector<Ray> list;
             plain[w * n_pyr + p] =
                 pyramid_rays(model, cube_signs + 3 * (p / 3), p % 3,
-                             W_query[w], st, true, list);
+                             turning[p], W_query[w], st, true, list);
             for (const Ray& r : list) {
                 line::Lap lap(true);
                 MomentRay mr(model, r, edges, degree, theta, false);
@@ -1456,6 +1651,10 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
     (void)num_threads;
 #endif
     const int n_pyr = 3 * n_cubes;
+    line::Lap turning_lap(true);
+    const auto turning = pyramid_turning(model, cube_signs, n_cubes);
+    if (stats)
+        turning_lap.to(&stats->seconds_breakpoints);
     auto thread = [] {
 #ifdef _OPENMP
         return omp_get_thread_num();
@@ -1482,9 +1681,9 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
         for (int p = 0; p < n_pyr; ++p)
             plain[static_cast<std::size_t>(w) * n_pyr + p] =
                 pyramid_contribution(model, cube_signs + 3 * (p / 3),
-                                     p % 3, W_query[w], edges, caches,
-                                     vol, regf, dos, n_rays, st, true,
-                                     want_re_g);
+                                     p % 3, turning[p], W_query[w],
+                                     edges, caches, vol, regf, dos,
+                                     n_rays, st, true, want_re_g);
         N_out[w] = vol;
         ReG_out[w] = regf;
         dos_out[w] = dos;

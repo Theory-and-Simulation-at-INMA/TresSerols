@@ -658,16 +658,58 @@ Jacobian folded into the numerator, $N(\rho) = \rho^2 P_W(\rho)$:
   $\sum \lvert N(\rho_r)\rvert / \lvert P'(\rho_r)\rvert$ (§5.3).
 - **$N$** from the Descartes count (5.8) at the midpoints between real roots,
   weighted by $\int \rho^2\, d\rho$ over each interval.
-- **Across rays**, $(s, t) \in [0, 1]^2$ is integrated by 6 × 6
-  Gauss–Legendre, split where the isosurface crosses the pyramid's base face
-  (the roots of $P$ along the base's edges and lines), as in §8 step 3.
+- **Across rays**, $(s,t)\in[0,1]^2$ is split at the base-face edge
+  crossings **and interior turning points** of the isosurface. Edge roots
+  alone are insufficient: a closed contour can appear inside a face before
+  touching any of its edges. For a simple eigenvalue sheet $\lambda_b(s,t)$,
+  its outer-coordinate turning points satisfy
+  $$\lambda_b(s,t)=W,\qquad \partial_t\lambda_b(s,t)=0,$$
+  equivalently $P=P_t=0$ when $P_W\ne0$. The implementation finds the inner
+  stationary points using the eigenvalue slopes
+  $u_b^\dagger(\partial_tH)u_b$ of the Hermitian face restriction. It traces
+  their stationary-value families once, independently of $W$, refining
+  sampled extrema and changes in the number of stationary points; each
+  queried $W$ then supplies outer breakpoints by bisection. This shares the
+  scalar engine's `TurningCurves` helper (`cpp/src/turning_curves.hpp`).
+  This is numerical tracing, not a rigorous certificate that every possible
+  stationary family of an arbitrary high-degree model has been found.
+- **Face endpoints.** At each outer node, the inner intervals are split at
+  the roots of $P(s,t,W)$ and, on an outer-split face, at inner stationary
+  points too. The latter resolve the sharp but finite principal-value
+  peaks just outside a closed contour. Cut intervals use 16-point
+  Gauss–Legendre after $x=a+(b-a)\xi^2(3-2\xi)$, including its Jacobian,
+  to regularize square-root and logarithmic endpoints. Intervals without
+  these splits retain the six-point rule; completely uncut pyramids retain
+  their cached 6 × 6 rays. Total scans and projected moments use exactly
+  the same face construction, with no change to the public API.
+
+**Analytic regression.** The quadratic model
+$H=\operatorname{diag}(1,2,4)q$, with
+$q=x^2+y^2+z^2-(xy+xz+yz)/2$, provides a check independent of phonopy.
+For $5/6<W<15/16$ its first ellipsoid clips six disjoint face caps in
+$[-1,1]^3$ without reaching an edge. Writing $\alpha=5/6$,
+$\beta=15/16$, and $\det Q=25/32$, the volume and DOS of this sheet are
+$$V(W)=\frac{4\pi W^{3/2}}{3\sqrt{\det Q}}
+ -\frac{6\pi}{\sqrt\beta}
+ \left[\frac{2W^{3/2}}{3\sqrt\alpha}-W+\frac\alpha3\right],$$
+$$g(W)=\frac{2\pi\sqrt W}{\sqrt{\det Q}}
+ -\frac{6\pi}{\sqrt\beta}\left[\sqrt{W/\alpha}-1\right].$$
+Below $\alpha$ the cap terms vanish; sheet $\mu q$ contributes
+$V(W/\mu)$ and $g(W/\mu)/\mu$. The C++ regression includes a contour just
+above its birth. Python tests also check the full projected DOS matrix
+under a complex constant frame rotation, its total trace, the DOS-only
+path, and principal-value moments against independent adaptive integration
+of the homogeneous quadratic model's analytic radial integral.
 
 `scan_gamma_cubes` (C++, parallel over $W$) returns $N$,
 $\operatorname{Re} G$ and $g$ in index-unit volume; the Python wrapper
-`integrate_gamma_cubes` scales by the cube volume $1/(N_a N_b N_c)$. The cost
-is independent of the grid size: about 13 s for the 8 cubes and 1000 $W$
-values on Si ($7.8 \times 10^5$ rays per $W$); the same for the 64 cubes of
-§9b, which use the same number of rays.
+`integrate_gamma_cubes` scales by the cube volume $1/(N_a N_b N_c)$.
+The base-face topology work depends on the model and query energies, not
+on a dense spatial sampling grid. Energies without face cuts reuse cached
+6 × 6 rays; intersected faces require extra intervals and higher-order
+rules. Enlarging the integration from the 8 cubes to the rescaled 64-cube
+box of §9b does not itself introduce additional pyramids, although changing
+the face topology can change the number of rays at a given energy.
 
 ## 9b. The whole box: the model over all 64 cubes
 
@@ -890,6 +932,16 @@ variants:
 | model in the 8 cubes, grid block patches around | −3.0e-4 flat; −6e-4 at $\omega \approx 4$ | 7e-5; blip −1 % at $\omega \approx 4$ |
 | model patches in the 56 (§9b) | −2.4e-4 flat; +5e-4 at $\omega \approx 4$ | spike +10 % at $\omega \approx 4$ |
 | model over the whole box, radial (the method) | within −1.5e-4 everywhere | within 3e-4 everywhere |
+
+The 24³ comparison exercises the base-face topology rather than only the
+long-wavelength limit. At $\omega=4.064473885$ rad/ps, adding the interior
+turning points of §9 changes the relative $\operatorname{Im}G$ error from
+−0.7156 % to −0.1346 %, and $\operatorname{Re}G$ from +0.09064 % to
++0.000234 %, without changing the spatial grid or fitted polynomial. The
+residual is not attributed solely to the interface: the surrounding
+interpolation and its quadrature also contribute. The model remains active
+inside the full box. Reproducible data: `math/scripts/validation/lowfreq.py`;
+reference details and example command: `low_frequency_reference.md`.
 
 **Graphite** (`examples/phonopy_graphite_demo.py`). Rule 4 needs a
 160 × 160 × 12 grid (§10), and then allows only the model's box there

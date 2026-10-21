@@ -153,13 +153,28 @@ coefficients push a root far away. At $W = 0$ exactly, every entry
 vanishes at the apex, and the common power of $\rho$ is divided out
 first.
 
-\paragraph{Across the rays.} The base $(s, t) \in [0, 1]^2$ is integrated with
-the six-point rule in each direction, split where the isosurface crosses
-the pyramid's base (the roots of $P$ along its edges and lines), as in
-\cref{ch:transverse}.
+\paragraph{Across the rays.} The base $\pqty*{s,t}\in[0,1]^2$ is split at edge crossings and at interior turning points of the base-face contours. The latter are essential: an isosurface can first meet the interior of a face as a closed contour, while every edge remains untouched. For a simple eigenvalue sheet $\lambda_b\pqty*{s,t}$ the outer turning points obey
+\begin{equation}
+  \lambda_b\pqty*{s,t}=W, \qquad \diffp{\lambda_b}{t}=0,
+  \label{eq:gamma-face-turning}
+\end{equation}
+equivalently $P=P_t=0$ if $P_W\ne0$. The inner stationary points are located numerically from $u_b^\dagger\pqty*{\diffp{H}{t}}u_b$, using the Hermitian restriction of the model to the face. Their stationary-value families are traced once, independently of $W$, with refinement at sampled extrema and changes in the number of stationary points. Intersections of those families with each queried $W$ give outer breakpoints by bisection. The shared stationary-family helper is also used by the scalar engine of \cref{ch:transverse}; its numerical tracing does not constitute a rigorous certificate for all possible stationary families of an arbitrary high-degree polynomial model.
 
-The cost does not depend on the grid: the same number of rays is used for
-any $N$.
+At each outer quadrature node the inner coordinate is split at its isosurface crossings and, on an outer-split face, at stationary points. Those stationary splits resolve the sharp but finite principal-value peaks immediately outside a contour. A cut interval $[a,b]$ uses a sixteen-point Gauss--Legendre rule after
+\begin{equation}
+  x=a+\pqty*{b-a}\xi^2\pqty*{3-2\xi}, \qquad \dl{x}=6\pqty*{b-a}\xi\pqty*{1-\xi}\dl{\xi},
+  \qquad 0\le\xi\le1,
+  \label{eq:gamma-face-smoothing}
+\end{equation}
+which regularizes the square-root and logarithmic endpoint behaviour. Unsplit intervals retain the six-point rule, and completely uncut pyramids retain cached $6\times6$ rays. The same construction is used for total quantities and projected moments. The number of spatial grid points is unchanged; extra rays are required only by the local face topology.
+
+\paragraph{A closed-contour check.} For $q=x^2+y^2+z^2-\pqty*{xy+xz+yz}/2$, an ellipsoid $q\le W$ in $[-1,1]^3$ clips six disjoint face caps when $\alpha=5/6<W<15/16=\beta$, before reaching any edge. With $\det Q=25/32$, its volume is
+\begin{equation}
+ V\pqty*{W}=\frac{4\pi W^{3/2}}{3\sqrt{\det Q}}-\frac{6\pi}{\sqrt\beta}\bqty*{\frac{2W^{3/2}}{3\sqrt\alpha}-W+\frac\alpha3},
+ \qquad g\pqty*{W}=\diff{V}{W}.
+ \label{eq:gamma-face-caps}
+\end{equation}
+Below $\alpha$ the cap term vanishes. The tests use $H=\operatorname{diag}\pqty*{1,2,4}q$, including energies just above the birth of a contour, and check the analytic DOS both as a total and as a projected matrix after a complex constant frame rotation. Independent adaptive face integration of the analytic radial resolvent checks the principal-value moments.
 
 \section{Rules and checks}
 \label{sec:gamma-rules}
