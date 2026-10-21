@@ -22,8 +22,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # -- project ---------------------------------------------------------------
 
 project = "TresSerols"
-author = "Jesús Carrete Montaña"
-copyright = "2026, Jesús Carrete Montaña <jcarrete@unizar.es>"
+author = "\n".join(("Jesús Carrete Montaña", "Martí Raya-Moreno"))
+copyright = "\n".join(
+    (
+        "2026, Jesús Carrete Montaña <jcarrete@unizar.es>",
+        "2026, Martí Raya-Moreno <martirm@physik.hu-berlin.de>",
+    )
+)
 release = tres_serols.__version__
 version = ".".join(release.split(".")[:2])
 
