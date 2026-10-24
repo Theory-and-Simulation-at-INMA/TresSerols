@@ -240,8 +240,13 @@ fitted bands are then evaluated by fast Fourier transform on a mesh several
 times denser, and the density of states and the transport distribution are
 histograms of those values in energy bins.
 
-The two methods use the same input, energies and gradients at the computed
-points, and differ in both steps. BoltzTraP2's model is global, a
+Here the two methods use the same input, energies and gradients at the
+computed points, and differ in both steps. BoltzTraP2 asks less of that
+input: its fit accepts any set of $\vb k$-points, such as the irreducible
+points of a calculation, with or without the gradients, whereas the
+library needs values and gradients at every node of a regular grid over
+the whole zone. The two are complementary, and in the test below the
+first supplies the input of the second. BoltzTraP2's model is global, a
 Fourier series that is analytic everywhere and as smooth as the roughness
 functional makes it; the library's is local, a tricubic patch per cube,
 $C^1$ across faces, determined by the data of the cube's stencil only. The
