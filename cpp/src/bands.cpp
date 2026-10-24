@@ -7,6 +7,7 @@
 #include "tres_serols/errors.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <tuple>
@@ -493,6 +494,123 @@ BandDeltaWeights band_delta_weights(
         }
         out.start.push_back(static_cast<Index>(out.band.size()));
     }
+    return out;
+}
+
+namespace
+{
+
+// The gradient of the tricubic sum_{ijk} c[16 i + 4 j + k] x^i y^j z^k at x
+// (cube-local coordinates).
+std::array<double, 3> patch_gradient(const double c[64],
+                                     const std::array<double, 3>& x)
+{
+    double p[3][4], d[3][4];
+    for (int a = 0; a < 3; ++a) {
+        p[a][0] = 1.0;
+        d[a][0] = 0.0;
+        for (int m = 1; m < 4; ++m) {
+            p[a][m] = p[a][m - 1] * x[a];
+            d[a][m] = m * p[a][m - 1];
+        }
+    }
+    std::array<double, 3> g{0.0, 0.0, 0.0};
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            for (int k = 0; k < 4; ++k) {
+                const double ck = c[16 * i + 4 * j + k];
+                g[0] += ck * d[0][i] * p[1][j] * p[2][k];
+                g[1] += ck * p[0][i] * d[1][j] * p[2][k];
+                g[2] += ck * p[0][i] * p[1][j] * d[2][k];
+            }
+    return g;
+}
+
+} // namespace
+
+BandVelocityDos band_velocity_dos(
+    const BandGrid& bands,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    const SpectraOptions& options, const BandCubeMask* mask)
+{
+    if (options.max_depth < 0)
+        throw InvalidInput("max_depth must be >= 0");
+    const GridShape& shape = bands.shape();
+    const Index n_bands = bands.n_bands();
+    const Index n_cubes = shape.n_cubes();
+    const Index n_e = energies.size();
+    check_mask(mask, n_bands, shape);
+    const BandPatches patches(bands, options.num_threads);
+    const std::vector<double> e(energies.data(), energies.data() + n_e);
+    const std::vector<double> sorted_e = sorted_copy(e);
+    // dE/du_a = N_a dP/dx_a: the patch is in cube-local coordinates
+    const double n_a[3] = {double(shape[0]), double(shape[1]),
+                           double(shape[2])};
+    // the components (00, 11, 22, 12, 02, 01)
+    static constexpr int A_[6] = {0, 1, 2, 1, 0, 0};
+    static constexpr int B_[6] = {0, 1, 2, 2, 2, 1};
+
+    std::vector<BandArray> tensor(6, BandArray::Zero(n_bands, n_e));
+    BandArray dos = BandArray::Zero(n_bands, n_e);
+#ifdef _OPENMP
+    const int nthreads = options.num_threads > 0
+                             ? options.num_threads
+                             : omp_get_max_threads();
+#endif
+    const Index total = n_bands * n_cubes;
+#ifdef _OPENMP
+#pragma omp parallel num_threads(nthreads)
+#endif
+    {
+        std::vector<BandArray> local_t(6,
+                                       BandArray::Zero(n_bands, n_e));
+        BandArray local_dos = BandArray::Zero(n_bands, n_e);
+#ifdef _OPENMP
+#pragma omp for schedule(dynamic)
+#endif
+        for (Index flat = 0; flat < total; ++flat) {
+            const Index band = flat / n_cubes;
+            const Index cube = flat % n_cubes;
+            if (mask) {
+                const auto [i, j, k] = shape.unflat(cube);
+                if (!(*mask)(band, i, j, k))
+                    continue;
+            }
+            const hermite::Coefficients c = patches.patch(band, cube);
+            if (!reaches_any(sorted_e, patch_range(c.data())))
+                continue;
+            const std::vector<Leaf> leaves =
+                build_leaf_decomposition(c.data(), options.max_depth);
+            cube_scan_points(
+                c.data(), leaves, e,
+                [&](std::size_t w, const std::array<double, 3>& x,
+                    double weight) {
+                    const std::array<double, 3> gx =
+                        patch_gradient(c.data(), x);
+                    const double gu[3] = {
+                        n_a[0] * gx[0], n_a[1] * gx[1], n_a[2] * gx[2]};
+                    for (int q = 0; q < 6; ++q)
+                        local_t[q](band, Index(w)) +=
+                            weight * gu[A_[q]] * gu[B_[q]];
+                    local_dos(band, Index(w)) += weight;
+                });
+        }
+#ifdef _OPENMP
+#pragma omp critical
+#endif
+        {
+            for (int q = 0; q < 6; ++q)
+                tensor[q] += local_t[q];
+            dos += local_dos;
+        }
+    }
+    const double scale = shape.cube_volume() *
+                         options.volume_prefactor * options.degeneracy;
+    BandVelocityDos out;
+    out.energies = energies;
+    for (BandArray& t : tensor)
+        out.tensor.push_back(scale * t);
+    out.dos = scale * dos;
     return out;
 }
 

@@ -181,6 +181,31 @@ tsrls_status tsrls_band_delta_weights_2d(
     int64_t n_energies, const tsrls_spectra_options* options,
     const uint8_t* mask, tsrls_band_weights** out);
 
+/* --- velocity-weighted DOS (see bands.hpp, BandVelocityDos) ------------- */
+
+/** The tensor \f$M_{ab}(E) = \int (\partial E_n/\partial u_a)(\partial
+ * E_n/\partial u_b) \delta(E - E_n) d^d u\f$ per band, in REDUCED
+ * coordinates, from the gradient of each band's own patch at the quadrature
+ * points of the delta function. `tensor` is (n_bands, n_components,
+ * n_energies) row-major, the components being (00, 11, 22, 12, 02, 01) in
+ * three dimensions, (00, 11, 01) in two and (00) in one; `dos`, (n_bands,
+ * n_energies), is \f$g(E)\f$ from the same points. With the direct lattice
+ * vectors as the rows of A, the Cartesian tensor in \f$\mathbf k = 2\pi
+ * \mathbf q\f$ is \f$A^T M A / (2\pi)^2\f$. `options` and `mask` as for the
+ * DOS path of the same dimension. */
+tsrls_status tsrls_band_velocity_dos(
+    const tsrls_band_grid* bands, const double* energies,
+    int64_t n_energies, const tsrls_spectra_options* options,
+    const uint8_t* mask, double* tensor, double* dos);
+tsrls_status tsrls_band_velocity_dos_2d(
+    const tsrls_band_grid_2d* bands, const double* energies,
+    int64_t n_energies, const tsrls_spectra_options* options,
+    const uint8_t* mask, double* tensor, double* dos);
+tsrls_status tsrls_band_velocity_dos_1d(
+    const tsrls_band_grid_1d* bands, const double* energies,
+    int64_t n_energies, const tsrls_spectra_options* options,
+    const uint8_t* mask, double* tensor, double* dos);
+
 /* --- phonons (see phonons.hpp) ------------------------------------------ */
 
 /** The crystal's symmetry, from spglib: lattice vectors as rows (row-major

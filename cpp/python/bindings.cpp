@@ -400,12 +400,22 @@ tres_serols::StridedView<T, Rank> mutable_view_of(py::array_t<T>& a,
 using MaskIn = py::array_t<std::uint8_t,
                            py::array::c_style | py::array::forcecast>;
 
-// band_dos -> (N, dos), band_greens -> (re_g, im_g), each (n_bands, n)
-// The band paths over any grid (BandGrid or BandGrid1D) and its mask.
+// The per-band paths: band_dos -> (N, dos), band_greens -> (re_g, im_g),
+// each (n_bands, n); band_velocity_dos -> (tensor (n_bands, n_components,
+// n), dos (n_bands, n)).
+enum class BandPath
+{
+    dos,
+    greens,
+    velocity
+};
+
+// The band paths over any grid (BandGrid, BandGrid2D or BandGrid1D) and its
+// mask.
 template<class Grid, class Mask>
 py::tuple band_path_on(const Grid& bands, const CArray& energies,
                        const tres_serols::SpectraOptions& opts,
-                       const Mask* m, bool greens)
+                       const Mask* m, BandPath path)
 {
     using namespace tres_serols;
     auto to_numpy = [](const BandArray& a) {
@@ -415,7 +425,23 @@ py::tuple band_path_on(const Grid& bands, const CArray& energies,
     };
     const Eigen::Map<const Eigen::VectorXd> e(energies.data(),
                                               energies.size());
-    if (greens) {
+    if (path == BandPath::velocity) {
+        BandVelocityDos v;
+        {
+            py::gil_scoped_release release;
+            v = band_velocity_dos(bands, e, opts, m);
+        }
+        const py::ssize_t n_b = v.dos.rows(), n_e = v.dos.cols(),
+                          n_c = py::ssize_t(v.tensor.size());
+        py::array_t<double> t({n_b, n_c, n_e});
+        auto tt = t.mutable_unchecked<3>();
+        for (py::ssize_t b = 0; b < n_b; ++b)
+            for (py::ssize_t c = 0; c < n_c; ++c)
+                for (py::ssize_t w = 0; w < n_e; ++w)
+                    tt(b, c, w) = v.tensor[c](b, w);
+        return py::make_tuple(t, to_numpy(v.dos));
+    }
+    if (path == BandPath::greens) {
         BandGreens s;
         {
             py::gil_scoped_release release;
@@ -502,7 +528,7 @@ py::tuple py_band_path(const py::array_t<double>& values,
                        const CArray& energies,
                        std::optional<MaskIn> mask, int max_depth,
                        double volume_prefactor, double degeneracy,
-                       int num_threads, bool greens)
+                       int num_threads, BandPath path)
 {
     using namespace tres_serols;
     if (energies.ndim() != 1)
@@ -523,7 +549,7 @@ py::tuple py_band_path(const py::array_t<double>& values,
                 mask->data(), {mask->shape(0), mask->shape(1)});
         }
         return band_path_on(bands, energies, opts,
-                            mask_view ? &*mask_view : nullptr, greens);
+                            mask_view ? &*mask_view : nullptr, path);
     }
     if (values.ndim() == 3) {
         const BandGrid2D bands(view_of<3>(values, "values"),
@@ -538,7 +564,7 @@ py::tuple py_band_path(const py::array_t<double>& values,
                 {mask->shape(0), mask->shape(1), mask->shape(2)});
         }
         return band_path_on(bands, energies, opts,
-                            mask_view ? &*mask_view : nullptr, greens);
+                            mask_view ? &*mask_view : nullptr, path);
     }
     const BandGrid bands(view_of<4>(values, "values"),
                          view_of<5>(gradients, "gradients"));
@@ -552,7 +578,7 @@ py::tuple py_band_path(const py::array_t<double>& values,
                            mask->shape(2), mask->shape(3)});
     }
     return band_path_on(bands, energies, opts,
-                        mask_view ? &*mask_view : nullptr, greens);
+                        mask_view ? &*mask_view : nullptr, path);
 }
 
 // Per-node weights of the per-band engine (internal: the projected paths'
@@ -2256,9 +2282,10 @@ PYBIND11_MODULE(_core, m)
                      const CArray& energies, std::optional<MaskIn> mask,
                      int max_depth, double volume_prefactor,
                      double degeneracy, int num_threads) {
-                return py_band_path(values, gradients, energies, mask,
-                                    max_depth, volume_prefactor,
-                                    degeneracy, num_threads, greens);
+                return py_band_path(
+                    values, gradients, energies, mask, max_depth,
+                    volume_prefactor, degeneracy, num_threads,
+                    greens ? BandPath::greens : BandPath::dos);
             },
             py::arg("values"), py::arg("gradients"),
             py::arg("energies"), py::arg("mask") = py::none(),
@@ -2271,6 +2298,26 @@ PYBIND11_MODULE(_core, m)
                    : "The DOS path per band: (N, dos), each (n_bands, "
                      "n_energies), over all cubes or the (band,i,j,k) "
                      "selected by mask.");
+    m.def(
+        "band_velocity_dos",
+        [](const py::array_t<double>& values,
+           const py::array_t<double>& gradients, const CArray& energies,
+           std::optional<MaskIn> mask, int max_depth,
+           double volume_prefactor, double degeneracy,
+           int num_threads) {
+            return py_band_path(values, gradients, energies, mask,
+                                max_depth, volume_prefactor, degeneracy,
+                                num_threads, BandPath::velocity);
+        },
+        py::arg("values"), py::arg("gradients"), py::arg("energies"),
+        py::arg("mask") = py::none(), py::arg("max_depth") = 6,
+        py::arg("volume_prefactor") = 1.0, py::arg("degeneracy") = 1.0,
+        py::arg("num_threads") = 0,
+        "The velocity-weighted DOS per band in reduced coordinates: "
+        "(tensor (n_bands, n_components, n_energies), dos (n_bands, "
+        "n_energies)), components (00, 11, 22, 12, 02, 01), (00, 11, "
+        "01) "
+        "or (00) by dimension.");
     m.def(
         "band_delta_weights", &py_band_delta_weights, py::arg("values"),
         py::arg("gradients"), py::arg("energies"),

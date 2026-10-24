@@ -325,6 +325,68 @@ TEST(Bands2D, OptionsMaskAndErrors)
                  InvalidInput);
 }
 
+TEST(Bands2D, VelocityDos)
+{
+    // g from the same points as band_dos'; by the u <-> v symmetry M_00 =
+    // M_11 and M_01 = 0 (to the quadrature's error); by the identity
+    // int (dE/du_a)^2 delta(E - E) du = int_{E(u) < E} d^2E/du_a^2 du and
+    // d^2E/du^2 + d^2E/dv^2 = -(2 pi)^2 E, the trace's derivative is
+    // -(2 pi)^2 E g(E); the C interface's (band, component, energy)
+    const Index n = 24;
+    const Square sq(n);
+    Eigen::VectorXd e(6);
+    e << -5.0, -3.1, -1.3, 0.7, 2.9, 2.9 + 1e-4;
+    const BandDos d = band_dos(sq.grid(), e);
+    const BandVelocityDos v = band_velocity_dos(sq.grid(), e);
+    ASSERT_EQ(v.tensor.size(), 3u);
+    EXPECT_LT((v.dos - d.dos).abs().maxCoeff(),
+              1e-13 * d.dos.abs().maxCoeff());
+    const double big = v.tensor[0].abs().maxCoeff();
+    EXPECT_EQ(v.tensor[0](0, 0), 0.0);
+    EXPECT_LT((v.tensor[0] - v.tensor[1]).abs().maxCoeff(), 1e-6 * big);
+    EXPECT_LT(v.tensor[2].abs().maxCoeff(), 1e-6 * big);
+    const double slope = (v.total(0)(5) + v.total(1)(5) -
+                          v.total(0)(4) - v.total(1)(4)) /
+                         1e-4;
+    EXPECT_NEAR(slope, -4.0 * M_PI * M_PI * 2.9 * d.dos(0, 4),
+                1e-3 * std::abs(slope));
+
+    tsrls_band_grid_2d g{};
+    g.n_bands = 1;
+    g.shape[0] = g.shape[1] = n;
+    g.values = sq.E.data();
+    g.values_strides[0] = n * n;
+    g.values_strides[1] = n;
+    g.values_strides[2] = 1;
+    g.gradients = sq.dE.data();
+    g.gradients_strides[0] = 2 * n * n;
+    g.gradients_strides[1] = 2 * n;
+    g.gradients_strides[2] = 2;
+    g.gradients_strides[3] = 1;
+    std::vector<double> t(3 * 6), vg(6);
+    ASSERT_EQ(tsrls_band_velocity_dos_2d(&g, e.data(), 6, nullptr,
+                                         nullptr, t.data(), vg.data()),
+              TSRLS_OK)
+        << tsrls_last_error();
+    for (int w = 0; w < 6; ++w) {
+        EXPECT_NEAR(vg[w], v.dos(0, w), 1e-13 * big);
+        for (int c = 0; c < 3; ++c)
+            EXPECT_NEAR(t[c * 6 + w], v.tensor[c](0, w), 1e-13 * big);
+    }
+
+    // a mask: half the zone's squares, which by the v -> -v symmetry
+    // carry half of M_00
+    std::vector<std::uint8_t> m(n * n);
+    for (Index k = 0; k < n * n; ++k)
+        m[k] = (k % n) < n / 2;
+    const BandSquareMask mask =
+        BandSquareMask::row_major(m.data(), {1, n, n});
+    const BandVelocityDos vm =
+        band_velocity_dos(sq.grid(), e, {}, &mask);
+    EXPECT_LT((2.0 * vm.tensor[0] - v.tensor[0]).abs().maxCoeff(),
+              1e-6 * big);
+}
+
 TEST(Bands2D, DeltaWeights)
 {
     // the delta-function weights: summed over the nodes they are band_dos'

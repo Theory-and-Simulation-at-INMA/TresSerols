@@ -12,7 +12,7 @@ program test_bands_2d
     integer, parameter :: na = 12, nb = 10, n_bands = 2, n_e = 4
     real(c_double), allocatable, target :: values(:, :, :), gradients(:, :, :, :)
     real(c_double), allocatable :: n(:, :), dos(:, :), re_g(:, :), im_g(:, :)
-    real(c_double), allocatable :: n_all(:, :)
+    real(c_double), allocatable :: n_all(:, :), tensor(:, :, :, :), g(:, :)
     real(c_double) :: energies(n_e), c_n(n_e, n_bands), c_dos(n_e, n_bands)
     real(c_double) :: pi, x, y, sums(n_bands)
     logical :: mask(na, nb, n_bands)
@@ -106,6 +106,18 @@ program test_bands_2d
     call band_delta_weights(values, gradients, energies, weights, mask=mask)
     call check(all(weights%bands == 1) .and. size(weights%bands) > 0, &
                "weights mask")
+
+    ! the velocity-weighted DOS: g from the same points at E = 1, and a
+    ! symmetric, diagonal tensor (each band is even in u and in v)
+    call band_velocity_dos(values, gradients, energies, tensor, g)
+    call check(all(shape(tensor) == [2, 2, n_e, n_bands]), "tensor shape")
+    call check(maxval(abs(g(3, :) - dos(3, :))) < 1e-12_c_double * &
+               maxval(dos(3, :)), "velocity DOS's g")
+    call check(all(tensor(1, 2, :, :) == tensor(2, 1, :, :)) .and. &
+               maxval(abs(tensor(1, 2, :, :))) < 1e-6_c_double * &
+               maxval(tensor), "symmetric, diagonal tensor")
+    call band_velocity_dos(values, gradients, energies, tensor, g, mask=mask)
+    call check(all(tensor(:, :, :, 2) == 0), "velocity DOS with a mask")
 
 contains
 

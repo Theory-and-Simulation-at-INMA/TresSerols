@@ -139,6 +139,36 @@ TEST(Bands1D, ChainConvergesToExact)
     }
 }
 
+TEST(Bands1D, VelocityDosConvergesToExact)
+{
+    // int (dE/du)^2 delta(E - E(u)) du = 2 |dE/du| at the two crossings,
+    // 4 pi sqrt(E (4 - E)); its error is the interpolant's slope's, O(h^3)
+    // (root mean square over energies, as in ChainConvergesToExact), and g
+    // comes from the same points as band_dos'
+    Eigen::VectorXd e = Eigen::VectorXd::LinSpaced(150, 0.5, 3.5);
+    double previous = 0.0;
+    for (int n : {32, 64, 128}) {
+        const Chain chain(n);
+        const BandVelocityDos v = band_velocity_dos(chain.grid(), e);
+        const BandDos d = band_dos(chain.grid(), e);
+        ASSERT_EQ(v.tensor.size(), 1u);
+        EXPECT_LT((v.dos - d.dos).abs().maxCoeff(),
+                  1e-12 * d.dos.abs().maxCoeff());
+        double err = 0.0;
+        for (Index w = 0; w < e.size(); ++w) {
+            const double exact =
+                4.0 * M_PI * std::sqrt(e[w] * (4.0 - e[w]));
+            err +=
+                std::pow(v.tensor[0](0, w) / exact - 1.0, 2) / e.size();
+        }
+        err = std::sqrt(err);
+        if (n > 32)
+            EXPECT_GT(previous / err, 6.0) << n;
+        previous = err;
+    }
+    EXPECT_LT(previous, 1e-6);
+}
+
 TEST(Bands1D, OptionsMaskAndErrors)
 {
     const Chain chain(16);
@@ -214,4 +244,16 @@ TEST(Bands1D, CInterface)
     EXPECT_EQ(tsrls_band_dos_1d(&g, e.data(), -1, nullptr, nullptr,
                                 N.data(), dos.data()),
               TSRLS_INVALID_INPUT);
+
+    // the velocity-weighted DOS: one component, (band, 1, energy)
+    std::vector<double> t(2 * 7), vg(2 * 7);
+    ASSERT_EQ(tsrls_band_velocity_dos_1d(&g, e.data(), 7, nullptr,
+                                         nullptr, t.data(), vg.data()),
+              TSRLS_OK);
+    const BandVelocityDos v = band_velocity_dos(cpp, e);
+    for (int b = 0; b < 2; ++b)
+        for (int w = 0; w < 7; ++w) {
+            EXPECT_EQ(t[b * 7 + w], v.tensor[0](b, w));
+            EXPECT_EQ(vg[b * 7 + w], v.dos(b, w));
+        }
 }

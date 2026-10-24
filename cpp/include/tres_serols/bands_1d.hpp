@@ -68,4 +68,13 @@ BandGreens band_greens(
     const SpectraOptions& options = {},
     const BandSegmentMask* mask = nullptr);
 
+/// The velocity-weighted DOS in one dimension (BandVelocityDos): the single
+/// component \f$M_{00}(E) = \int (\partial E_n/\partial u)^2
+/// \delta(E - E_n) du\f$, exact for the cubic segments.
+BandVelocityDos band_velocity_dos(
+    const BandGrid1D& bands,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    const SpectraOptions& options = {},
+    const BandSegmentMask* mask = nullptr);
+
 } // namespace tres_serols

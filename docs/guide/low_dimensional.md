@@ -51,6 +51,11 @@ same rule: for any $f_n$ interpolated bilinearly from the nodes, $\int f_n
 the nodes they are $g$. In C, `tsrls_band_delta_weights_2d`; in Fortran,
 `band_delta_weights` is generic, with `nodes(2, :)`.
 
+{py:func}`~tres_serols.band_velocity_dos` works on layers and wires too,
+with a (2, 2) or (1, 1) tensor per band and energy and, for the Cartesian
+conversion, the in-plane lattice vectors as a (2, 2) `lattice` (the period
+of a wire as (1, 1)); in C, `tsrls_band_velocity_dos_2d` and `_1d`.
+
 ## One dimension
 
 ```python

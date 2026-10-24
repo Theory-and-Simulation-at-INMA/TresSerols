@@ -42,7 +42,16 @@ const BandGreens g = band_greens(grid, energies, options); // g.re_g, g.im_g
 const Eigen::VectorXd total_dos = d.total_dos();
 ```
 
-Results are `Eigen` arrays of shape (n_bands, n_energies). For phonons,
+Results are `Eigen` arrays of shape (n_bands, n_energies).
+{cpp:func}`tres_serols::band_velocity_dos` returns, in a
+{cpp:struct}`tres_serols::BandVelocityDos`, the velocity-weighted DOS
+$\int (\partial E/\partial u_a)(\partial E/\partial u_b)\,\delta(E - E_n)$
+in reduced coordinates: one such array per component, (00, 11, 22, 12, 02,
+01) in three dimensions, (00, 11, 01) in two and 00 in one, and $g$ from the
+same points. The Cartesian tensor in $\nabla_{\mathbf k} E$ is
+$A^T M A / (2\pi)^2$, with the direct lattice vectors as the rows of $A$.
+
+For phonons,
 build a {cpp:struct}`tres_serols::PhononGrid` (the bands plus optional
 eigenvectors and velocity matrices) and call
 {cpp:func}`tres_serols::phonon_dos` with frequencies or

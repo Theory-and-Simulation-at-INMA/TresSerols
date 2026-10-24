@@ -40,6 +40,11 @@ blocks, for diagnostics and for custom workflows.
 .. autoclass:: BandDeltaWeights
    :members:
 
+.. autofunction:: band_velocity_dos
+
+.. autoclass:: BandVelocityDos
+   :members:
+
 .. autofunction:: band_patches
 ```
 

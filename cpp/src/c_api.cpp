@@ -292,6 +292,20 @@ void copy_out(const tres_serols::BandArray& a, double* out)
         std::copy(a.data(), a.data() + a.size(), out);
 }
 
+// The velocity-weighted DOS tensor as (n_bands, n_components, n_energies),
+// row-major.
+void copy_tensor(const tres_serols::BandVelocityDos& v, double* out)
+{
+    if (!out)
+        return;
+    const auto n_c = static_cast<tres_serols::Index>(v.tensor.size());
+    const tres_serols::Index n_b = v.dos.rows(), n_e = v.dos.cols();
+    for (tres_serols::Index b = 0; b < n_b; ++b)
+        for (tres_serols::Index c = 0; c < n_c; ++c)
+            for (tres_serols::Index w = 0; w < n_e; ++w)
+                out[(b * n_c + c) * n_e + w] = v.tensor[c](b, w);
+}
+
 } // namespace
 
 extern "C" {
@@ -536,6 +550,60 @@ tsrls_status tsrls_band_greens_2d(const tsrls_band_grid_2d* bands,
             call.options, call.mask ? &*call.mask : nullptr);
         copy_out(s.re_g, re_g);
         copy_out(s.im_g, im_g);
+    });
+}
+
+tsrls_status tsrls_band_velocity_dos(
+    const tsrls_band_grid* bands, const double* energies,
+    int64_t n_energies, const tsrls_spectra_options* options,
+    const uint8_t* mask, double* tensor, double* dos)
+{
+    using namespace tres_serols;
+    return guarded([&] {
+        const BandCall call = band_call(bands, energies, n_energies,
+                                        options, mask, tensor, dos);
+        const BandVelocityDos v = band_velocity_dos(
+            call.grid,
+            Eigen::Map<const Eigen::VectorXd>(energies, n_energies),
+            call.options, call.mask ? &*call.mask : nullptr);
+        copy_tensor(v, tensor);
+        copy_out(v.dos, dos);
+    });
+}
+
+tsrls_status tsrls_band_velocity_dos_2d(
+    const tsrls_band_grid_2d* bands, const double* energies,
+    int64_t n_energies, const tsrls_spectra_options* options,
+    const uint8_t* mask, double* tensor, double* dos)
+{
+    using namespace tres_serols;
+    return guarded([&] {
+        const BandCall2D call = band_call_2d(
+            bands, energies, n_energies, options, mask, tensor, dos);
+        const BandVelocityDos v = band_velocity_dos(
+            call.grid,
+            Eigen::Map<const Eigen::VectorXd>(energies, n_energies),
+            call.options, call.mask ? &*call.mask : nullptr);
+        copy_tensor(v, tensor);
+        copy_out(v.dos, dos);
+    });
+}
+
+tsrls_status tsrls_band_velocity_dos_1d(
+    const tsrls_band_grid_1d* bands, const double* energies,
+    int64_t n_energies, const tsrls_spectra_options* options,
+    const uint8_t* mask, double* tensor, double* dos)
+{
+    using namespace tres_serols;
+    return guarded([&] {
+        const BandCall1D call = band_call_1d(
+            bands, energies, n_energies, options, mask, tensor, dos);
+        const BandVelocityDos v = band_velocity_dos(
+            call.grid,
+            Eigen::Map<const Eigen::VectorXd>(energies, n_energies),
+            call.options, call.mask ? &*call.mask : nullptr);
+        copy_tensor(v, tensor);
+        copy_out(v.dos, dos);
     });
 }
 

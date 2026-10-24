@@ -240,9 +240,111 @@ def band_delta_weights(
     return BandDeltaWeights(energies, start, band, node, value)
 
 
+@dataclass(frozen=True)
+class BandVelocityDos:
+    r"""The velocity-weighted density of states of :func:`band_velocity_dos`:
+    per band :math:`n`, the symmetric tensor
+
+    .. math::
+
+        M^{(n)}_{ab}(E) = \int v_a v_b \, \delta(E - E_n) \, d^d u
+
+    with :math:`v = \partial E_n/\partial \mathbf u` in reduced coordinates
+    or, if a lattice was given, :math:`v = \nabla_{\mathbf k} E_n` (``k`` in
+    radians per length, :math:`\mathbf k = 2\pi \mathbf q`), in the units set
+    by ``volume_prefactor`` and ``degeneracy``. ``tensor`` has shape
+    (n_bands, d, d, n_energies); ``dos`` is :math:`g(E)` from the same
+    quadrature points."""
+
+    energies: np.ndarray
+    tensor: np.ndarray
+    dos: BandResolved
+    cartesian: bool
+    labels: tuple[str, ...] | None = None
+
+    @property
+    def total(self) -> np.ndarray:
+        """The tensor summed over bands, (d, d, n_energies)."""
+        return self.tensor.sum(axis=0)
+
+    @property
+    def trace(self) -> BandResolved:
+        r"""The trace :math:`\int |v|^2 \delta(E - E_n)`, per band and in
+        total (with a lattice in three dimensions, three times the transport
+        distribution of an isotropic crystal)."""
+        return BandResolved(np.trace(self.tensor, axis1=1, axis2=2))
+
+
+def band_velocity_dos(
+    grid: BandGrid,
+    energies,
+    *,
+    lattice=None,
+    degeneracy: float = 1.0,
+    volume_prefactor: float = 1.0,
+    max_depth: int = 6,
+    num_threads: int = 0,
+    mask: np.ndarray | None = None,
+) -> BandVelocityDos:
+    r"""The velocity-weighted density of states (see
+    :class:`BandVelocityDos`), for example the transport distribution
+    :math:`\Xi(E) = \frac13 \sum_n \int |\nabla_{\mathbf k} E_n|^2
+    \delta(E - E_n)` of an isotropic crystal.
+
+    The velocity at each quadrature point of :math:`\delta(E - E_n)` (those
+    of the :math:`g` of :func:`band_dos`) is the gradient of the band's own
+    patch there, accurate to one order less than the patch itself where the
+    band is smooth; across a crossing of sorted bands, the patch, and with it
+    its gradient, smooths over the kink.
+
+    The library works in reduced coordinates and returns
+    :math:`\partial E/\partial \mathbf u`. With ``lattice``, the direct
+    lattice vectors as rows, (d, d) for a d-dimensional grid (the in-plane
+    vectors of a layer, the period of a wire), the tensor is converted to
+    Cartesian :math:`\nabla_{\mathbf k} E` exactly, after the integration:
+    :math:`A^T M A / (2\pi)^2`, since :math:`\partial E/\partial u_a = 2\pi\,
+    \mathbf b_a \cdot \nabla_{\mathbf k} E` with :math:`\mathbf a_a \cdot
+    \mathbf b_b = \delta_{ab}`, that is, :math:`\nabla_{\mathbf k} E = A^T
+    \partial E/\partial \mathbf u / 2\pi`.
+    """
+    energies = np.ascontiguousarray(energies, dtype=np.float64)
+    comps, dos = _core.band_velocity_dos(
+        grid.values,
+        grid.gradients[..., 0] if grid.dim == 1 else grid.gradients,
+        energies,
+        None if mask is None else np.ascontiguousarray(mask, dtype=np.uint8),
+        max_depth,
+        volume_prefactor,
+        degeneracy,
+        num_threads,
+    )
+    d = grid.dim
+    index = {
+        3: ((0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1)),
+        2: ((0, 0), (1, 1), (0, 1)),
+        1: ((0, 0),),
+    }[d]
+    tensor = np.zeros((grid.n_bands, d, d, len(energies)))
+    for c, (a, b) in enumerate(index):
+        tensor[:, a, b] = comps[:, c]
+        tensor[:, b, a] = comps[:, c]
+    if lattice is not None:
+        A = np.asarray(lattice, dtype=np.float64)
+        if A.shape != (d, d):
+            raise InvalidInput(
+                f"lattice must have shape ({d}, {d}) for a {d}-dimensional "
+                "grid (the direct lattice vectors as rows)"
+            )
+        tensor = np.einsum("ai,nabw,bj->nijw", A, tensor, A) / (2 * np.pi) ** 2
+    return BandVelocityDos(
+        energies, tensor, BandResolved(dos), lattice is not None, grid.labels
+    )
+
+
 band_dos.__doc__ += _OPTIONS_DOC
 band_greens.__doc__ += _OPTIONS_DOC
 band_delta_weights.__doc__ += _OPTIONS_DOC
+band_velocity_dos.__doc__ += _OPTIONS_DOC
 
 
 def band_patches(grid: BandGrid, which=None) -> np.ndarray:

@@ -364,6 +364,90 @@ TEST(BandDeltaWeights, MatchTheDenseWeightsAndTheDos)
     EXPECT_GT(wm.value.size(), 0u);
 }
 
+TEST(BandVelocityDos, GIsTheDosAndTheTensorIsCubic)
+{
+    // on a cubic grid the tensor of these cubic bands is M_00 = M_11 = M_22
+    // and diagonal, to the quadrature's error (the leaves and lines are not
+    // symmetric under the cube's permutations)
+    const CosineBands cb(2, 8, 8, 8);
+    const BandGrid grid = cb.grid();
+    Eigen::VectorXd e(5);
+    e << -0.5, 0.7, 1.9, 2.95, 4.2;
+    const BandDos d = band_dos(grid, e);
+    const BandVelocityDos v = band_velocity_dos(grid, e);
+    ASSERT_EQ(v.tensor.size(), 6u);
+    EXPECT_LT((v.dos - d.dos).abs().maxCoeff(),
+              1e-13 * d.dos.abs().maxCoeff());
+    const double big = v.tensor[0].abs().maxCoeff();
+    EXPECT_GT(big, 0.0);
+    for (int c = 1; c < 3; ++c)
+        EXPECT_LT((v.tensor[c] - v.tensor[0]).abs().maxCoeff(),
+                  1e-4 * big);
+    for (int c = 3; c < 6; ++c)
+        EXPECT_LT(v.tensor[c].abs().maxCoeff(), 1e-6 * big);
+    EXPECT_TRUE((v.tensor[0].col(0) == 0.0).all()); // below both bands
+    EXPECT_NEAR(v.total(0)(1), v.tensor[0].col(1).sum(), 1e-14 * big);
+
+    // the same with any number of threads, and the mask: band 1 alone
+    SpectraOptions o;
+    o.num_threads = 3;
+    o.degeneracy = 2.0;
+    const BandVelocityDos vt = band_velocity_dos(grid, e, o);
+    for (int c = 0; c < 6; ++c)
+        EXPECT_LT((vt.tensor[c] - 2.0 * v.tensor[c]).abs().maxCoeff(),
+                  1e-13 * big);
+    const Index n_nodes = grid.shape().n_nodes();
+    std::vector<std::uint8_t> flags(2 * n_nodes, 0);
+    std::fill(flags.begin() + n_nodes, flags.end(), 1);
+    const auto mask =
+        BandCubeMask::row_major(flags.data(), {2, 8, 8, 8});
+    const BandVelocityDos vm = band_velocity_dos(grid, e, {}, &mask);
+    EXPECT_TRUE((vm.tensor[0].row(0) == 0.0).all());
+    EXPECT_LT(
+        (vm.tensor[0].row(1) - v.tensor[0].row(1)).abs().maxCoeff(),
+        1e-13 * big);
+}
+
+TEST(CApi, BandVelocityDos)
+{
+    const CosineBands cb(2, 6, 5, 4);
+    const double e[3] = {0.7, 1.9, 4.2};
+    tsrls_band_grid g{};
+    g.n_bands = 2;
+    g.shape[0] = 6;
+    g.shape[1] = 5;
+    g.shape[2] = 4;
+    g.values = cb.values.data();
+    const int64_t vs[4] = {6 * 5 * 4, 5 * 4, 4, 1};
+    const int64_t gs[5] = {3 * 6 * 5 * 4, 3 * 5 * 4, 3 * 4, 3, 1};
+    std::copy(vs, vs + 4, g.values_strides);
+    g.gradients = cb.gradients.data();
+    std::copy(gs, gs + 5, g.gradients_strides);
+    std::vector<double> tensor(2 * 6 * 3), dos(2 * 3);
+    SpectraOptions o;
+    o.num_threads = 1;
+    tsrls_spectra_options co;
+    tsrls_spectra_options_default(&co);
+    co.num_threads = 1;
+    ASSERT_EQ(tsrls_band_velocity_dos(&g, e, 3, &co, nullptr,
+                                      tensor.data(), dos.data()),
+              TSRLS_OK)
+        << tsrls_last_error();
+    const BandVelocityDos ref = band_velocity_dos(
+        cb.grid(), Eigen::Map<const Eigen::VectorXd>(e, 3), o);
+    // (band, component, energy)
+    for (int b = 0; b < 2; ++b)
+        for (int w = 0; w < 3; ++w) {
+            EXPECT_EQ(dos[b * 3 + w], ref.dos(b, w));
+            for (int c = 0; c < 6; ++c)
+                EXPECT_EQ(tensor[(b * 6 + c) * 3 + w],
+                          ref.tensor[c](b, w));
+        }
+    EXPECT_EQ(tsrls_band_velocity_dos(&g, e, 3, nullptr, nullptr,
+                                      nullptr, dos.data()),
+              TSRLS_INVALID_INPUT);
+}
+
 TEST(Quadrature, PointsReproduceTheCornerWeights)
 {
     // weighted by the corner functions, the quadrature points of delta are

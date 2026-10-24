@@ -51,6 +51,37 @@ g.im_g.total, g.im_g.per_band  # Im G(E) = -π g(E)
 for the DOS path when you do not need $\mathrm{Re}\,G$: it is several times
 cheaper (see {doc}`../benchmark_silicon`).
 
+## Velocity-weighted DOS
+
+Transport needs $\delta(E - E_n)$ weighted by the band velocities, for
+instance the transport distribution of an isotropic crystal,
+$\Xi(E) = \frac13 \sum_n \int |\nabla_{\mathbf k} E_n|^2
+\delta(E - E_n)\,d^3u$.
+{py:func}`~tres_serols.band_velocity_dos` evaluates, per band, the
+symmetric tensor $\int v_a v_b\,\delta(E - E_n)\,d^3u$ with the velocity
+taken from each band's own patch at the delta function's quadrature points:
+
+```python
+from tres_serols import band_velocity_dos
+
+lattice = ...                  # direct lattice vectors as rows, (3, 3)
+v = band_velocity_dos(grid, energies, lattice=lattice, degeneracy=2.0)
+v.tensor                       # (n_bands, 3, 3, n_E): grad_k E (k = 2π q)
+xi = v.trace.total / 3         # Ξ(E) of an isotropic crystal
+v.dos.total                    # g(E) from the same points, as band_dos's
+```
+
+Without `lattice` the tensor is in reduced coordinates,
+$\partial E/\partial u_a$, as the library returns it; with it, it is
+converted after the integration to $A^T M A / (2\pi)^2$. Where a band is
+smooth its error follows the patch gradient's, and it falls with the grid
+spacing as fast as $g$'s. Where sorted bands cross, the patch smooths the
+kink and its gradient is wrong over the crossing cubes: in the energy
+window of the crossing the result carries a bias of the order of the grid
+spacing (an underestimate), of the same order as, and somewhat larger than,
+the error of the trilinear alternative,
+`band_delta_weights` contracted with $|\nabla E|^2$ at the nodes.
+
 ## Units and normalization
 
 By default each band's $N(E)$ rises from 0 to 1 over its range: each band

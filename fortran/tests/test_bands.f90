@@ -5,7 +5,8 @@ program test_bands
     use, intrinsic :: iso_c_binding, only: c_double, c_int64_t, c_loc
     use tres_serols
     use tres_serols_c, only: tsrls_band_grid, tsrls_spectra_options, &
-                             tsrls_spectra_options_default, tsrls_band_dos, tsrls_band_greens
+                             tsrls_spectra_options_default, tsrls_band_dos, tsrls_band_greens, &
+                             tsrls_band_velocity_dos
     implicit none
 
     integer, parameter :: na = 6, nb = 8, nc = 5, n_bands = 2, n_e = 57
@@ -15,7 +16,9 @@ program test_bands
     real(c_double), allocatable, target :: values_c(:, :, :, :), &
                                            gradients_c(:, :, :, :, :)
     real(c_double) :: energies(n_e), c_n(n_e, n_bands), &
-                      c_dos(n_e, n_bands), c_re_g(n_e, n_bands), c_im_g(n_e, n_bands)
+                      c_dos(n_e, n_bands), c_re_g(n_e, n_bands), c_im_g(n_e, n_bands), &
+                      c_t(n_e, 6, n_bands)
+    real(c_double), allocatable :: tensor(:, :, :, :)
     real(c_double) :: pi
     logical :: mask(na, nb, nc, n_bands)
     type(spectra_options_t) :: options
@@ -124,6 +127,35 @@ program test_bands
                             mask)
     call check(all(weights%bands == 2) .and. size(weights%bands) > 0, &
                "delta weights with a mask")
+
+    ! the velocity-weighted DOS: g from the same points, a symmetric tensor
+    ! (nearly diagonal for these separable bands, each even about some u_a:
+    ! the quadrature is not mirror-symmetric, so only to its error), and
+    ! the C interface's components
+    call band_velocity_dos(values, gradients, energies, tensor, dos2, &
+                           options)
+    call check(all(shape(tensor) == [3, 3, n_e, n_bands]), "tensor shape")
+    call check(same(dos2, dos), "velocity DOS's g")
+    call check(all(tensor == reshape(tensor, shape(tensor), &
+                                     order=[2, 1, 3, 4])), "symmetric tensor")
+    call check(all(tensor(1, 1, :, :) >= 0) .and. &
+               maxval(abs(tensor(1, 2, :, :))) < 1e-3 * maxval(tensor), &
+               "diagonal tensor")
+    call check(tsrls_band_velocity_dos(grid, energies, int(n_e, c_int64_t), &
+                                       c_options, tensor=c_t, dos=c_dos) &
+               == tsrls_ok, "C velocity DOS")
+    call check(same(tensor(1, 1, :, :), c_t(:, 1, :)) .and. &
+               same(tensor(3, 3, :, :), c_t(:, 3, :)) .and. &
+               same(tensor(2, 3, :, :), c_t(:, 4, :)) .and. &
+               same(tensor(1, 3, :, :), c_t(:, 5, :)) .and. &
+               same(tensor(1, 2, :, :), c_t(:, 6, :)) .and. &
+               same(dos2, c_dos), "velocity DOS: Fortran order = C order")
+    mask = .true.
+    mask(:, :, :, 2) = .false.
+    call band_velocity_dos(values, gradients, energies, tensor, dos2, &
+                           options, mask)
+    call check(all(tensor(:, :, :, 2) == 0) .and. &
+               same(dos2(:, 1:1), dos(:, 1:1)), "velocity DOS with a mask")
 
     ! errors, reported through stat and errmsg
     call band_dos(values, gradients(:, :, :, 2:, :), energies, n2, dos2, &

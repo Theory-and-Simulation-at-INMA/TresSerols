@@ -11,6 +11,7 @@ program test_bands_1d
     integer, parameter :: n_nodes = 64, n_bands = 2, n_e = 5
     real(c_double), allocatable, target :: values(:, :), gradients(:, :)
     real(c_double), allocatable :: n(:, :), dos(:, :), re_g(:, :), im_g(:, :)
+    real(c_double), allocatable :: tensor(:, :, :, :), g(:, :)
     real(c_double) :: energies(n_e), c_n(n_e, n_bands), c_dos(n_e, n_bands)
     real(c_double) :: pi, u
     logical :: mask(n_nodes, n_bands)
@@ -57,6 +58,18 @@ program test_bands_1d
     call band_dos(values, gradients, energies, n, dos, mask=mask)
     call check(abs(n(n_e, 1) - 0.5_c_double) < 1e-13_c_double .and. &
                all(n(:, 2) == 0), "mask")
+
+    ! the velocity-weighted DOS: g from the same points, and at E = 1 for
+    ! band 1 the exact sum over its two crossings, 2 |dE/du| = 8 pi sqrt(3/4)
+    call band_dos(values, gradients, energies, n, dos)
+    call band_velocity_dos(values, gradients, energies, tensor, g)
+    call check(all(shape(tensor) == [1, 1, n_e, n_bands]), "tensor shape")
+    call check(maxval(abs(g - dos)) < 1e-12_c_double * maxval(dos), &
+               "velocity DOS's g")
+    call check(abs(tensor(1, 1, 2, 1) / (4 * pi * sqrt(3.0_c_double)) - 1) &
+               < 1e-5_c_double, "exact velocity DOS")
+    call band_velocity_dos(values, gradients, energies, tensor, g, mask=mask)
+    call check(all(tensor(1, 1, :, 2) == 0), "velocity DOS with a mask")
 
     ! an error, reported through stat
     call band_dos(values, gradients(1:n_nodes - 1, :), energies, n, dos, &

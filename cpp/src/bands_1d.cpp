@@ -3,7 +3,9 @@
 #include "segment_1d.hpp"
 #include "tres_serols/errors.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <complex>
 #include <vector>
 
 #ifdef _OPENMP
@@ -118,6 +120,83 @@ BandGreens band_greens(
     const double scale = options.volume_prefactor * options.degeneracy;
     out.re_g *= scale;
     out.im_g = -M_PI * scale * dos;
+    return out;
+}
+
+BandVelocityDos band_velocity_dos(
+    const BandGrid1D& bands,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    const SpectraOptions& options, const BandSegmentMask* mask)
+{
+    check_options(options);
+    const Index n_bands = bands.n_bands(), n = bands.n_nodes(),
+                n_e = energies.size();
+    if (mask && (mask->shape(0) != n_bands || mask->shape(1) != n))
+        throw InvalidInput("the mask must have shape (n_bands, N)");
+    BandArray t = BandArray::Zero(n_bands, n_e);
+    BandArray dos = BandArray::Zero(n_bands, n_e);
+    const double h = 1.0 / double(n);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)                             \
+    num_threads(options.num_threads > 0 ? options.num_threads          \
+                                        : omp_get_max_threads())
+#endif
+    for (Index b = 0; b < n_bands; ++b)
+        for (Index i = 0; i < n; ++i) {
+            if (mask && !(*mask)(b, i))
+                continue;
+            const Index j = (i + 1) % n;
+            double A[4];
+            segment_1d::hermite(bands.value(b, i), bands.value(b, j),
+                                h * bands.gradient(b, i),
+                                h * bands.gradient(b, j), A);
+            const double lo = std::min(bands.value(b, i),
+                                       bands.value(b, j)),
+                         hi = std::max(bands.value(b, i),
+                                       bands.value(b, j));
+            // the segment's range: its end values and interior extrema
+            double r_lo = lo, r_hi = hi;
+            {
+                std::complex<double> z[3];
+                const double dA[4] = {A[1], 2.0 * A[2], 3.0 * A[3],
+                                      0.0};
+                const int nz = segment_1d::roots(dA, 0.0, z);
+                for (int k = 0; k < nz; ++k)
+                    if (std::abs(z[k].imag()) < 1e-12 &&
+                        z[k].real() > 0.0 && z[k].real() < 1.0) {
+                        const double x = z[k].real();
+                        const double v =
+                            A[0] + x * (A[1] + x * (A[2] + x * A[3]));
+                        r_lo = std::min(r_lo, v);
+                        r_hi = std::max(r_hi, v);
+                    }
+            }
+            for (Index w = 0; w < n_e; ++w) {
+                const double W = energies[w];
+                if (W < r_lo || W > r_hi)
+                    continue;
+                std::complex<double> z[3];
+                const int nz = segment_1d::roots(A, W, z);
+                double x[3];
+                const int nx = segment_1d::crossings(z, nz, x);
+                for (int r = 0; r < nx; ++r) {
+                    // dA/dx at the crossing; du = h dx, dE/du = A'/h, so
+                    // (dE/du)^2 delta(W - E) du = |A'| / h and
+                    // delta(W - E) du = h / |A'|
+                    const double d = std::abs(
+                        A[1] + x[r] * (2.0 * A[2] + 3.0 * A[3] * x[r]));
+                    if (!(d > 0.0))
+                        continue;
+                    t(b, w) += d / h;
+                    dos(b, w) += h / d;
+                }
+            }
+        }
+    const double scale = options.volume_prefactor * options.degeneracy;
+    BandVelocityDos out;
+    out.energies = energies;
+    out.tensor.push_back(scale * t);
+    out.dos = scale * dos;
     return out;
 }
 

@@ -88,7 +88,14 @@ selects the (cube, band) pairs integrated, cube `(i, j, k)` being the one
 whose lowest corner is node `(i, j, k)`. See
 `examples/fortran/tight_binding.f90` for a complete program.
 
-`band_dos` and `band_greens` are generic: with `values(Na, Nb, n_bands)`
+`band_velocity_dos(values, gradients, energies, tensor, dos, options,
+mask)` returns the velocity-weighted DOS in reduced coordinates,
+`tensor(3, 3, n_E, n_bands)` $= \int (\partial E/\partial u_a)(\partial
+E/\partial u_b)\,\delta(E - E_n)$, and $g$ from the same points,
+`dos(n_E, n_bands)`; the Cartesian tensor is $A^T M A / (2\pi)^2$, with the
+direct lattice vectors as the rows of $A$.
+
+`band_dos`, `band_greens` and `band_velocity_dos` are generic: with `values(Na, Nb, n_bands)`
 and `gradients(2, Na, Nb, n_bands)` (and `mask(Na, Nb, n_bands)`) they
 integrate a two-dimensional grid, and with `values(N, n_bands)` and
 `gradients(N, n_bands)` (and `mask(N, n_bands)`) a one-dimensional one

@@ -31,7 +31,7 @@ module tres_serols
     public :: tsrls_ok, tsrls_invalid_input, tsrls_error, tsrls_out_of_memory
     public :: version
     public :: spectra_options_t, band_dos, band_greens, band_delta_weights, &
-              band_delta_weights_result_t
+              band_delta_weights_result_t, band_velocity_dos
     public :: three_phonon_options_t, three_phonon_weights_result_t, &
               three_phonon_weights, three_phonon_integrator_t
 
@@ -45,6 +45,10 @@ module tres_serols
     interface band_greens
         module procedure band_greens_3d, band_greens_2d, band_greens_1d
     end interface band_greens
+    interface band_velocity_dos
+        module procedure band_velocity_dos_3d, band_velocity_dos_2d, &
+            band_velocity_dos_1d
+    end interface band_velocity_dos
     interface band_delta_weights
         module procedure band_delta_weights_3d, band_delta_weights_2d
     end interface band_delta_weights
@@ -286,6 +290,10 @@ module tres_serols
         complex(c_double_complex), allocatable :: weights(:)
     end type phonon_delta_weights_result_t
 
+    ! the band paths, by what they compute
+    integer, parameter :: band_dos_path = 1, band_greens_path = 2, &
+                          band_velocity_path = 3
+
     ! the phonon paths, by what they compute
     integer, parameter :: path_dos = 1, path_greens = 2, path_pdos = 3, &
                           path_greens_matrix = 4, path_delta_weights = 5
@@ -318,7 +326,7 @@ contains
         real(c_double), allocatable :: out1(:, :), out2(:, :)
         integer(c_int) :: status
 
-        call band_call(values, gradients, energies, options, mask, .false., &
+        call band_call(values, gradients, energies, options, mask, band_dos_path, &
                        out1, out2, status, stat, errmsg)
         if (status == tsrls_ok) then
             call move_alloc(out1, n)
@@ -344,7 +352,7 @@ contains
         real(c_double), allocatable :: out1(:, :), out2(:, :)
         integer(c_int) :: status
 
-        call band_call(values, gradients, energies, options, mask, .true., &
+        call band_call(values, gradients, energies, options, mask, band_greens_path, &
                        out1, out2, status, stat, errmsg)
         if (status == tsrls_ok) then
             call move_alloc(out1, re_g)
@@ -794,7 +802,7 @@ contains
         integer(c_int) :: status
 
         call band_call_1d(values, gradients, energies, options, mask, &
-                          .false., out1, out2, status, stat, errmsg)
+                          band_dos_path, out1, out2, status, stat, errmsg)
         if (status == tsrls_ok) then
             call move_alloc(out1, n)
             call move_alloc(out2, dos)
@@ -818,7 +826,7 @@ contains
         integer(c_int) :: status
 
         call band_call_1d(values, gradients, energies, options, mask, &
-                          .true., out1, out2, status, stat, errmsg)
+                          band_greens_path, out1, out2, status, stat, errmsg)
         if (status == tsrls_ok) then
             call move_alloc(out1, re_g)
             call move_alloc(out2, im_g)
@@ -846,7 +854,7 @@ contains
         integer(c_int) :: status
 
         call band_call_2d(values, gradients, energies, options, mask, &
-                          .false., out1, out2, status, stat, errmsg)
+                          band_dos_path, out1, out2, status, stat, errmsg)
         if (status == tsrls_ok) then
             call move_alloc(out1, n)
             call move_alloc(out2, dos)
@@ -870,12 +878,93 @@ contains
         integer(c_int) :: status
 
         call band_call_2d(values, gradients, energies, options, mask, &
-                          .true., out1, out2, status, stat, errmsg)
+                          band_greens_path, out1, out2, status, stat, errmsg)
         if (status == tsrls_ok) then
             call move_alloc(out1, re_g)
             call move_alloc(out2, im_g)
         end if
     end subroutine band_greens_2d
+
+    !> The velocity-weighted DOS: per band, the symmetric tensor
+    !> M_ab(E) = int (dE/du_a)(dE/du_b) delta(E - E_b(u)) d^3u in reduced
+    !> coordinates, tensor(3, 3, size(energies), n_bands), and g(E) from the
+    !> same quadrature points, dos(size(energies), n_bands); arrays and mask
+    !> as for band_dos. The Cartesian tensor in grad_k E (k = 2 pi q) is
+    !> A^T M A / (2 pi)^2, with the direct lattice vectors as the rows of A.
+    subroutine band_velocity_dos_3d(values, gradients, energies, tensor, dos, &
+                                    options, mask, stat, errmsg)
+        real(c_double), intent(in), contiguous, target :: values(:, :, :, :)
+        real(c_double), intent(in), contiguous, target :: gradients(:, :, :, :, :)
+        real(c_double), intent(in), contiguous :: energies(:)
+        real(c_double), allocatable, intent(out) :: tensor(:, :, :, :), &
+                                                    dos(:, :)
+        type(spectra_options_t), intent(in), optional :: options
+        logical, intent(in), optional :: mask(:, :, :, :)
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+
+        real(c_double), allocatable :: out1(:, :), out2(:, :)
+        integer(c_int) :: status
+
+        call band_call(values, gradients, energies, options, mask, &
+                       band_velocity_path, out1, out2, status, stat, errmsg)
+        if (status == tsrls_ok) then
+            call velocity_tensor(out1, size(energies), 3, tensor)
+            call move_alloc(out2, dos)
+        end if
+    end subroutine band_velocity_dos_3d
+
+    !> The velocity-weighted DOS in two dimensions: tensor(2, 2,
+    !> size(energies), n_bands) and dos(size(energies), n_bands), as for
+    !> band_velocity_dos_3d; arrays and mask as for band_dos_2d.
+    subroutine band_velocity_dos_2d(values, gradients, energies, tensor, dos, &
+                                    options, mask, stat, errmsg)
+        real(c_double), intent(in), contiguous, target :: values(:, :, :)
+        real(c_double), intent(in), contiguous, target :: gradients(:, :, :, :)
+        real(c_double), intent(in), contiguous :: energies(:)
+        real(c_double), allocatable, intent(out) :: tensor(:, :, :, :), &
+                                                    dos(:, :)
+        type(spectra_options_t), intent(in), optional :: options
+        logical, intent(in), optional :: mask(:, :, :)
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+
+        real(c_double), allocatable :: out1(:, :), out2(:, :)
+        integer(c_int) :: status
+
+        call band_call_2d(values, gradients, energies, options, mask, &
+                          band_velocity_path, out1, out2, status, stat, errmsg)
+        if (status == tsrls_ok) then
+            call velocity_tensor(out1, size(energies), 2, tensor)
+            call move_alloc(out2, dos)
+        end if
+    end subroutine band_velocity_dos_2d
+
+    !> The velocity-weighted DOS in one dimension: tensor(1, 1,
+    !> size(energies), n_bands), int (dE/du)^2 delta(E - E_b(u)) du, and
+    !> dos(size(energies), n_bands); arrays and mask as for band_dos_1d.
+    subroutine band_velocity_dos_1d(values, gradients, energies, tensor, dos, &
+                                    options, mask, stat, errmsg)
+        real(c_double), intent(in), contiguous, target :: values(:, :)
+        real(c_double), intent(in), contiguous, target :: gradients(:, :)
+        real(c_double), intent(in), contiguous :: energies(:)
+        real(c_double), allocatable, intent(out) :: tensor(:, :, :, :), &
+                                                    dos(:, :)
+        type(spectra_options_t), intent(in), optional :: options
+        logical, intent(in), optional :: mask(:, :)
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+
+        real(c_double), allocatable :: out1(:, :), out2(:, :)
+        integer(c_int) :: status
+
+        call band_call_1d(values, gradients, energies, options, mask, &
+                          band_velocity_path, out1, out2, status, stat, errmsg)
+        if (status == tsrls_ok) then
+            call velocity_tensor(out1, size(energies), 1, tensor)
+            call move_alloc(out2, dos)
+        end if
+    end subroutine band_velocity_dos_1d
 
     ! --- phonons --------------------------------------------------------------
     !
@@ -1950,8 +2039,42 @@ contains
         run%summary = c_string(tsrls_phonon_result_summary(h))
     end subroutine read_run
 
-    ! The body of band_dos (greens = .false.) and band_greens.
-    subroutine band_call(values, gradients, energies, options, mask, greens, &
+    ! The full symmetric tensor(d, d, n_e, n_bands) from C's components
+    ! (M00, M11, M22, M12, M02, M01), (M00, M11, M01) or M00, stored as
+    ! comps(energy + n_e * component, band).
+    subroutine velocity_tensor(comps, n_e, d, tensor)
+        real(c_double), intent(in) :: comps(:, :)
+        integer, intent(in) :: n_e, d
+        real(c_double), allocatable, intent(out) :: tensor(:, :, :, :)
+
+        integer, parameter :: a3(6) = [1, 2, 3, 2, 1, 1], &
+                              b3(6) = [1, 2, 3, 3, 3, 2], &
+                              a2(3) = [1, 2, 1], b2(3) = [1, 2, 2]
+        integer :: c, a, b, n_c
+
+        n_c = d * (d + 1) / 2
+        allocate (tensor(d, d, n_e, size(comps, 2)))
+        do c = 1, n_c
+            select case (d)
+            case (3)
+                a = a3(c)
+                b = b3(c)
+            case (2)
+                a = a2(c)
+                b = b2(c)
+            case default
+                a = 1
+                b = 1
+            end select
+            tensor(a, b, :, :) = comps((c - 1) * n_e + 1:c * n_e, :)
+            tensor(b, a, :, :) = tensor(a, b, :, :)
+        end do
+    end subroutine velocity_tensor
+
+    ! The body of band_dos, band_greens and band_velocity_dos (path: which
+    ! of them; for band_velocity_dos, out1 is C's (band, component,
+    ! energy) as (energy + n_e * component, band)).
+    subroutine band_call(values, gradients, energies, options, mask, path, &
                          out1, out2, status, stat, errmsg)
         real(c_double), intent(in), contiguous, target :: values(:, :, :, :)
         real(c_double), intent(in), contiguous, target :: &
@@ -1959,7 +2082,7 @@ contains
         real(c_double), intent(in), contiguous :: energies(:)
         type(spectra_options_t), intent(in), optional :: options
         logical, intent(in), optional :: mask(:, :, :, :)
-        logical, intent(in) :: greens
+        integer, intent(in) :: path
         real(c_double), allocatable, intent(out) :: out1(:, :), out2(:, :)
         integer(c_int), intent(out) :: status
         integer, intent(out), optional :: stat
@@ -1986,15 +2109,24 @@ contains
 
         n_bands = size(values, 4)
         n_e = size(energies, kind=c_int64_t)
-        allocate (out1(n_e, n_bands), out2(n_e, n_bands))
+        allocate (out1(n_e * merge(6, 1, path == band_velocity_path), n_bands), &
+                  out2(n_e, n_bands))
         ! C's (band, energy) row-major is Fortran's (energy, band)
-        if (greens) then
+        if (path == band_greens_path) then
             if (allocated(c_mask)) then
                 status = tsrls_band_greens(grid, energies, n_e, c_options, &
                                            c_mask, out1, out2)
             else
                 status = tsrls_band_greens(grid, energies, n_e, c_options, &
                                            re_g=out1, im_g=out2)
+            end if
+        else if (path == band_velocity_path) then
+            if (allocated(c_mask)) then
+                status = tsrls_band_velocity_dos(grid, energies, n_e, c_options, &
+                                                 c_mask, out1, out2)
+            else
+                status = tsrls_band_velocity_dos(grid, energies, n_e, c_options, &
+                                                 tensor=out1, dos=out2)
             end if
         else
             if (allocated(c_mask)) then
@@ -2009,16 +2141,16 @@ contains
         if (status /= tsrls_ok) deallocate (out1, out2)
     end subroutine band_call
 
-    ! The body of band_dos_1d (greens = .false.) and band_greens_1d: C's
+    ! The body of band_dos_1d, band_greens_1d and band_velocity_dos_1d: C's
     ! indices (b, i) of Fortran arrays (i, b), the mask in the same layout.
     subroutine band_call_1d(values, gradients, energies, options, mask, &
-                            greens, out1, out2, status, stat, errmsg)
+                            path, out1, out2, status, stat, errmsg)
         real(c_double), intent(in), contiguous, target :: values(:, :)
         real(c_double), intent(in), contiguous, target :: gradients(:, :)
         real(c_double), intent(in), contiguous :: energies(:)
         type(spectra_options_t), intent(in), optional :: options
         logical, intent(in), optional :: mask(:, :)
-        logical, intent(in) :: greens
+        integer, intent(in) :: path
         real(c_double), allocatable, intent(out) :: out1(:, :), out2(:, :)
         integer(c_int), intent(out) :: status
         integer, intent(out), optional :: stat
@@ -2053,13 +2185,21 @@ contains
         c_options = spectra_options_c(options)
         n_e = size(energies, kind=c_int64_t)
         allocate (out1(n_e, size(values, 2)), out2(n_e, size(values, 2)))
-        if (greens) then
+        if (path == band_greens_path) then
             if (allocated(c_mask)) then
                 status = tsrls_band_greens_1d(grid, energies, n_e, c_options, &
                                               c_mask, out1, out2)
             else
                 status = tsrls_band_greens_1d(grid, energies, n_e, c_options, &
                                               re_g=out1, im_g=out2)
+            end if
+        else if (path == band_velocity_path) then
+            if (allocated(c_mask)) then
+                status = tsrls_band_velocity_dos_1d(grid, energies, n_e, c_options, &
+                                                    c_mask, out1, out2)
+            else
+                status = tsrls_band_velocity_dos_1d(grid, energies, n_e, c_options, &
+                                                    tensor=out1, dos=out2)
             end if
         else
             if (allocated(c_mask)) then
@@ -2074,17 +2214,18 @@ contains
         if (status /= tsrls_ok) deallocate (out1, out2)
     end subroutine band_call_1d
 
-    ! The body of band_dos_2d and band_greens_2d: values(Na, Nb, n_bands) and
+    ! The body of band_dos_2d, band_greens_2d and band_velocity_dos_2d:
+    ! values(Na, Nb, n_bands) and
     ! gradients(2, Na, Nb, n_bands) described with C's indices (b, i, j[,
     ! a]).
     subroutine band_call_2d(values, gradients, energies, options, mask, &
-                            greens, out1, out2, status, stat, errmsg)
+                            path, out1, out2, status, stat, errmsg)
         real(c_double), intent(in), contiguous, target :: values(:, :, :)
         real(c_double), intent(in), contiguous, target :: gradients(:, :, :, :)
         real(c_double), intent(in), contiguous :: energies(:)
         type(spectra_options_t), intent(in), optional :: options
         logical, intent(in), optional :: mask(:, :, :)
-        logical, intent(in) :: greens
+        integer, intent(in) :: path
         real(c_double), allocatable, intent(out) :: out1(:, :), out2(:, :)
         integer(c_int), intent(out) :: status
         integer, intent(out), optional :: stat
@@ -2100,14 +2241,23 @@ contains
         if (status /= tsrls_ok) return
         c_options = spectra_options_c(options)
         n_e = size(energies, kind=c_int64_t)
-        allocate (out1(n_e, size(values, 3)), out2(n_e, size(values, 3)))
-        if (greens) then
+        allocate (out1(n_e * merge(3, 1, path == band_velocity_path), &
+                       size(values, 3)), out2(n_e, size(values, 3)))
+        if (path == band_greens_path) then
             if (allocated(c_mask)) then
                 status = tsrls_band_greens_2d(grid, energies, n_e, c_options, &
                                               c_mask, out1, out2)
             else
                 status = tsrls_band_greens_2d(grid, energies, n_e, c_options, &
                                               re_g=out1, im_g=out2)
+            end if
+        else if (path == band_velocity_path) then
+            if (allocated(c_mask)) then
+                status = tsrls_band_velocity_dos_2d(grid, energies, n_e, c_options, &
+                                                    c_mask, out1, out2)
+            else
+                status = tsrls_band_velocity_dos_2d(grid, energies, n_e, c_options, &
+                                                    tensor=out1, dos=out2)
             end if
         else
             if (allocated(c_mask)) then

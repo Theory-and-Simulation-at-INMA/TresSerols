@@ -85,4 +85,12 @@ BandDeltaWeights band_delta_weights(
     const SpectraOptions& options = {},
     const BandSquareMask* mask = nullptr);
 
+/// The velocity-weighted DOS in two dimensions (BandVelocityDos):
+/// components \f$(M_{00}, M_{11}, M_{01})\f$, \f$d^2u\f$.
+BandVelocityDos band_velocity_dos(
+    const BandGrid2D& bands,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    const SpectraOptions& options = {},
+    const BandSquareMask* mask = nullptr);
+
 } // namespace tres_serols

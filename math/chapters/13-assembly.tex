@@ -329,6 +329,99 @@ the physics of the bands.
   \label{fig:electrons}
 \end{figure}
 
+\paragraph{Velocity-weighted densities of states.} Transport coefficients
+in the relaxation-time approximation need the delta function weighted by
+the band velocities, the tensor
+\begin{equation}
+  M_{ab}(E) = \sum_n \int \diffp{\varepsilon_n}{u_a}\diffp{\varepsilon_n}{u_b}\,
+    \delta(E - \varepsilon_n(\vb u))\,\dvol{u},
+  \label{eq:velocity-dos}
+\end{equation}
+whose trace, in Cartesian coordinates and divided by three, is the
+transport distribution $\Xi(E)$ of an isotropic crystal. The patch provides
+its own velocity. On a certified line the delta function contributes the
+node weight divided by $\abs{\partial P/\partial x}$ at the root $x^*$
+(\cref{ch:delta-weights}); the full gradient $\nabla P(x^*)$ adds the two
+transverse derivatives of the same polynomial, and $\partial\varepsilon/
+\partial u_a = N_a\,\partial P/\partial x_a$. Each point of the rule then
+contributes its weight times $\nabla_{\vb u}P\,\nabla_{\vb u}P^\up{T}$,
+and the leaves that are not certified use the same numerator at their
+fallback samples. \code{band\_velocity\_dos} returns the six components of
+$M$ per band in reduced coordinates, with $g$ from the same points. By
+\cref{eq:reduced-gradient}, with $\vb k = 2\cpi\vb q$,
+$\partial\varepsilon/\partial u_a = 2\cpi\,\vb b_a\cdot\nabla_{\vb k}
+\varepsilon$; with the direct lattice vectors as the rows of $A$,
+\cref{eq:reciprocal} gives $\nabla_{\vb k}\varepsilon = A^\up{T}\,
+\partial\varepsilon/\partial\vb u/2\cpi$, so the Cartesian tensor is
+$A^\up{T} M A/(2\cpi)^2$, applied after the integration. The
+alternative that \cref{ch:delta-weights} offers, the delta-function
+weights at the nodes contracted with the nodal values of
+$\abs{\nabla\varepsilon}^2$, interpolates the numerator trilinearly, with
+an error $O(h^2)$; the patch gradient is accurate to $O(h^3)$ pointwise,
+and on the isosurface its leading error averages out as $g$'s does.
+
+Bands that cross set the limit of both. Sorted by energy at every node, as
+the eigenvalues of a Hamiltonian are, two crossing bands exchange their
+labels on the crossing surface, and each sorted band has a kink there. The
+sum in \cref{eq:velocity-dos} does not depend on the labelling, but each
+patch is a smooth cubic across the kink: in the cubes that the crossing
+surface cuts, an $O(h)$ fraction of the isosurface, its gradient is wrong
+by $O(1)$, and the result carries an error of order $h$ in the energy
+window of the crossing. In the model below this error is negative: the
+patch rounds the kink, and there $\abs{\nabla P}$ falls below both slopes
+that it joins. The trilinear numerator, built from nodal values that are
+correct on either side, has an error of the same order whose sign varies
+with the energy. \Cref{fig:velocity-dos} shows both on a model, the cosine
+band $\varepsilon_1 = -\sum_j\cos(2\cpi u_j)$ and $\varepsilon_2 = 0.1 +
+\varepsilon_1(\vb u + \vb e_1/2)/2$, sorted node by node; they cross on a
+surface that is not an isosurface, at
+energies between $-1.27$ and $1.41$, and the exact $\Xi$ is the sum of the
+two smooth branches. Outside the crossing window the patch gradient
+converges as $n^{-4}$ and the trilinear numerator as $n^{-2}$; inside it,
+both converge as $n^{-1}$, the patch gradient with an error about three
+times larger. In a real band structure, whose crossings and degeneracies
+occupy part of the energy range, the gain is therefore confined to the
+energies away from them.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[
+      width = 0.6\textwidth, height = 0.48\textwidth,
+      xmin = 10, xmax = 110, ymin = 1e-7, ymax = 0.1,
+      xtick = {12, 16, 24, 32, 48, 64, 96},
+      xticklabels = {12, 16, 24, 32, 48, 64, 96},
+      xlabel = {$n$ (grid $n^3$)}, ylabel = {RMS relative error of $\Xi$},
+      legend pos = outer north east, legend cell align = left,
+    ]
+      \addplot[cerulean, thick, mark = *, mark size = 1.2pt]
+        table[x = n, y = patch_out] {data/el_vdos.dat};
+      \addlegendentry{patch gradient, outside}
+      \addplot[slate, thick, mark = triangle*, mark size = 1.2pt]
+        table[x = n, y = tri_out] {data/el_vdos.dat};
+      \addlegendentry{trilinear, outside}
+      \addplot[cerulean, thick, dashed, mark = o, mark size = 1.2pt]
+        table[x = n, y = patch_in] {data/el_vdos.dat};
+      \addlegendentry{patch gradient, crossing}
+      \addplot[slate, thick, dashed, mark = triangle, mark size = 1.2pt]
+        table[x = n, y = tri_in] {data/el_vdos.dat};
+      \addlegendentry{trilinear, crossing}
+      \addplot[ink, thin, densely dotted, domain = 14:80] {15/x^4};
+      \addlegendentry{$\propto n^{-4}$}
+      \addplot[ink, thin, dashdotted, domain = 14:80] {0.6/x};
+      \addlegendentry{$\propto n^{-1}$}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{The transport distribution $\Xi$ of two crossing bands, sorted
+    node by node: root-mean-square relative errors with the velocity from
+    the patch gradient (\code{band\_velocity\_dos}) and from the nodal
+    $\abs{\nabla\varepsilon}^2$ contracted with the trilinear weights of
+    \cref{ch:delta-weights}, at four energies outside the window where the
+    bands cross and at twelve inside it. Data:
+    \file{math/scripts/engine/velocity\_dos.py}.}
+  \label{fig:velocity-dos}
+\end{figure}
+
 \begin{incode}
   \code{band\_integrals} in \file{cpp/src/bands.cpp} is
   \cref{alg:engine}, with \code{patch\_range} and \code{reaches\_any} for
@@ -338,4 +431,8 @@ the physics of the bands.
   functions \code{band\_dos} and \code{band\_greens} call this engine for
   any band structure; \code{phonon\_dos} and \code{phonon\_greens} call it
   for the cubes and bands that \cref{part:phonons} leaves to it.
+  \code{band\_velocity\_dos} in \file{cpp/src/bands.cpp} (and in
+  \file{bands\_2d.cpp}, \file{bands\_1d.cpp}) evaluates the patch gradient
+  at the points of \code{cube\_scan\_points}; the Python function of the
+  same name converts the tensor to Cartesian coordinates.
 \end{incode}

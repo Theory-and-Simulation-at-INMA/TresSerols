@@ -361,6 +361,13 @@ suffixes `_1d` and `_2d` in C.
   and `phonon_delta_weights(grid, W)` give sparse weights $`w_{nm}(E)`$
   such that $`\int f_n\,\delta(E - E_n)\,d^3u = \sum_m w_{nm} f_n(\mathbf u_m)`$
   for any $`f`$ known at the nodes: Fermi's golden rule with no smearing.
+- **Velocity-weighted DOS**: `band_velocity_dos(grid, E, lattice=A)` gives
+  per band the tensor $`\int v_a v_b\,\delta(E - E_n)\,d^3u`$, with the
+  velocity taken from the band's own patch at the delta function's
+  quadrature points; its trace over three is the transport distribution
+  $`\Xi(E)`$ of an isotropic crystal. Where bands cross, the patch smooths
+  the kink of the sorted bands, which limits the convergence in that energy
+  window.
 - **Three-phonon processes**: `three_phonon_weights(grid, q, sign, omega)`
   gives the delta-function weights of absorption and emission processes at
   the node `q`, with the cones of the acoustic branches integrated in their
@@ -469,8 +476,8 @@ fortran/                the Fortran interface (TRES_SEROLS_BUILD_FORTRAN)
     tests/                Fortran tests (ctest)
 src/tres_serols/
     grid.py             BandGrid (any band structure), PhononGrid (phonons)
-    spectra.py          band_dos, band_greens, band_delta_weights, band_patches:
-                        the per-band engine
+    spectra.py          band_dos, band_greens, band_delta_weights,
+                        band_velocity_dos, band_patches: the per-band engine
     phonons.py          phonon_dos, phonon_greens, phonon_pdos,
                         phonon_greens_matrix, phonon_delta_weights: the phonon driver
     three_phonon.py     three_phonon_weights, ThreePhononIntegrator

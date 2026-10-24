@@ -168,6 +168,41 @@ struct BandDeltaWeights
     std::vector<double> value;
 };
 
+/// The velocity-weighted density of states: per band, the tensor
+/// \f[
+///   M_{ab}(E) = \int \frac{\partial E_n}{\partial u_a}
+///     \frac{\partial E_n}{\partial u_b} \, \delta(E - E_n(\mathbf u))
+///     \, d^d u
+/// \f]
+/// in REDUCED coordinates, with the gradient of each band's own patch at the
+/// quadrature points of the delta function (those of band_dos' \f$g\f$), so
+/// that its error follows the patch gradient's. With \f$A\f$ the direct
+/// lattice vectors as rows and \f$\mathbf k = 2\pi \mathbf q\f$, the
+/// Cartesian tensor is \f$\int \nabla_{\mathbf k} E_n \otimes
+/// \nabla_{\mathbf k} E_n \, \delta(E - E_n) = A^T M A / (2\pi)^2\f$
+/// (\f$\nabla_{\mathbf k} E = A^T \, \partial E/\partial \mathbf u / 2\pi\f$,
+/// since \f$\partial E/\partial u_a = 2\pi\, \mathbf b_a \cdot
+/// \nabla_{\mathbf k} E\f$ with \f$\mathbf a_a \cdot \mathbf b_b =
+/// \delta_{ab}\f$); the transport distribution of an isotropic crystal is a third
+/// of its trace. Units as set by the options, like band_dos.
+struct BandVelocityDos
+{
+    Eigen::VectorXd energies;
+    /// The independent components, each (n_bands, n_energies): in three
+    /// dimensions \f$(M_{00}, M_{11}, M_{22}, M_{12}, M_{02}, M_{01})\f$, in
+    /// two \f$(M_{00}, M_{11}, M_{01})\f$, in one \f$M_{00}\f$.
+    std::vector<BandArray> tensor;
+    /// \f$g(E)\f$ from the same quadrature points (their weights summed):
+    /// band_dos' \f$g\f$ up to rounding.
+    BandArray dos;
+
+    /// The sum over bands of component c.
+    Eigen::VectorXd total(std::size_t c) const
+    {
+        return tensor.at(c).colwise().sum();
+    }
+};
+
 /// Integrate every band over every cube (or the selected (band, cube) pairs).
 BandDos band_dos(const BandGrid& bands,
                  const Eigen::Ref<const Eigen::VectorXd>& energies,
@@ -179,6 +214,14 @@ BandGreens band_greens(
     const SpectraOptions& options = {},
     const BandCubeMask* mask = nullptr);
 BandDeltaWeights band_delta_weights(
+    const BandGrid& bands,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    const SpectraOptions& options = {},
+    const BandCubeMask* mask = nullptr);
+/// The velocity-weighted DOS (BandVelocityDos), on the DOS path's
+/// quadrature points; the result does not depend on the number of threads
+/// up to the order of the threads' final sums, as band_dos.
+BandVelocityDos band_velocity_dos(
     const BandGrid& bands,
     const Eigen::Ref<const Eigen::VectorXd>& energies,
     const SpectraOptions& options = {},

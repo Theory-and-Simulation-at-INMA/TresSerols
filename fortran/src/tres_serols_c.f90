@@ -26,6 +26,8 @@ module tres_serols_c
     public :: tsrls_last_error, tsrls_version
     public :: tsrls_spectra_options_default, tsrls_band_dos, tsrls_band_greens, &
               tsrls_band_dos_1d, tsrls_band_greens_1d, tsrls_band_dos_2d, tsrls_band_greens_2d
+    public :: tsrls_band_velocity_dos, tsrls_band_velocity_dos_2d, &
+              tsrls_band_velocity_dos_1d
     public :: tsrls_band_delta_weights, tsrls_band_delta_weights_2d, &
               tsrls_band_weights_free, tsrls_band_weights_count, &
               tsrls_band_weights_get
@@ -480,6 +482,51 @@ module tres_serols_c
             real(c_double), intent(out) :: re_g(*), im_g(*)
             integer(c_int) :: tsrls_band_greens_2d
         end function tsrls_band_greens_2d
+
+        function tsrls_band_velocity_dos(bands, energies, n_energies, &
+                                         options, mask, tensor, dos) &
+            bind(c, name="tsrls_band_velocity_dos")
+            import :: c_int, c_int8_t, c_int64_t, c_double, &
+                tsrls_band_grid, tsrls_spectra_options
+            implicit none
+            type(tsrls_band_grid), intent(in) :: bands
+            real(c_double), intent(in) :: energies(*)
+            integer(c_int64_t), value, intent(in) :: n_energies
+            type(tsrls_spectra_options), intent(in), optional :: options
+            integer(c_int8_t), intent(in), optional :: mask(*)
+            real(c_double), intent(out) :: tensor(*), dos(*)
+            integer(c_int) :: tsrls_band_velocity_dos
+        end function tsrls_band_velocity_dos
+
+        function tsrls_band_velocity_dos_2d(bands, energies, n_energies, &
+                                            options, mask, tensor, dos) &
+            bind(c, name="tsrls_band_velocity_dos_2d")
+            import :: c_int, c_int8_t, c_int64_t, c_double, &
+                tsrls_band_grid_2d, tsrls_spectra_options
+            implicit none
+            type(tsrls_band_grid_2d), intent(in) :: bands
+            real(c_double), intent(in) :: energies(*)
+            integer(c_int64_t), value, intent(in) :: n_energies
+            type(tsrls_spectra_options), intent(in), optional :: options
+            integer(c_int8_t), intent(in), optional :: mask(*)
+            real(c_double), intent(out) :: tensor(*), dos(*)
+            integer(c_int) :: tsrls_band_velocity_dos_2d
+        end function tsrls_band_velocity_dos_2d
+
+        function tsrls_band_velocity_dos_1d(bands, energies, n_energies, &
+                                            options, mask, tensor, dos) &
+            bind(c, name="tsrls_band_velocity_dos_1d")
+            import :: c_int, c_int8_t, c_int64_t, c_double, &
+                tsrls_band_grid_1d, tsrls_spectra_options
+            implicit none
+            type(tsrls_band_grid_1d), intent(in) :: bands
+            real(c_double), intent(in) :: energies(*)
+            integer(c_int64_t), value, intent(in) :: n_energies
+            type(tsrls_spectra_options), intent(in), optional :: options
+            integer(c_int8_t), intent(in), optional :: mask(*)
+            real(c_double), intent(out) :: tensor(*), dos(*)
+            integer(c_int) :: tsrls_band_velocity_dos_1d
+        end function tsrls_band_velocity_dos_1d
 
         function tsrls_symmetry_from_cell(lattice, positions, n_atoms, &
                                           numbers, symprec, out) &

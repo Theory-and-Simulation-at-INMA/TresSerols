@@ -304,4 +304,92 @@ BandDeltaWeights band_delta_weights(
     return out;
 }
 
+BandVelocityDos band_velocity_dos(
+    const BandGrid2D& bands,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    const SpectraOptions& options, const BandSquareMask* mask)
+{
+    check_options(options);
+    const Index n_bands = bands.n_bands(), na = bands.n_a(),
+                nb = bands.n_b(), n_e = energies.size();
+    if (mask && (mask->shape(0) != n_bands || mask->shape(1) != na ||
+                 mask->shape(2) != nb))
+        throw InvalidInput(
+            "the mask must have shape (n_bands, Na, Nb)");
+    if (options.max_depth < 0)
+        throw InvalidInput("max_depth must be non-negative");
+    const std::vector<double> e(energies.data(), energies.data() + n_e);
+
+    // the components (00, 11, 01)
+    std::vector<BandArray> tensor(3, BandArray::Zero(n_bands, n_e));
+    BandArray dos = BandArray::Zero(n_bands, n_e);
+    const Index total = n_bands * na * nb;
+#ifdef _OPENMP
+#pragma omp parallel num_threads(options.num_threads > 0               \
+                                         ? options.num_threads         \
+                                         : omp_get_max_threads())
+#endif
+    {
+        std::vector<BandArray> local_t(3,
+                                       BandArray::Zero(n_bands, n_e));
+        BandArray local_dos = BandArray::Zero(n_bands, n_e);
+#ifdef _OPENMP
+#pragma omp for schedule(dynamic)
+#endif
+        for (Index flat = 0; flat < total; ++flat) {
+            const Index b = flat / (na * nb), i = (flat / nb) % na,
+                        j = flat % nb;
+            if (mask && !(*mask)(b, i, j))
+                continue;
+            const patch_2d::Coeffs c = square_patch(bands, b, i, j);
+            const auto range = patch_2d::range(c);
+            bool inside = false;
+            for (Index w = 0; w < n_e && !inside; ++w)
+                inside = e[w] >= range[0] && e[w] <= range[1];
+            if (!inside)
+                continue;
+            const patch_2d::SquareLeaves sl =
+                patch_2d::square_leaves(c, options.max_depth);
+            patch_2d::square_points(
+                c, sl, e.data(), e.size(),
+                [&](std::size_t w, double x, double y, double weight) {
+                    // the patch's gradient in square-local coordinates,
+                    // then dE/du_a = N_a dP/dx_a
+                    double px[4] = {1.0, x, x * x, x * x * x};
+                    double py[4] = {1.0, y, y * y, y * y * y};
+                    double gx = 0.0, gy = 0.0;
+                    for (int m = 0; m < 4; ++m)
+                        for (int n = 0; n < 4; ++n) {
+                            if (m > 0)
+                                gx += c[m][n] * m * px[m - 1] * py[n];
+                            if (n > 0)
+                                gy += c[m][n] * px[m] * n * py[n - 1];
+                        }
+                    const double ga = double(na) * gx,
+                                 gb = double(nb) * gy;
+                    local_t[0](b, Index(w)) += weight * ga * ga;
+                    local_t[1](b, Index(w)) += weight * gb * gb;
+                    local_t[2](b, Index(w)) += weight * ga * gb;
+                    local_dos(b, Index(w)) += weight;
+                });
+        }
+#ifdef _OPENMP
+#pragma omp critical
+#endif
+        {
+            for (int q = 0; q < 3; ++q)
+                tensor[q] += local_t[q];
+            dos += local_dos;
+        }
+    }
+    const double scale =
+        options.volume_prefactor * options.degeneracy / double(na * nb);
+    BandVelocityDos out;
+    out.energies = energies;
+    for (BandArray& t : tensor)
+        out.tensor.push_back(scale * t);
+    out.dos = scale * dos;
+    return out;
+}
+
 } // namespace tres_serols
