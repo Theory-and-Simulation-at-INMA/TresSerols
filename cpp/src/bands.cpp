@@ -514,15 +514,26 @@ std::array<double, 3> patch_gradient(const double c[64],
             d[a][m] = m * p[a][m - 1];
         }
     }
+    // contract z, then y, then x: (P, dP/dz) per (i, j), then (P, dP/dy,
+    // dP/dz) per i
     std::array<double, 3> g{0.0, 0.0, 0.0};
-    for (int i = 0; i < 4; ++i)
-        for (int j = 0; j < 4; ++j)
+    for (int i = 0; i < 4; ++i) {
+        double s = 0.0, sy = 0.0, sz = 0.0;
+        for (int j = 0; j < 4; ++j) {
+            const double* cij = c + 16 * i + 4 * j;
+            double v = 0.0, vz = 0.0;
             for (int k = 0; k < 4; ++k) {
-                const double ck = c[16 * i + 4 * j + k];
-                g[0] += ck * d[0][i] * p[1][j] * p[2][k];
-                g[1] += ck * p[0][i] * d[1][j] * p[2][k];
-                g[2] += ck * p[0][i] * p[1][j] * d[2][k];
+                v += cij[k] * p[2][k];
+                vz += cij[k] * d[2][k];
             }
+            s += v * p[1][j];
+            sy += v * d[1][j];
+            sz += vz * p[1][j];
+        }
+        g[0] += s * d[0][i];
+        g[1] += sy * p[0][i];
+        g[2] += sz * p[0][i];
+    }
     return g;
 }
 

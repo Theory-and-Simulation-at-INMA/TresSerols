@@ -948,12 +948,25 @@ void fallback_points(const double c[64], const Leaf& leaf,
     const double w_range = *mx - *mn;
     const double bw = w_range > 0.0 ? w_range / total : 1e-9;
     const double weight = box_vol / (bw * total);
+    // the samples sorted by value once: each energy's window [W - bw/2,
+    // W + bw/2) is then a contiguous run
+    std::vector<int> order(static_cast<std::size_t>(total));
+    for (int i = 0; i < total; ++i)
+        order[i] = i;
+    std::sort(order.begin(), order.end(),
+              [&](int a, int b) { return Wraw[a] < Wraw[b]; });
+    std::vector<double> Wsorted(static_cast<std::size_t>(total));
+    for (int i = 0; i < total; ++i)
+        Wsorted[i] = Wraw[order[i]];
     for (std::size_t w = 0; w < W_query.size(); ++w) {
         const double W = W_query[w];
-        for (int s = 0; s < total; ++s)
-            if (Wraw[s] >= W - 0.5 * bw && Wraw[s] < W + 0.5 * bw)
-                emit(w, {xyz[3 * s], xyz[3 * s + 1], xyz[3 * s + 2]},
-                     weight);
+        auto it = std::lower_bound(Wsorted.begin(), Wsorted.end(),
+                                   W - 0.5 * bw);
+        for (; it != Wsorted.end() && *it < W + 0.5 * bw; ++it) {
+            const int s = order[std::size_t(it - Wsorted.begin())];
+            emit(w, {xyz[3 * s], xyz[3 * s + 1], xyz[3 * s + 2]},
+                 weight);
+        }
     }
 }
 
