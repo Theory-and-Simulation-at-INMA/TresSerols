@@ -92,6 +92,16 @@ History of the stored tests/reference/<case>.npz:
   stored totals moved by up to 3.1e-5 (N), 1.1e-2 (g) and 4.1e-2 (Re G)
   of their maxima (CsCl and tetragonal; Si and TiNiSn by up to 1.3e-6,
   7.8e-4 and 1.2e-3; flexural by up to 6.8e-5).
+- silicon and tinisn re-baselined for a CORRECTION of the per-band lines:
+  Cardano's formula divided by a line's cubic coefficient even where it was
+  rounding noise (1e-16 to 1e-12 of the others, on lines along which a
+  patch is quadratic up to rounding), and lost those roots' digits; such
+  lines are now solved in their actual degree. On TiNiSn at W = 457.87, g
+  is the same to every printed digit with the switch anywhere between
+  1e-12 and 1e-6 of the other coefficients, and the old value appears only
+  when the noise-level lines go through Cardano. The stored totals moved by
+  up to 1.9e-5 (Si, Re G) and 1.5e-4 (TiNiSn, Re G) of their maxima, at 2
+  and 9 energies; the other cases are unchanged.
 
     python tests/reference/generate.py [repository root] [case ...]
 

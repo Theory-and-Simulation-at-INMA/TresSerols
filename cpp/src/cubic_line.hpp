@@ -9,6 +9,7 @@
 // engine (bands_1d.cpp, along whole segments).
 #pragma once
 
+#include "cardano.hpp"
 #include "line_tools.hpp"
 #include "phase_line.hpp"
 
@@ -263,6 +264,145 @@ inline void pv_phase_moments(C z1, C z2, C z3, double A3,
     }
     m0 *= -1.0 / A3;
     m1 *= -1.0 / A3;
+}
+
+// --- lines of any degree -----------------------------------------------------
+//
+// A patch can be exactly quadratic, linear or constant along a line (A3 = 0,
+// or nearly: then Cardano's formula divides by ~0 and loses every digit).
+// The roots of A(x) - W are then those of the lower degree, solved exactly,
+// and the integrals below take the degree into account; the missing roots
+// are placed far off the real axis, where every consumer's filter (real,
+// inside the line) ignores them.
+
+// The roots of A3 x^3 + A2 x^2 + A1 x + A0: n of them (3, 2, 1, or 0 for a
+// constant), A - W = lead * prod (x - z_r) over r < n.
+struct LineRoots
+{
+    std::array<C, 3> z;
+    int n;
+    double lead;
+};
+
+inline LineRoots line_roots(double A3, double A2, double A1, double A0)
+{
+    // Cardano's formula unless the cubic coefficient is negligible next to
+    // the others: then the third root lies beyond 1e10 of the line's scale
+    constexpr double TOL = 1e-10;
+    const C far(0.0, 1e300);
+    const double scale =
+        std::max({std::abs(A2), std::abs(A1), std::abs(A0)});
+    if (std::abs(A3) > TOL * scale)
+        return {cardano_roots(A3, A2, A1, A0), 3, A3};
+    if (std::abs(A2) > TOL * std::max(std::abs(A1), std::abs(A0))) {
+        // a x^2 + b x + c, without cancellation
+        const double a = A2, b = A1, c = A0;
+        const double disc = b * b - 4.0 * a * c;
+        if (disc < 0.0) {
+            const double re = -b / (2.0 * a),
+                         im = std::sqrt(-disc) / (2.0 * std::abs(a));
+            return {{C(re, im), C(re, -im), far}, 2, a};
+        }
+        const double q =
+            -0.5 * (b + (b >= 0.0 ? 1.0 : -1.0) * std::sqrt(disc));
+        if (q == 0.0) // b = c = 0: a double root at 0
+            return {{C(0.0), C(0.0), far}, 2, a};
+        return {{C(q / a), C(c / q), far}, 2, a};
+    }
+    if (A1 != 0.0 && std::abs(A1) > TOL * std::abs(A0))
+        return {{C(-A0 / A1), far, far}, 1, A1};
+    return {{far, far, far}, 0, A0};
+}
+
+// regf_from_roots for any degree: Re PV int_lo^hi dx / (W - A(x)).
+inline double regf_line(const LineRoots& r, double lo, double hi)
+{
+    if (r.n == 3)
+        return regf_from_roots(r.z[0], r.z[1], r.z[2], r.lead, lo, hi);
+    if (r.lead == 0.0)
+        return 0.0; // W on a flat band: no principal value
+    if (r.n == 0)
+        return -(hi - lo) / r.lead;
+    if (r.n == 1)
+        return std::real(-clog(r.z[0], lo, hi) / r.lead);
+    const C d = r.z[0] - r.z[1];
+    if (std::abs(d) < 1e-9 * (1.0 + std::abs(r.z[0]))) {
+        // a double root: int dx / (x - z0)^2
+        const C z0 = 0.5 * (r.z[0] + r.z[1]);
+        return std::real(
+            -(1.0 / safe_diff(lo, z0) - 1.0 / safe_diff(hi, z0)) /
+            r.lead);
+    }
+    return std::real(-(clog(r.z[0], lo, hi) - clog(r.z[1], lo, hi)) /
+                     (d * r.lead));
+}
+
+// regf1_from_roots for any degree: Re PV int_lo^hi x dx / (W - A(x)).
+inline double regf1_line(const LineRoots& r, double lo, double hi)
+{
+    if (r.n == 3)
+        return regf1_from_roots(r.z[0], r.z[1], r.z[2], r.lead, lo, hi);
+    if (r.lead == 0.0)
+        return 0.0;
+    if (r.n == 0)
+        return -0.5 * (hi * hi - lo * lo) / r.lead;
+    if (r.n == 1) // x / (x - z) = 1 + z / (x - z)
+        return std::real(-((hi - lo) + r.z[0] * clog(r.z[0], lo, hi)) /
+                         r.lead);
+    const C d = r.z[0] - r.z[1];
+    if (std::abs(d) < 1e-9 * (1.0 + std::abs(r.z[0]))) {
+        // x / (x - z0)^2 = 1 / (x - z0) + z0 / (x - z0)^2
+        const C z0 = 0.5 * (r.z[0] + r.z[1]);
+        return std::real(
+            -(clog(z0, lo, hi) + z0 * (1.0 / safe_diff(lo, z0) -
+                                       1.0 / safe_diff(hi, z0))) /
+            r.lead);
+    }
+    // x / ((x - z0)(x - z1)) = (z0 / (x - z0) - z1 / (x - z1)) / (z0 - z1)
+    return std::real(-(r.z[0] * clog(r.z[0], lo, hi) -
+                       r.z[1] * clog(r.z[1], lo, hi)) /
+                     (d * r.lead));
+}
+
+// pv_phase_moments for any degree.
+inline void pv_phase_moments_line(const LineRoots& r,
+                                  const PhaseLine& pl, C& m0, C& m1)
+{
+    if (r.n == 3) {
+        pv_phase_moments(r.z[0], r.z[1], r.z[2], r.lead, pl, m0, m1);
+        return;
+    }
+    m0 = m1 = 0.0;
+    if (r.lead == 0.0)
+        return;
+    const double one[1] = {1.0}, x[2] = {0.0, 1.0};
+    if (r.n == 0) {
+        m0 = pl.poly(one, 0);
+        m1 = pl.poly(x, 1);
+    }
+    else if (r.n == 1) {
+        const C j = pl.J1(r.z[0]);
+        m0 = j;
+        m1 = pl.poly(one, 0) + r.z[0] * j;
+    }
+    else {
+        const C d = r.z[0] - r.z[1];
+        if (std::abs(d) < 1e-9 * (1.0 + std::abs(r.z[0]))) {
+            C z0 = 0.5 * (r.z[0] + r.z[1]);
+            if (std::abs(z0.imag()) < 1e-6)
+                z0 = z0.real();
+            const C j1 = pl.J1(z0), j2 = pl.J2(z0);
+            m0 = j2;
+            m1 = j1 + z0 * j2;
+        }
+        else {
+            const C j0 = pl.J1(r.z[0]), j1 = pl.J1(r.z[1]);
+            m0 = (j0 - j1) / d;
+            m1 = (r.z[0] * j0 - r.z[1] * j1) / d;
+        }
+    }
+    m0 *= -1.0 / r.lead;
+    m1 *= -1.0 / r.lead;
 }
 
 // dos_from_roots and its first moment, sum of r / |dW/d(axis)|.

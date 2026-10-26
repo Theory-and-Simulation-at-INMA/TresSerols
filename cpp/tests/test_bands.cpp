@@ -448,6 +448,77 @@ TEST(CApi, BandVelocityDos)
               TSRLS_INVALID_INPUT);
 }
 
+TEST(Quadrature, LinesOfLowerDegree)
+{
+    // W = 1.5 x + 2.5 y + 3.5 z + 0.7 x^2 - 0.4 y z, exactly linear along z
+    // (and quadratic along x): every per-band rule (N, g, Re G, the corner
+    // weights with and without a phase, the quadrature points) must be
+    // finite and continuous with the same patch plus eps (x^3 + y^3 + z^3)
+    std::array<double, 64> c{}, ce{};
+    c[16] = 1.5; // x
+    c[4] = 2.5;  // y
+    c[1] = 3.5;  // z
+    c[32] = 0.7; // x^2
+    c[5] = -0.4; // y z
+    ce = c;
+    const double eps = 1e-7;
+    for (const int k : {48, 12, 3})
+        ce[k] = eps;
+    const std::vector<double> W{0.5, 2.0, 4.0, 6.5, 9.0};
+    const std::size_t n = W.size();
+    struct Result
+    {
+        std::vector<double> vol, regf, dos, pv, delta, points;
+        std::vector<std::complex<double>> ppv, pdelta;
+    };
+    auto run = [&](const std::array<double, 64>& a) {
+        Result r;
+        r.vol.assign(n, 0.0);
+        r.regf.assign(n, 0.0);
+        r.dos.assign(n, 0.0);
+        r.pv.assign(8 * n, 0.0);
+        r.delta.assign(8 * n, 0.0);
+        r.ppv.assign(2 * 8 * n, 0.0);
+        r.pdelta.assign(2 * 8 * n, 0.0);
+        const std::vector<Leaf> leaves =
+            build_leaf_decomposition(a.data(), 6);
+        cube_scan(a.data(), leaves, W, r.vol, r.regf, r.dos);
+        cube_scan_corners(a.data(), leaves, W, r.pv, r.delta);
+        cube_scan_phase_corners(a.data(), leaves, W,
+                                {{0.0, 0.0, 0.0}, {0.3, -0.2, 0.5}},
+                                r.ppv, r.pdelta);
+        r.points.assign(n, 0.0);
+        cube_scan_points(a.data(), leaves, W,
+                         [&](std::size_t w,
+                             const std::array<double, 3>& x,
+                             double weight) {
+                             r.points[w] += weight * (1.0 + x[2]);
+                         });
+        return r;
+    };
+    const Result a = run(c), b = run(ce);
+    auto close = [&](const auto& x, const auto& y, const char* what) {
+        ASSERT_EQ(x.size(), y.size()) << what;
+        double scale = 0.0;
+        for (const auto& v : y)
+            scale = std::max(scale, std::abs(v));
+        for (std::size_t k = 0; k < x.size(); ++k) {
+            EXPECT_TRUE(std::isfinite(std::abs(x[k])))
+                << what << " " << k;
+            EXPECT_NEAR(std::abs(x[k] - y[k]), 0.0, 1e-5 * scale)
+                << what << " " << k;
+        }
+    };
+    close(a.vol, b.vol, "N");
+    close(a.regf, b.regf, "Re G");
+    close(a.dos, b.dos, "g");
+    close(a.pv, b.pv, "corner pv");
+    close(a.delta, b.delta, "corner delta");
+    close(a.ppv, b.ppv, "phase pv");
+    close(a.pdelta, b.pdelta, "phase delta");
+    close(a.points, b.points, "points");
+}
+
 TEST(Quadrature, PointsReproduceTheCornerWeights)
 {
     // weighted by the corner functions, the quadrature points of delta are

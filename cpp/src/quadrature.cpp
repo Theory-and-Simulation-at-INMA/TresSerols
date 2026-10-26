@@ -117,7 +117,8 @@ void accumulate_line(const double A[4], double node_w, double W,
         A0 + A1 * lo_k + A2 * lo_k * lo_k + A3 * lo_k * lo_k * lo_k;
 
     TSRLS_LAP(lines);
-    const auto z = cardano_roots(A3, A2, A1, A0 - W);
+    const LineRoots lr = line_roots(A3, A2, A1, A0 - W);
+    const auto& z = lr.z;
     double root = 0.0;
     const bool has_root = pick_crossing(z, lo_k, hi_k, root);
     const bool inside_at_lo = Wtilde_lo < W;
@@ -128,8 +129,7 @@ void accumulate_line(const double A[4], double node_w, double W,
     TSRLS_LAP(roots);
     vol_out += node_w * length;
     if (want_re_g)
-        regf_out +=
-            node_w * regf_from_roots(z[0], z[1], z[2], A3, lo_k, hi_k);
+        regf_out += node_w * regf_line(lr, lo_k, hi_k);
     TSRLS_LAP(re_g);
     dos_out += node_w * dos_from_roots(z, A1, A2, A3, lo_k, hi_k);
     TSRLS_LAP(rest);
@@ -171,7 +171,7 @@ int breakpoints_from_cubics(const double* const cubics[], int n_cubics,
     for (int ci = 0; ci < n_cubics; ++ci) {
         const double* cubic = cubics[ci];
         const auto z =
-            cardano_roots(cubic[3], cubic[2], cubic[1], cubic[0] - W);
+            line_roots(cubic[3], cubic[2], cubic[1], cubic[0] - W).z;
         for (const auto& zi : z)
             if (std::abs(zi.imag()) < 1e-6 && zi.real() > lo + 1e-9 &&
                 zi.real() < hi - 1e-9)
@@ -281,15 +281,14 @@ struct CornerSink
               double va, double vb, double W, double lo_k, double hi_k,
               double)
     {
-        const auto z = cardano_roots(A[3], A[2], A[1], A[0] - W);
+        const LineRoots lr = line_roots(A[3], A[2], A[1], A[0] - W);
         double d0, d1;
-        dos_moments_from_roots(z, A[1], A[2], A[3], lo_k, hi_k, d0, d1);
+        dos_moments_from_roots(lr.z, A[1], A[2], A[3], lo_k, hi_k, d0,
+                               d1);
         spread(delta, w, node_w, va, vb, d0, d1);
         if (want_re_g)
-            spread(
-                pv, w, node_w, va, vb,
-                regf_from_roots(z[0], z[1], z[2], A[3], lo_k, hi_k),
-                regf1_from_roots(z[0], z[1], z[2], A[3], lo_k, hi_k));
+            spread(pv, w, node_w, va, vb, regf_line(lr, lo_k, hi_k),
+                   regf1_line(lr, lo_k, hi_k));
     }
 };
 
@@ -315,7 +314,7 @@ struct PointSink
               double va, double vb, double W, double lo_k, double hi_k,
               double)
     {
-        const auto z = cardano_roots(A[3], A[2], A[1], A[0] - W);
+        const auto z = line_roots(A[3], A[2], A[1], A[0] - W).z;
         for (const C& zi : z) {
             if (std::abs(zi.imag()) >= 1e-6 ||
                 zi.real() <= lo_k - 1e-9 || zi.real() >= hi_k + 1e-9)
@@ -434,7 +433,8 @@ struct PhaseCornerSink
               double va, double vb, double W, double lo_k, double hi_k,
               double)
     {
-        const auto z = cardano_roots(A[3], A[2], A[1], A[0] - W);
+        const LineRoots lr = line_roots(A[3], A[2], A[1], A[0] - W);
+        const auto& z = lr.z;
         // the crossings (the criterion of dos_from_roots)
         double cr[3], inv[3];
         int n_cr = 0;
@@ -463,14 +463,11 @@ struct PhaseCornerSink
             if (!want_re_g)
                 continue;
             if (kappas[k] == 0.0) {
-                p0[k] =
-                    regf_from_roots(z[0], z[1], z[2], A[3], lo_k, hi_k);
-                p1[k] = regf1_from_roots(z[0], z[1], z[2], A[3], lo_k,
-                                         hi_k);
+                p0[k] = regf_line(lr, lo_k, hi_k);
+                p1[k] = regf1_line(lr, lo_k, hi_k);
             }
             else
-                pv_phase_moments(z[0], z[1], z[2], A[3], lines[k],
-                                 p0[k], p1[k]);
+                pv_phase_moments_line(lr, lines[k], p0[k], p1[k]);
         }
         for (std::size_t r = 0; r < theta.size(); ++r) {
             const int k = kappa_of[r];
