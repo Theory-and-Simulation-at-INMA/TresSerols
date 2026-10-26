@@ -570,7 +570,9 @@ frequencies are 0.135 % in $\operatorname{Im}G$ and 0.0279 % in
 $\operatorname{Re}G$. No frequency-based fallback disables the model:
 it is integrated throughout its fixed box, with regular interpolation
 outside. See `acoustic_gamma_block.md`, §9, for the face rule and analytic
-closed-contour regressions. To exercise this transition together with all
+closed-contour regressions. The silicon models have no radial folds (every
+sheet grows along every ray from Γ inside the box), so the fold treatment
+of the same section leaves these numbers unchanged. To exercise this transition together with all
 reference self-checks, run
 
 ```sh

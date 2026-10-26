@@ -630,3 +630,33 @@ def test_closed_face_contours_pv_against_adaptive_integration():
         num_threads=1,
     )
     assert np.max(np.abs(pv[0, 0] - exact)) < 1e-4 * np.max(np.abs(exact))
+
+
+def test_radial_folds_g_is_the_derivative_of_n():
+    # A sheet with a maximum along every ray from Gamma inside the box,
+    # |x|^2 - 0.6 |x|^4 - 0.4 x^4, whose maximum value depends on the
+    # direction (0.25 along x, 0.42 along y and z): at energies between,
+    # rays tangent to the isosurface draw fold curves across the pyramids'
+    # faces, where the face integrand diverges. The other two sheets are
+    # monotonic. g must be the derivative of N, which (an integral of a
+    # step) is insensitive to the folds; before the fold curves split the
+    # face quadrature, g was off by 3% of its maximum at W = 0.39.
+    sheet = {m: v for m, v in _R2.items()}
+    for m, v in _R4.items():
+        sheet[m] = sheet.get(m, 0.0) - 0.6 * v
+    sheet[(4, 0, 0)] -= 0.4
+    c = _gamma_model_coeffs(
+        {
+            0: sheet,
+            1: {m: 2.0 * v for m, v in _R2.items()},
+            2: {m: 3.0 * v for m, v in _R2.items()},
+        }
+    )
+    W = np.array([0.1, 0.3, 0.36, 0.39])
+    h = 1e-5
+    N_plus = _core.scan_gamma_cubes(c, _OCTANTS, W + h, num_threads=1)[0]
+    N_minus = _core.scan_gamma_cubes(c, _OCTANTS, W - h, num_threads=1)[0]
+    g = _core.scan_gamma_cubes(c, _OCTANTS, W, num_threads=1)[2]
+    dN = (N_plus - N_minus) / (2 * h)
+    assert np.all(g > 0)
+    assert np.max(np.abs(g - dN)) < 1e-4 * np.max(g)

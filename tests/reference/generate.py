@@ -77,6 +77,21 @@ History of the stored tests/reference/<case>.npz:
   from 5.4e-6 to 2.7e-6; CsCl band 5 at W = 7.995 went from 1.6058 to
   1.6226 (exact 1.6228). The stored totals moved by up to 7.8e-6 (N),
   1.8e-3 (g) and 5.4e-3 (Re G) of their maxima.
+- cscl, flexural, silicon, tetragonal and tinisn re-baselined for two
+  CORRECTIONS of the Gamma model's face quadrature, checked against an
+  independent integral of each fitted model (its eigenvalues and
+  Hellmann-Feynman gradients on 129^3 nodes over the box, through the
+  per-band engine; uncertain to about 1e-4 of g's maximum): (1) closed
+  contours inside a pyramid's face (c9f9354): on the silicon model the
+  error of g fell from 1.9e-3 to 1.6e-5; (2) radial folds, where a sheet
+  is stationary along a ray inside the box and the face integrand
+  diverges along the fold curves (the face quadrature now splits there):
+  on the CsCl model the error of g fell from 0.26 to 1.8e-4, on the
+  tetragonal one from 6.5e-2 to 2.0e-4, both inside their fold windows;
+  the other models have no folds, and (2) leaves them bit-identical. The
+  stored totals moved by up to 3.1e-5 (N), 1.1e-2 (g) and 4.1e-2 (Re G)
+  of their maxima (CsCl and tetragonal; Si and TiNiSn by up to 1.3e-6,
+  7.8e-4 and 1.2e-3; flexural by up to 6.8e-5).
 
     python tests/reference/generate.py [repository root] [case ...]
 

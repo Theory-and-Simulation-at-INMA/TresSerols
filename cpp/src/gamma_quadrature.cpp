@@ -12,6 +12,8 @@
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -653,6 +655,44 @@ struct FixedRay
         }
     }
 };
+// A block given as polynomials in one parameter: its eigenvalues at t and
+// their derivatives along the parameter (Hellmann-Feynman).
+struct Spectrum
+{
+    Eigen::Vector3d value, slope;
+};
+
+Eigen::Matrix3cd block_matrix(
+    const std::array<double, BLOCK3_COMPONENTS>& c)
+{
+    Eigen::Matrix3cd h;
+    h.diagonal() << c[0], c[1], c[2];
+    h(0, 1) = C(c[3], c[4]);
+    h(0, 2) = C(c[5], c[6]);
+    h(1, 2) = C(c[7], c[8]);
+    h(1, 0) = std::conj(h(0, 1));
+    h(2, 0) = std::conj(h(0, 2));
+    h(2, 1) = std::conj(h(1, 2));
+    return h;
+}
+
+Spectrum block_spectrum(const std::array<Poly, BLOCK3_COMPONENTS>& p,
+                        double t)
+{
+    std::array<double, BLOCK3_COMPONENTS> value{}, slope{};
+    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+        for (int i = static_cast<int>(p[c].size()) - 1; i >= 0; --i) {
+            slope[c] = slope[c] * t + value[c];
+            value[c] = value[c] * t + p[c][i];
+        }
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3cd> eig(
+        block_matrix(value));
+    const Eigen::Matrix3cd gradient = eig.eigenvectors().adjoint() *
+                                      block_matrix(slope) *
+                                      eig.eigenvectors();
+    return {eig.eigenvalues(), gradient.diagonal().real()};
+}
+
 // The acoustic block restricted to a pyramid's base face, as polynomials
 // in the two transverse coordinates. Stationary eigenvalues along the inner
 // coordinate trace the missing interior folds of the face's level curves.
@@ -701,7 +741,7 @@ public:
         std::vector<Spectrum> samples(n + 1);
         double scale = 0.0;
         for (int j = 0; j <= n; ++j) {
-            samples[j] = spectrum(inner, double(j) / n);
+            samples[j] = block_spectrum(inner, double(j) / n);
             scale =
                 std::max(scale, samples[j].value.cwiseAbs().maxCoeff());
         }
@@ -731,7 +771,7 @@ public:
                 for (int it = 0; it < 50 && hi - lo > 1e-13; ++it) {
                     const double mid = 0.5 * (lo + hi);
                     const double slope =
-                        spectrum(inner, mid).slope[band];
+                        block_spectrum(inner, mid).slope[band];
                     if (std::abs(slope) <= tol) {
                         lo = hi = mid;
                         break;
@@ -749,7 +789,8 @@ public:
             for (double t : roots)
                 if (t > line::INTERVAL_EPS &&
                     t < 1.0 - line::INTERVAL_EPS) {
-                    values.push_back(spectrum(inner, t).value[band]);
+                    values.push_back(
+                        block_spectrum(inner, t).value[band]);
                     if (positions)
                         positions->push_back(t);
                 }
@@ -757,43 +798,6 @@ public:
     }
 
 private:
-    struct Spectrum
-    {
-        Eigen::Vector3d value, slope;
-    };
-
-    static Eigen::Matrix3cd matrix(
-        const std::array<double, BLOCK3_COMPONENTS>& c)
-    {
-        Eigen::Matrix3cd h;
-        h.diagonal() << c[0], c[1], c[2];
-        h(0, 1) = C(c[3], c[4]);
-        h(0, 2) = C(c[5], c[6]);
-        h(1, 2) = C(c[7], c[8]);
-        h(1, 0) = std::conj(h(0, 1));
-        h(2, 0) = std::conj(h(0, 2));
-        h(2, 1) = std::conj(h(1, 2));
-        return h;
-    }
-
-    static Spectrum spectrum(
-        const std::array<Poly, BLOCK3_COMPONENTS>& p, double t)
-    {
-        std::array<double, BLOCK3_COMPONENTS> value{}, slope{};
-        for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
-            for (int i = static_cast<int>(p[c].size()) - 1; i >= 0;
-                 --i) {
-                slope[c] = slope[c] * t + value[c];
-                value[c] = value[c] * t + p[c][i];
-            }
-        const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3cd> eig(
-            matrix(value));
-        const Eigen::Matrix3cd gradient = eig.eigenvectors().adjoint() *
-                                          matrix(slope) *
-                                          eig.eigenvectors();
-        return {eig.eigenvalues(), gradient.diagonal().real()};
-    }
-
     int degree_;
     std::array<Poly, BLOCK3_COMPONENTS> coeffs_;
 };
@@ -808,6 +812,702 @@ std::vector<line::TurningCurves> pyramid_turning(
         out.emplace_back([face](double s, std::vector<double>& values) {
             face.stationary_values(s, values);
         });
+    }
+    return out;
+}
+
+// --- Radial folds ------------------------------------------------------------
+// Where a sheet is stationary along a ray from Gamma inside the pyramid,
+// the ray is tangent to an isosurface there and two radial roots of P
+// merge. Across the base face, the curve of such rays at energy W (a fold
+// curve) separates rays with two more roots from rays without them, and
+// the face integrand diverges as the inverse square root of the distance
+// to it. Like the cut curves, the fold curves split the face quadrature
+// (FoldTable below; docs/acoustic_gamma_block.md, section 9). Sheets
+// monotonic along every ray (the usual case near Gamma) have none.
+
+// The model along the rays of one pyramid: H(rho d(s, t)), d = (sigma_a,
+// sigma_b s, sigma_c t) in the pyramid's axes, as polynomials in rho whose
+// coefficients are polynomials in the base-face coordinates (s, t),
+// expanded once.
+class PyramidRays
+{
+public:
+    enum class Along
+    {
+        none, // the components themselves
+        s,    // their derivatives along s at fixed rho
+        t     // and along t
+    };
+
+    PyramidRays(const GammaModel& m, const int sigma[3], int a)
+        : n1_(m.degree + 1),
+          q_(BLOCK3_COMPONENTS * n1_ * n1_ * n1_, 0.0)
+    {
+        int b, c;
+        line::other_axes(a, b, c);
+        for (int i = 0; i < n1_; ++i)
+            for (int j = 0; i + j < n1_; ++j)
+                for (int k = 0; i + j + k < n1_; ++k) {
+                    if (i + j + k < 2) // the block vanishes at Gamma
+                        continue;
+                    const int power[3] = {i, j, k};
+                    double sign = 1.0;
+                    for (int x = 0; x < 3; ++x)
+                        if (power[x] % 2)
+                            sign *= sigma[x];
+                    for (int e = 0; e < BLOCK3_COMPONENTS; ++e)
+                        q_[index(e, i + j + k, power[b], power[c])] +=
+                            sign *
+                            m.coeffs[((static_cast<std::size_t>(e) *
+                                           n1_ +
+                                       i) *
+                                          n1_ +
+                                      j) *
+                                         n1_ +
+                                     k];
+                }
+    }
+
+    // The components on the ray (s, t), as polynomials in rho.
+    std::array<Poly, BLOCK3_COMPONENTS> on_ray(
+        double s, double t, Along along = Along::none) const
+    {
+        std::vector<double> sp(n1_, 1.0), tp(n1_, 1.0), dsp(n1_, 0.0),
+            dtp(n1_, 0.0);
+        for (int i = 1; i < n1_; ++i) {
+            sp[i] = sp[i - 1] * s;
+            tp[i] = tp[i - 1] * t;
+            dsp[i] = i * sp[i - 1];
+            dtp[i] = i * tp[i - 1];
+        }
+        const std::vector<double>& sj = along == Along::s ? dsp : sp;
+        const std::vector<double>& tk = along == Along::t ? dtp : tp;
+        std::array<Poly, BLOCK3_COMPONENTS> out;
+        for (int e = 0; e < BLOCK3_COMPONENTS; ++e) {
+            out[e].assign(n1_, 0.0);
+            for (int n = 2; n < n1_; ++n) {
+                double v = 0.0;
+                for (int j = 0; j <= n; ++j)
+                    for (int k = 0; j + k <= n; ++k)
+                        v += q_[index(e, n, j, k)] * sj[j] * tk[k];
+                out[e][n] = v;
+            }
+        }
+        return out;
+    }
+
+    // P(W, rho) = det(W - H) on the ray (s, t), in rho
+    Poly characteristic(double s, double t, double W) const
+    {
+        Poly P, PW, Q2;
+        tres_serols::characteristic(invariants(on_ray(s, t)), W, P, PW,
+                                    Q2);
+        return P;
+    }
+
+private:
+    std::size_t index(int e, int n, int j, int k) const
+    {
+        return ((static_cast<std::size_t>(e) * n1_ + n) * n1_ + j) *
+                   n1_ +
+               k;
+    }
+
+    int n1_;
+    std::vector<double> q_;
+};
+
+// Where the isosurface crosses the base face along t at s (the cut points).
+void face_cuts(const GammaModel& m, const int sigma[3], int a, double s,
+               double W, RootCache& cache, std::vector<double>& out)
+{
+    int b, c;
+    line::other_axes(a, b, c);
+    double base[3], dir[3];
+    base[a] = sigma[a];
+    base[b] = sigma[b] * s;
+    base[c] = 0.0;
+    dir[a] = 0.0;
+    dir[b] = 0.0;
+    dir[c] = sigma[c];
+    Poly P, PW, Q2;
+    characteristic(invariants(model_on_line(m, base, dir)), W, P, PW,
+                   Q2);
+    interior_real_roots(P, 0.0, 1.0, cache, out);
+}
+
+// Exact fold points at one energy, from P alone: a fold point is where the
+// number of radial roots of P in (0, 1) changes along t other than at a
+// cut, and satisfies P = dP/drho = 0.
+class ExactFolds
+{
+public:
+    ExactFolds(const PyramidRays& rays, double W) : rays_(rays), W_(W)
+    {
+    }
+
+    // The fold points on the line s inside [l, r], appended to `out` (all
+    // of them as far as N_SAMPLES samples between consecutive cut points
+    // resolve; `cuts`: the line's cut points, sorted, with 0 and 1).
+    // Returns their number; with `out` null they are not located.
+    int search(double s, double l, double r,
+               const std::vector<double>& cuts,
+               std::vector<double>* out)
+    {
+        std::vector<double> ends{l};
+        for (double c : cuts)
+            if (c > l && c < r)
+                ends.push_back(c);
+        ends.push_back(r);
+        int found = 0;
+        for (std::size_t k = 0; k + 1 < ends.size(); ++k) {
+            const double a = ends[k], b = ends[k + 1];
+            const double margin = 1e-9 * (b - a);
+            double t_prev = a + margin;
+            int n_prev = count(s, t_prev);
+            for (int j = 1; j <= N_SAMPLES; ++j) {
+                const double t =
+                    j < N_SAMPLES ? a + (b - a) * double(j) / N_SAMPLES
+                                  : b - margin;
+                const int n = count(s, t);
+                if (n != n_prev) {
+                    ++found;
+                    if (out)
+                        out->push_back(locate(s, t_prev, n_prev, t, n));
+                }
+                t_prev = t;
+                n_prev = n;
+            }
+        }
+        return found;
+    }
+
+    // Newton on P = dP/drho = 0 in (rho, t) at fixed s, from (rho, t);
+    // false if it leaves [lo, hi] x (0, 1) or does not settle.
+    bool newton(double s, double lo, double hi, double& t, double& rho)
+    {
+        const double h = 1e-6 * (1.0 + std::abs(t));
+        for (int it = 0; it < 16; ++it) {
+            double p, pr, prr, pp, ppr, ppp, pm, pmr, pmm;
+            derivatives(rays_.characteristic(s, t, W_), rho, p, pr,
+                        prr);
+            derivatives(rays_.characteristic(s, t + h, W_), rho, pp,
+                        ppr, ppp);
+            derivatives(rays_.characteristic(s, t - h, W_), rho, pm,
+                        pmr, pmm);
+            const double pt = (pp - pm) / (2.0 * h),
+                         prt = (ppr - pmr) / (2.0 * h);
+            // [[pr, pt], [prr, prt]] (d rho, d t) = -(p, pr)
+            const double det = pr * prt - pt * prr;
+            if (!(std::abs(det) > 0.0))
+                return false;
+            const double dr = (-p * prt + pt * pr) / det;
+            const double dt = (-pr * pr + prr * p) / det;
+            rho += dr;
+            t += dt;
+            if (!(t >= lo && t <= hi && rho > 0.0 && rho < 1.0))
+                return false;
+            if (std::abs(dt) <= 4e-16 * (1.0 + std::abs(t)))
+                return true;
+        }
+        return false;
+    }
+
+private:
+    static constexpr int N_SAMPLES = 12;
+
+    int count(double s, double t)
+    {
+        std::vector<double> roots;
+        interior_real_roots(rays_.characteristic(s, t, W_), 0.0, 1.0,
+                            cache_, roots);
+        return static_cast<int>(roots.size());
+    }
+
+    // The fold point between t0 (n0 radial roots) and t1 (n1): bisection
+    // on the count to a narrow bracket, then Newton from the closest pair
+    // of roots on the side that has them; bisection to rounding if Newton
+    // does not settle inside the bracket.
+    double locate(double s, double t0, int n0, double t1, int n1)
+    {
+        double lo = t0, hi = t1;
+        for (int it = 0; it < 12 && hi - lo > 1e-9; ++it) {
+            const double mid = 0.5 * (lo + hi);
+            (count(s, mid) == n0 ? lo : hi) = mid;
+        }
+        double t = n1 > n0 ? hi : lo, rho;
+        if (pair_centre(s, t, rho) && newton(s, lo, hi, t, rho))
+            return t;
+        while (hi - lo > 1e-15 * (1.0 + std::abs(lo))) {
+            const double mid = 0.5 * (lo + hi);
+            if (mid <= lo || mid >= hi)
+                break;
+            (count(s, mid) == n0 ? lo : hi) = mid;
+        }
+        return 0.5 * (lo + hi);
+    }
+
+    // The midpoint of the two closest radial roots on the ray (s, t).
+    bool pair_centre(double s, double t, double& rho)
+    {
+        std::vector<double> roots;
+        interior_real_roots(rays_.characteristic(s, t, W_), 0.0, 1.0,
+                            cache_, roots);
+        std::sort(roots.begin(), roots.end());
+        double best = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i + 1 < roots.size(); ++i)
+            if (roots[i + 1] - roots[i] < best) {
+                best = roots[i + 1] - roots[i];
+                rho = 0.5 * (roots[i] + roots[i + 1]);
+            }
+        return std::isfinite(best);
+    }
+
+    static void derivatives(const Poly& P, double x, double& p,
+                            double& dp, double& ddp)
+    {
+        p = dp = ddp = 0.0;
+        for (int i = static_cast<int>(P.size()) - 1; i >= 0; --i) {
+            ddp = ddp * x + 2.0 * dp;
+            dp = dp * x + p;
+            p = p * x + P[i];
+        }
+    }
+
+    const PyramidRays& rays_;
+    double W_;
+    RootCache cache_;
+};
+
+// A sheet's radial stationary point on one ray: its position rho, kind (+1
+// a maximum along the ray, -1 a minimum), value F, and the derivatives of F
+// across the face. At a stationary point dF/ds = d lambda/ds at fixed rho,
+// which is (Hellmann-Feynman) v^H (dH/ds) v, and likewise along t.
+struct Stationary
+{
+    int band, kind;
+    double rho, F, Fs, Ft;
+};
+
+double expectation(const Eigen::Vector3cd& v,
+                   const std::array<Poly, BLOCK3_COMPONENTS>& p,
+                   double x)
+{
+    std::array<double, BLOCK3_COMPONENTS> c{};
+    for (int e = 0; e < BLOCK3_COMPONENTS; ++e)
+        c[e] = eval_real(p[e], x);
+    return (v.adjoint() * block_matrix(c) * v).real()(0, 0);
+}
+
+std::vector<Stationary> radial_stationary(const PyramidRays& rays,
+                                          double s, double t, int n_rho)
+{
+    const auto comps = rays.on_ray(s, t);
+    std::vector<Spectrum> samples(n_rho + 1);
+    for (int j = 0; j <= n_rho; ++j)
+        samples[j] = block_spectrum(comps, double(j) / n_rho);
+    std::vector<Stationary> out;
+    std::array<Poly, BLOCK3_COMPONENTS> ds, dt;
+    for (int band = 0; band < 3; ++band) {
+        double slope_scale = 0.0;
+        for (const Spectrum& x : samples)
+            slope_scale =
+                std::max(slope_scale, std::abs(x.slope[band]));
+        // the slope at rho = 0 vanishes with the bands
+        for (int j = 1; j < n_rho; ++j) {
+            if (samples[j].slope[band] * samples[j + 1].slope[band] >=
+                0.0)
+                continue;
+            const bool rising = samples[j].slope[band] > 0.0;
+            double lo = double(j) / n_rho, hi = double(j + 1) / n_rho;
+            for (int it = 0; it < 60 && hi - lo > 1e-15; ++it) {
+                const double mid = 0.5 * (lo + hi);
+                ((block_spectrum(comps, mid).slope[band] > 0.0) ==
+                         rising
+                     ? lo
+                     : hi) = mid;
+            }
+            const double x = 0.5 * (lo + hi);
+            // a kink where sorted sheets cross flips the slope without a
+            // stationary point (and is no fold of P)
+            if (std::abs(block_spectrum(comps, x).slope[band]) >
+                1e-6 * slope_scale)
+                continue;
+            std::array<double, BLOCK3_COMPONENTS> c{};
+            for (int e = 0; e < BLOCK3_COMPONENTS; ++e)
+                c[e] = eval_real(comps[e], x);
+            const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3cd> eig(
+                block_matrix(c));
+            if (ds.front().empty()) {
+                ds = rays.on_ray(s, t, PyramidRays::Along::s);
+                dt = rays.on_ray(s, t, PyramidRays::Along::t);
+            }
+            const Eigen::Vector3cd v = eig.eigenvectors().col(band);
+            out.push_back(
+                {band, rising ? 1 : -1, x, eig.eigenvalues()[band],
+                 expectation(v, ds, x), expectation(v, dt, x)});
+        }
+    }
+    std::sort(out.begin(), out.end(),
+              [](const Stationary& p, const Stationary& q) {
+                  return p.band != q.band ? p.band < q.band
+                                          : p.rho < q.rho;
+              });
+    return out;
+}
+
+// The fold structure of one pyramid, tabulated once (independent of the
+// energy) and contoured at each energy.
+//
+// The radial stationary points of the sheets are computed exactly on an
+// (N + 1) x (N + 1) grid of rays over the base face. In a cell whose four
+// corners carry the same stationary points (per sheet, the same number and
+// kinds), each branch F of stationary values is interpolated by the C^1
+// bicubic Hermite patch of its corner values and gradients; on a line s
+// the patch is a cubic in t, whose roots at W start an exact Newton
+// iteration for the fold point (inner breakpoints must be exact: the face
+// integrand diverges there as the inverse square root). Cells where a
+// branch is born, dies or leaves through rho = 1 (irregular), and cells
+// where a branch only grazes W, are searched exactly from P instead.
+//
+// Outer breakpoints are where the number of fold points per line changes
+// (a fold curve turning back along t, crossing the edges t = 0, 1, or
+// meeting a cut curve): from the patches in regular cells, from exact
+// counts in irregular ones. They need less accuracy: the outer integrand
+// only has a power-3/2 kink there.
+class FoldTable
+{
+public:
+    FoldTable(const GammaModel& m, const int sigma[3], int a)
+        : model_(m), a_(a), rays_(m, sigma, a)
+    {
+        std::copy(sigma, sigma + 3, sigma_.begin());
+        const int n_rho = std::max(32, 4 * m.degree);
+        std::vector<std::vector<Stationary>> grid((N + 1) * (N + 1));
+        bool any = false;
+        for (int i = 0; i <= N; ++i)
+            for (int j = 0; j <= N; ++j) {
+                grid[i * (N + 1) + j] = radial_stationary(
+                    rays_, double(i) / N, double(j) / N, n_rho);
+                any = any || !grid[i * (N + 1) + j].empty();
+            }
+        if (!any)
+            return;
+        const double h = 1.0 / N;
+        cells_.resize(N * N);
+        for (int i = 0; i < N; ++i)
+            for (int j = 0; j < N; ++j) {
+                Cell& cell = cells_[i * N + j];
+                const std::vector<Stationary>* corner[4] = {
+                    &grid[i * (N + 1) + j],
+                    &grid[(i + 1) * (N + 1) + j],
+                    &grid[i * (N + 1) + j + 1],
+                    &grid[(i + 1) * (N + 1) + j + 1]};
+                double grad = 0.0,
+                       flo = std::numeric_limits<double>::max(),
+                       fhi = -flo;
+                for (const auto* c : corner)
+                    for (const Stationary& p : *c) {
+                        grad = std::max(grad, std::abs(p.Fs) +
+                                                  std::abs(p.Ft));
+                        flo = std::min(flo, p.F);
+                        fhi = std::max(fhi, p.F);
+                    }
+                if (!(flo <= fhi))
+                    continue; // no stationary point at any corner
+                cell.irregular =
+                    !(corner[0]->size() == corner[1]->size() &&
+                      corner[0]->size() == corner[2]->size() &&
+                      corner[0]->size() == corner[3]->size());
+                for (std::size_t k = 0;
+                     !cell.irregular && k < corner[0]->size(); ++k)
+                    for (int q = 1; q < 4; ++q)
+                        if ((*corner[q])[k].band !=
+                                (*corner[0])[k].band ||
+                            (*corner[q])[k].kind !=
+                                (*corner[0])[k].kind)
+                            cell.irregular = true;
+                if (cell.irregular) {
+                    // a branch may reach beyond its corner values inside
+                    cell.lo = flo - h * grad;
+                    cell.hi = fhi + h * grad;
+                }
+                else
+                    for (std::size_t k = 0; k < corner[0]->size();
+                         ++k) {
+                        Branch br;
+                        double g = 0.0;
+                        br.lo = std::numeric_limits<double>::max();
+                        br.hi = -br.lo;
+                        for (int q = 0; q < 4; ++q) {
+                            const Stationary& p = (*corner[q])[k];
+                            br.F[q] = p.F;
+                            br.Fs[q] = h * p.Fs;
+                            br.Ft[q] = h * p.Ft;
+                            br.rho[q] = p.rho;
+                            br.lo = std::min(br.lo, p.F);
+                            br.hi = std::max(br.hi, p.F);
+                            g = std::max(g, std::abs(br.Fs[q]) +
+                                                std::abs(br.Ft[q]));
+                        }
+                        // the patch's excursion beyond its corner values
+                        // is below g / 2 (Hermite basis bounds)
+                        br.lo -= 0.5 * g;
+                        br.hi += 0.5 * g;
+                        cell.lo = std::min(cell.lo, br.lo);
+                        cell.hi = std::max(cell.hi, br.hi);
+                        cell.branches.push_back(br);
+                    }
+                lo_ = std::min(lo_, cell.lo);
+                hi_ = std::max(hi_, cell.hi);
+            }
+    }
+
+    bool empty() const
+    {
+        return !(lo_ <= hi_);
+    }
+    bool contains(double W) const
+    {
+        return lo_ <= W && W <= hi_;
+    }
+
+    // The fold points on the base-face line at s, appended to `out`
+    // (`cuts`: the line's cut points).
+    void inner(double s, double W, std::vector<double> cuts,
+               std::vector<double>& out) const
+    {
+        line::finish_breakpoints(cuts, 0.0, 1.0);
+        ExactFolds exact(rays_, W);
+        int i;
+        double u;
+        column(s, i, u);
+        const double h = 1.0 / N;
+        for (int j = 0; j < N; ++j) {
+            const Cell& cell = cells_[i * N + j];
+            if (!(cell.lo <= W && W <= cell.hi))
+                continue;
+            const double tl = j * h, tr = (j + 1) * h;
+            if (cell.irregular) {
+                exact.search(s, tl, tr, cuts, &out);
+                continue;
+            }
+            bool exhaustive = false;
+            for (const Branch& br : cell.branches) {
+                if (!(br.lo <= W && W <= br.hi))
+                    continue;
+                double c[4];
+                restrict(br, u, c);
+                c[0] -= W;
+                std::vector<double> v;
+                cubic_roots(c, v, j == N - 1);
+                if (v.empty() && grazes(c))
+                    exhaustive = true;
+                for (double x : v) {
+                    double t = tl + x * h;
+                    double rho = bilinear(br.rho, u, x);
+                    if (exact.newton(s, std::max(0.0, tl - h),
+                                     std::min(1.0, tr + h), t, rho))
+                        out.push_back(t);
+                    else
+                        exhaustive = true;
+                }
+            }
+            if (exhaustive)
+                exact.search(s, tl, tr, cuts, &out);
+        }
+    }
+
+    // The outer breakpoints at W, appended to `out`.
+    void outer(double W, std::vector<double>& out) const
+    {
+        const double h = 1.0 / N;
+        for (int i = 0; i < N; ++i) {
+            bool active = false, irregular = false;
+            for (int j = 0; j < N; ++j) {
+                const Cell& cell = cells_[i * N + j];
+                if (cell.lo <= W && W <= cell.hi) {
+                    active = true;
+                    irregular = irregular || cell.irregular;
+                }
+            }
+            if (!active)
+                continue;
+            // the number of fold points on the line at u (column-local)
+            auto total = [&](double u) {
+                return fold_count(i, u, W, irregular);
+            };
+            const int K =
+                irregular ? N_OUTER_IRREGULAR : N_OUTER_REGULAR;
+            double u_prev = 0.0;
+            int n_prev = total(u_prev);
+            for (int k = 1; k <= K; ++k) {
+                const double u = double(k) / K;
+                const int n = total(u);
+                if (n != n_prev) {
+                    double lo = u_prev, hi = u;
+                    while (hi - lo > 1e-12) {
+                        const double mid = 0.5 * (lo + hi);
+                        (total(mid) == n_prev ? lo : hi) = mid;
+                    }
+                    out.push_back((i + 0.5 * (lo + hi)) * h);
+                }
+                u_prev = u;
+                n_prev = n;
+            }
+        }
+    }
+
+private:
+    static constexpr int N = 24, N_OUTER_REGULAR = 16,
+                         N_OUTER_IRREGULAR = 8;
+
+    struct Branch
+    {
+        // corners (i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1); the
+        // derivatives scaled to the cell's local coordinates
+        double F[4], Fs[4], Ft[4], rho[4];
+        double lo, hi;
+    };
+
+    struct Cell
+    {
+        bool irregular = false;
+        double lo = std::numeric_limits<double>::max(),
+               hi = -std::numeric_limits<double>::max();
+        std::vector<Branch> branches;
+    };
+
+    static void column(double s, int& i, double& u)
+    {
+        i = std::clamp(static_cast<int>(s * N), 0, N - 1);
+        u = s * N - i;
+    }
+
+    // The patch on the line u as a cubic in v (ascending coefficients).
+    static void restrict(const Branch& br, double u, double c[4])
+    {
+        const double h0 = (2.0 * u - 3.0) * u * u + 1.0,
+                     h1 = (3.0 - 2.0 * u) * u * u,
+                     g0 = ((u - 2.0) * u + 1.0) * u,
+                     g1 = (u - 1.0) * u * u;
+        const double A0 = br.F[0] * h0 + br.F[1] * h1 + br.Fs[0] * g0 +
+                          br.Fs[1] * g1,
+                     A1 = br.F[2] * h0 + br.F[3] * h1 + br.Fs[2] * g0 +
+                          br.Fs[3] * g1,
+                     B0 = br.Ft[0] * h0 + br.Ft[1] * h1,
+                     B1 = br.Ft[2] * h0 + br.Ft[3] * h1;
+        c[0] = A0;
+        c[1] = B0;
+        c[2] = -3.0 * A0 + 3.0 * A1 - 2.0 * B0 - B1;
+        c[3] = 2.0 * A0 - 2.0 * A1 + B0 + B1;
+    }
+
+    static double bilinear(const double f[4], double u, double v)
+    {
+        return (1.0 - v) * ((1.0 - u) * f[0] + u * f[1]) +
+               v * ((1.0 - u) * f[2] + u * f[3]);
+    }
+
+    // The real roots of the cubic c in [0, 1) (in [0, 1] with `closed`).
+    static void cubic_roots(const double c[4], std::vector<double>& out,
+                            bool closed)
+    {
+        Poly p(c, c + 4);
+        while (p.size() > 1 && p.back() == 0.0)
+            p.pop_back();
+        if (p.size() < 2)
+            return;
+        RootCache cache;
+        const int n = roots_of(p, cache);
+        for (int k = 0; k < n; ++k)
+            if (line::is_real(cache.z[k])) {
+                const double x = cache.z[k].real();
+                if (x >= 0.0 && (closed ? x <= 1.0 : x < 1.0))
+                    out.push_back(x);
+            }
+    }
+
+    // Whether the cubic c (already shifted by W) comes close to 0 on [0, 1]
+    // without crossing it: within 1e-3 of its variation there.
+    static bool grazes(const double c[4])
+    {
+        double vmin = std::numeric_limits<double>::max(), vmax = -vmin,
+               amin = vmin;
+        for (int k = 0; k <= 16; ++k) {
+            const double x = k / 16.0;
+            const double y = ((c[3] * x + c[2]) * x + c[1]) * x + c[0];
+            vmin = std::min(vmin, y);
+            vmax = std::max(vmax, y);
+            amin = std::min(amin, std::abs(y));
+        }
+        return vmin * vmax > 0.0 && amin < 1e-3 * (vmax - vmin + amin);
+    }
+
+    // The number of fold points on the line u of column i: from the
+    // patches in regular cells (each cell's roots in [0, 1), the last one
+    // closed), counted exactly in irregular cells (if any).
+    int fold_count(int i, double u, double W, bool irregular) const
+    {
+        const double h = 1.0 / N, s = (i + u) * h;
+        int n = 0;
+        std::vector<double> cuts;
+        std::optional<ExactFolds> exact;
+        if (irregular) {
+            RootCache cache;
+            face_cuts(model_, sigma_.data(), a_, s, W, cache, cuts);
+            line::finish_breakpoints(cuts, 0.0, 1.0);
+            exact.emplace(rays_, W);
+        }
+        for (int j = 0; j < N; ++j) {
+            const Cell& cell = cells_[i * N + j];
+            if (!(cell.lo <= W && W <= cell.hi))
+                continue;
+            if (cell.irregular) {
+                n +=
+                    exact->search(s, j * h, (j + 1) * h, cuts, nullptr);
+                continue;
+            }
+            for (const Branch& br : cell.branches) {
+                if (!(br.lo <= W && W <= br.hi))
+                    continue;
+                double c[4];
+                restrict(br, u, c);
+                c[0] -= W;
+                std::vector<double> v;
+                cubic_roots(c, v, j == N - 1);
+                n += static_cast<int>(v.size());
+            }
+        }
+        return n;
+    }
+
+    GammaModel model_;
+    std::array<int, 3> sigma_;
+    int a_;
+    PyramidRays rays_;
+    std::vector<Cell> cells_;
+    double lo_ = 1.0, hi_ = -1.0;
+};
+
+// The fold tables of the pyramids (null where no ray of the pyramid has a
+// sheet stationary inside it), computed in parallel.
+std::vector<std::unique_ptr<FoldTable>> pyramid_folds(
+    const GammaModel& model, const int* signs, int n_cubes,
+    int num_threads)
+{
+    std::vector<std::unique_ptr<FoldTable>> out(3 * n_cubes);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(num_threads)
+#else
+    (void)num_threads;
+#endif
+    for (int p = 0; p < 3 * n_cubes; ++p) {
+        auto table = std::make_unique<FoldTable>(
+            model, signs + 3 * (p / 3), p % 3);
+        if (!table->empty())
+            out[p] = std::move(table);
     }
     return out;
 }
@@ -844,9 +1544,9 @@ void face_interval(double a, double b, bool cut, std::vector<double>& x,
 // (then, with defer_plain, no rays are appended: the caller uses the fixed
 // rays).
 bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
-                  const line::TurningCurves& turning, double W,
-                  GammaScanStats& st, bool defer_plain,
-                  std::vector<Ray>& rays)
+                  const line::TurningCurves& turning,
+                  const FoldTable* folds, double W, GammaScanStats& st,
+                  bool defer_plain, std::vector<Ray>& rays)
 {
     int b, c;
     line::other_axes(a, b, c);
@@ -870,6 +1570,10 @@ bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
     // A closed contour can appear in the face interior before it reaches
     // any edge. Its inner stationary points are outer-axis breakpoints too.
     turning.breakpoints(W, sbp);
+    // So are the fold curves' crossings of the edges and their turns.
+    const bool fold = folds && folds->contains(W);
+    if (fold)
+        folds->outer(W, sbp);
     line::finish_breakpoints(sbp, 0.0, 1.0);
     lap.to(&st.seconds_breakpoints);
     // inner breakpoints at every outer node: the isosurface crossing the
@@ -895,6 +1599,8 @@ bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
             characteristic(invariants(model_on_line(m, base, dir)), W,
                            P, PW, Q2);
             interior_real_roots(P, 0.0, 1.0, face_cache, tbp);
+            if (fold)
+                folds->inner(xs[is], W, tbp, tbp);
             // Just outside a closed contour the PV integrand has a sharp
             // but finite peak at its inner stationary point. Split there
             // too, so endpoint smoothing also resolves this near miss.
@@ -932,14 +1638,16 @@ bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
 // One pyramid at one W (see pyramid_rays).
 bool pyramid_contribution(const GammaModel& m, const int sigma[3],
                           int a, const line::TurningCurves& turning,
-                          double W, const std::vector<double>& edges,
+                          const FoldTable* folds, double W,
+                          const std::vector<double>& edges,
                           std::vector<RootCache>& ray_caches,
                           double& vol, double& regf, double& dos,
                           long long& n_rays, GammaScanStats& st,
                           bool defer_plain, bool want_re_g)
 {
     std::vector<Ray> rays;
-    if (pyramid_rays(m, sigma, a, turning, W, st, defer_plain, rays))
+    if (pyramid_rays(m, sigma, a, turning, folds, W, st, defer_plain,
+                     rays))
         return true;
     line::Lap lap(true);
     const double base[3] = {0.0, 0.0, 0.0};
@@ -1545,6 +2253,8 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
     const int n_pyr = 3 * n_cubes;
     line::Lap turning_lap(true);
     const auto turning = pyramid_turning(model, cube_signs, n_cubes);
+    const auto folds =
+        pyramid_folds(model, cube_signs, n_cubes, nthreads);
     if (stats)
         turning_lap.to(&stats->seconds_breakpoints);
     std::vector<GammaScanStats> t_stats(nthreads);
@@ -1562,9 +2272,9 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
         std::vector<C> md(n_R * K), mp(n_R * K);
         for (int p = 0; p < n_pyr; ++p) {
             std::vector<Ray> list;
-            plain[w * n_pyr + p] =
-                pyramid_rays(model, cube_signs + 3 * (p / 3), p % 3,
-                             turning[p], W_query[w], st, true, list);
+            plain[w * n_pyr + p] = pyramid_rays(
+                model, cube_signs + 3 * (p / 3), p % 3, turning[p],
+                folds[p].get(), W_query[w], st, true, list);
             for (const Ray& r : list) {
                 line::Lap lap(true);
                 MomentRay mr(model, r, edges, degree, theta, false);
@@ -1653,6 +2363,8 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
     const int n_pyr = 3 * n_cubes;
     line::Lap turning_lap(true);
     const auto turning = pyramid_turning(model, cube_signs, n_cubes);
+    const auto folds =
+        pyramid_folds(model, cube_signs, n_cubes, nthreads);
     if (stats)
         turning_lap.to(&stats->seconds_breakpoints);
     auto thread = [] {
@@ -1680,10 +2392,10 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
         long long n_rays = 0;
         for (int p = 0; p < n_pyr; ++p)
             plain[static_cast<std::size_t>(w) * n_pyr + p] =
-                pyramid_contribution(model, cube_signs + 3 * (p / 3),
-                                     p % 3, turning[p], W_query[w],
-                                     edges, caches, vol, regf, dos,
-                                     n_rays, st, true, want_re_g);
+                pyramid_contribution(
+                    model, cube_signs + 3 * (p / 3), p % 3, turning[p],
+                    folds[p].get(), W_query[w], edges, caches, vol,
+                    regf, dos, n_rays, st, true, want_re_g);
         N_out[w] = vol;
         ReG_out[w] = regf;
         dos_out[w] = dos;

@@ -682,6 +682,51 @@ Jacobian folded into the numerator, $N(\rho) = \rho^2 P_W(\rho)$:
   these splits retain the six-point rule; completely uncut pyramids retain
   their cached 6 × 6 rays. Total scans and projected moments use exactly
   the same face construction, with no change to the public API.
+- **Radial folds.** The rays assume nothing about how a sheet varies along
+  them, but the face rule does: where a sheet is stationary along a ray
+  inside the box, $\partial_\rho\lambda_b = 0$, the ray is tangent to the
+  isosurface, two radial roots of $P$ merge, and on the face the curve of
+  such rays at energy $W$ (a *fold curve*, $F_b(s,t) = W$ for the radial
+  stationary value $F_b$) separates rays with two more roots from rays
+  without them. The face integrand diverges there as the inverse square
+  root of the distance to the curve, so the fold curves split the face
+  quadrature like the cut curves. Near Γ the sheets grow along every ray
+  and have no folds; they appear where the box reaches far enough for a
+  sheet to bend back (a degree-8 model on a 6³ grid, whose box spans a
+  third of the zone; none of the 12³ phonopy models has any). For each
+  pyramid whose sheets are not monotonic along some ray, the radial
+  stationary points are computed once on a 24 × 24 grid of rays over the
+  face, with their values and their derivatives across the face (at a
+  stationary point $\partial_s F_b = u_b^\dagger(\partial_s H)u_b$ at fixed
+  $\rho$, and likewise along $t$). In each grid cell whose corners carry the
+  same stationary points, each branch $F_b$ is interpolated by the $C^1$
+  bicubic Hermite patch of those data. At each $W$:
+  - **inner breakpoints** at each outer node: the patch on the node's line
+    is a cubic in $t$; its roots start a Newton iteration on
+    $P = \partial_\rho P = 0$ in $(\rho, t)$, so the fold points are exact
+    (they must be: the integrand diverges there). Cells where a branch is
+    born, dies or leaves through $\rho = 1$, or only grazes $W$, are
+    searched exactly from $P$ instead (changes of the number of radial
+    roots between the cut points, located by bisection and Newton);
+  - **outer breakpoints** where the number of fold points per line changes
+    (a fold curve turning back along $t$, crossing the edges $t = 0, 1$ or
+    meeting a cut curve), from the patches, bisected to $10^{-12}$. The
+    outer integrand only has a power-3/2 kink there, so the patches'
+    accuracy suffices.
+
+  On the CsCl reference case's model (6³, degree 8), whose sheets have
+  radial stationary values between $W = 2.016$ and $2.316$, the model's
+  $g$ was off by up to 26 % of its maximum in that window (and $N$ by much
+  less: its integrand is continuous across a fold); against an
+  independent integral of the same polynomial (its eigenvalues and
+  Hellmann–Feynman gradients on 129³ nodes over the box, through the
+  per-band engine) the error is now below $2 \times 10^{-4}$, the
+  reference's own uncertainty being about $5 \times 10^{-5}$, and the
+  integrator's $g$ agrees with the derivative of its own $N$. The cost is
+  incurred only by energies inside a pyramid's fold window: 1.7 times the
+  model integral's time over that window on CsCl, nothing measurable on
+  models without folds. Regression: `test_radial_folds_g_is_the_derivative_of_n`
+  in `tests/test_acoustic.py`.
 
 **Analytic regression.** The quadratic model
 $H=\operatorname{diag}(1,2,4)q$, with
