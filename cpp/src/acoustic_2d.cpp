@@ -219,10 +219,108 @@ Eigen::VectorXd solve(const Eigen::MatrixXd& A,
 constexpr double TOL = 1e-7;
 constexpr int MAX_REFINE = 10;
 
+// e_1 ... e_K (e[0] = 1) of the model at x and their gradients de[a][k]:
+// for the block, from H and dH/dx_a (the invariants are polynomials in H's
+// entries, so their derivatives follow by the product rule); for the
+// invariants, from the fitted polynomials.
+void invariants_gradient(const Model& mo, double x1, double x2,
+                         std::array<double, 4>& e,
+                         std::array<std::array<double, 4>, 2>& de)
+{
+    const Index K = mo.K();
+    e.fill(0.0);
+    e[0] = 1.0;
+    for (auto& d : de)
+        d.fill(0.0);
+    if (mo.kind != Model::Kind::block) {
+        for (Index k = 1; k <= K; ++k)
+            for (std::size_t i = 0; i < mo.e_terms[k - 1].size(); ++i) {
+                const Term& t = mo.e_terms[k - 1][i];
+                const double c = mo.e_coef[k - 1][i];
+                e[k] += c * term_value(t, x1, x2);
+                for (int a = 0; a < 2; ++a)
+                    de[a][k] += c * term_gradient(t, x1, x2, a);
+            }
+        return;
+    }
+    Eigen::Matrix3cd H = Eigen::Matrix3cd::Zero();
+    std::array<Eigen::Matrix3cd, 2> dH{Eigen::Matrix3cd::Zero(),
+                                       Eigen::Matrix3cd::Zero()};
+    for (std::size_t k = 0; k < mo.h_terms.size(); ++k) {
+        const double v = term_value(mo.h_terms[k], x1, x2);
+        const double g[2] = {term_gradient(mo.h_terms[k], x1, x2, 0),
+                             term_gradient(mo.h_terms[k], x1, x2, 1)};
+        for (Index i = 0; i < K; ++i)
+            for (Index j = 0; j < K; ++j) {
+                H(i, j) += v * mo.h_coef[k](i, j);
+                for (int a = 0; a < 2; ++a)
+                    dH[a](i, j) += g[a] * mo.h_coef[k](i, j);
+            }
+    }
+    // e1 = Tr H, e2 = the principal 2 x 2 minors, e3 = det H
+    auto det3 = [](const Eigen::Matrix3cd& A) {
+        return (A(0, 0) * (A(1, 1) * A(2, 2) - A(1, 2) * A(2, 1)) -
+                A(0, 1) * (A(1, 0) * A(2, 2) - A(1, 2) * A(2, 0)) +
+                A(0, 2) * (A(1, 0) * A(2, 1) - A(1, 1) * A(2, 0)))
+            .real();
+    };
+    for (Index i = 0; i < K; ++i)
+        e[1] += H(i, i).real();
+    for (Index i = 0; i < K; ++i)
+        for (Index j = i + 1; j < K; ++j)
+            e[2] += (H(i, i) * H(j, j) - H(i, j) * H(j, i)).real();
+    if (K == 3)
+        e[3] = det3(H);
+    for (int a = 0; a < 2; ++a) {
+        const Eigen::Matrix3cd& D = dH[a];
+        for (Index i = 0; i < K; ++i)
+            de[a][1] += D(i, i).real();
+        for (Index i = 0; i < K; ++i)
+            for (Index j = i + 1; j < K; ++j)
+                de[a][2] += (D(i, i) * H(j, j) + H(i, i) * D(j, j) -
+                             D(i, j) * H(j, i) - H(i, j) * D(j, i))
+                                .real();
+        if (K == 3)
+            for (int c = 0; c < 3; ++c) { // det with column c from dH
+                Eigen::Matrix3cd A = H;
+                A.col(c) = D.col(c);
+                de[a][3] += det3(A);
+            }
+    }
+}
+
+// The gradient (in x) of the band at energy W at x: from det(W - H(x)) = 0,
+// dW/dx = -dP/dx / P_W.
+std::array<double, 2> band_gradient(const Model& mo, double x1,
+                                    double x2, double W)
+{
+    std::array<double, 4> e;
+    std::array<std::array<double, 4>, 2> de;
+    invariants_gradient(mo, x1, x2, e, de);
+    const Index K = mo.K();
+    // P = sum_k (-1)^k e_k W^(K - k)
+    double PW = 0.0;
+    for (Index k = 0; k < K; ++k)
+        PW += (k % 2 ? -1.0 : 1.0) * e[k] * double(K - k) *
+              std::pow(W, double(K - k - 1));
+    std::array<double, 2> out{0.0, 0.0};
+    if (PW == 0.0)
+        return out;
+    for (int a = 0; a < 2; ++a) {
+        double dP = 0.0;
+        for (Index k = 1; k <= K; ++k)
+            dP += (k % 2 ? -1.0 : 1.0) * de[a][k] *
+                  std::pow(W, double(K - k));
+        out[a] = -dP / PW;
+    }
+    return out;
+}
+
 // A ray's N (sigma-weighted length below W, counted over the bands), g
-// and PV int sigma Tr (W - H)^-1 dsigma, sigma in [0, 1].
+// and PV int sigma Tr (W - H)^-1 dsigma, sigma in [0, 1]; with
+// want_velocity the tensor of the bands' gradients in u at the points of g.
 Sums ray(const Model& mo, double d1, double d2, double W,
-         bool want_re_g)
+         bool want_re_g, bool want_velocity = false)
 {
     const RayPolys rp = ray_polys(mo, d1, d2, W, false);
     const phase_moments::BlockRoots roots(rp.P);
@@ -243,9 +341,21 @@ Sums ray(const Model& mo, double d1, double d2, double W,
     }
     for (double c : cross) {
         const double dP = roots.derivative(c);
-        if (std::abs(dP) > 1e-300)
-            s.g += c * std::abs(phase_moments::eval_real(rp.PW, c)) /
-                   std::abs(dP);
+        if (!(std::abs(dP) > 1e-300))
+            continue;
+        const double weight =
+            c * std::abs(phase_moments::eval_real(rp.PW, c)) /
+            std::abs(dP);
+        s.g += weight;
+        if (want_velocity) {
+            const std::array<double, 2> gx =
+                band_gradient(mo, c * d1, c * d2, W);
+            const double gu[2] = {gx[0] / mo.u_max[0],
+                                  gx[1] / mo.u_max[1]};
+            s.t[0] += weight * gu[0] * gu[0];
+            s.t[1] += weight * gu[1] * gu[1];
+            s.t[2] += weight * gu[0] * gu[1];
+        }
     }
     if (want_re_g) {
         CPoly num(rp.PW.size() + 1, 0.0);
@@ -260,8 +370,16 @@ Sums ray(const Model& mo, double d1, double d2, double W,
     return s;
 }
 
+Sums sum(const Sums& a, const Sums& b)
+{
+    Sums s{a.n + b.n, a.g + b.g, a.re + b.re};
+    for (int k = 0; k < 3; ++k)
+        s.t[k] = a.t[k] + b.t[k];
+    return s;
+}
+
 Sums across(const Model& mo, int side, double t0, double t1, double W,
-            bool want_re_g)
+            bool want_re_g, bool want_velocity = false)
 {
     Sums s;
     const double h = t1 - t0;
@@ -270,27 +388,34 @@ Sums across(const Model& mo, int side, double t0, double t1, double W,
         const double x = t0 + h * t * t * (3.0 - 2.0 * t);
         const double w = 0.5 * line::GL6_W[i] * h * 6.0 * t * (1.0 - t);
         for (double eps : {1.0, -1.0}) {
-            const Sums r = side == 0
-                               ? ray(mo, eps, eps * x, W, want_re_g)
-                               : ray(mo, eps * x, eps, W, want_re_g);
+            const Sums r = side == 0 ? ray(mo, eps, eps * x, W,
+                                           want_re_g, want_velocity)
+                                     : ray(mo, eps * x, eps, W,
+                                           want_re_g, want_velocity);
             s.n += w * r.n;
             s.g += w * r.g;
             s.re += w * r.re;
+            for (int k = 0; k < 3; ++k)
+                s.t[k] += w * r.t[k];
         }
     }
     return s;
 }
 
-// The final intervals are appended to `intervals` if given.
+// The final intervals are appended to `intervals` if given. (Refined by
+// N, g and Re G only: the velocity tensor rides on the points of g.)
 Sums across_adaptive(const Model& mo, int side, double t0, double t1,
                      double W, bool want_re_g, const Sums& whole,
                      int depth,
-                     std::vector<std::array<double, 2>>* intervals)
+                     std::vector<std::array<double, 2>>* intervals,
+                     bool want_velocity = false)
 {
     const double tm = 0.5 * (t0 + t1);
-    const Sums l = across(mo, side, t0, tm, W, want_re_g),
-               r = across(mo, side, tm, t1, W, want_re_g);
-    const Sums s{l.n + r.n, l.g + r.g, l.re + r.re};
+    const Sums l = across(mo, side, t0, tm, W, want_re_g,
+                          want_velocity),
+               r = across(mo, side, tm, t1, W, want_re_g,
+                          want_velocity);
+    const Sums s = sum(l, r);
     auto close = [](double a, double b) {
         return std::abs(a - b) <=
                TOL * std::max(std::abs(a), std::abs(b));
@@ -304,15 +429,16 @@ Sums across_adaptive(const Model& mo, int side, double t0, double t1,
         return s;
     }
     const Sums a = across_adaptive(mo, side, t0, tm, W, want_re_g, l,
-                                   depth - 1, intervals),
+                                   depth - 1, intervals, want_velocity),
                b = across_adaptive(mo, side, tm, t1, W, want_re_g, r,
-                                   depth - 1, intervals);
-    return {a.n + b.n, a.g + b.g, a.re + b.re};
+                                   depth - 1, intervals, want_velocity);
+    return sum(a, b);
 }
 
 // The window's integrals on one side, and its final intervals in t.
 Sums side_integrals(const Model& mo, int side, double W, bool want_re_g,
-                    std::vector<std::array<double, 2>>* intervals)
+                    std::vector<std::array<double, 2>>* intervals,
+                    bool want_velocity = false)
 {
     std::vector<double> cuts{-1.0, 1.0};
     const std::vector<double> sp = side_poly(mo, side, W);
@@ -331,13 +457,11 @@ Sums side_integrals(const Model& mo, int side, double W, bool want_re_g,
         const double t0 = cuts[k], t1 = cuts[k + 1];
         if (t1 - t0 <= 1e-14)
             continue;
-        const Sums s =
-            across_adaptive(mo, side, t0, t1, W, want_re_g,
-                            across(mo, side, t0, t1, W, want_re_g),
-                            MAX_REFINE, intervals);
-        out.n += s.n;
-        out.g += s.g;
-        out.re += s.re;
+        const Sums s = across_adaptive(
+            mo, side, t0, t1, W, want_re_g,
+            across(mo, side, t0, t1, W, want_re_g, want_velocity),
+            MAX_REFINE, intervals, want_velocity);
+        out = sum(out, s);
     }
     return out;
 }
@@ -875,7 +999,8 @@ std::vector<double> side_poly(const Model& mo, int side, double W)
     return real_part(det(shifted(mo, W, ps), K, range(K), range(K)));
 }
 
-Sums integrals(const Model& mo, double W, bool want_re_g)
+Sums integrals(const Model& mo, double W, bool want_re_g,
+               bool want_velocity)
 {
     Sums out;
     if (W == 0.0) {
@@ -883,15 +1008,15 @@ Sums integrals(const Model& mo, double W, bool want_re_g)
             out.re = -std::numeric_limits<double>::infinity();
         return out;
     }
-    for (int side = 0; side < 2; ++side) {
-        const Sums s = side_integrals(mo, side, W, want_re_g, nullptr);
-        out.n += s.n;
-        out.g += s.g;
-        out.re += s.re;
-    }
+    for (int side = 0; side < 2; ++side)
+        out = sum(out, side_integrals(mo, side, W, want_re_g, nullptr,
+                                      want_velocity));
     // both sides and both signs cover the window, d^2x = sigma dsigma dt
     const double area = mo.u_max[0] * mo.u_max[1];
-    return {area * out.n, area * out.g, area * out.re};
+    Sums scaled{area * out.n, area * out.g, area * out.re};
+    for (int k = 0; k < 3; ++k)
+        scaled.t[k] = area * out.t[k];
+    return scaled;
 }
 
 std::string usable(const PhononGrid2D& grid,

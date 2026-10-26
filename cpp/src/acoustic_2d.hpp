@@ -108,8 +108,14 @@ std::vector<double> side_poly(const Model& mo, int side, double W);
 struct Sums
 {
     double n = 0.0, g = 0.0, re = 0.0;
+    // with want_velocity: int (dW/du_a)(dW/du_b) delta(W - W_s) over the
+    // window and the bands, (00, 11, 01), u the reduced coordinates
+    double t[3] = {0.0, 0.0, 0.0};
 };
-Sums integrals(const Model& mo, double W, bool want_re_g);
+// (with want_velocity, at the points of g the bands' gradients, -grad_x P /
+// P_W from the invariants of det(W - H))
+Sums integrals(const Model& mo, double W, bool want_re_g,
+               bool want_velocity = false);
 
 // The intervals in t on which `integrals` evaluates its rule on a side
 // (cut where the isocontour meets the side, refined as for N, g and Re

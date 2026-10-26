@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <complex>
 #include <limits>
+#include <vector>
 
 namespace tres_serols
 {
@@ -93,6 +94,30 @@ inline void integrals(const double* c, int degree, double S, double W,
         sum += cubic_line::clog(z[k], 0.0, S) / dp;
     }
     re = -std::real(sum);
+}
+
+// The crossings of p with W in [0, S] that integrals() sums g over, with
+// their weights 1 / |p'(x)|, appended to x and w: the same roots and filter.
+inline void crossings(const double* c, int degree, double S, double W,
+                      std::vector<double>& x, std::vector<double>& w)
+{
+    using C = std::complex<double>;
+    double a[MAX_DEGREE + 1];
+    for (int k = 0; k <= degree; ++k)
+        a[k] = c[k];
+    a[0] -= W;
+    C z[MAX_DEGREE];
+    const int nz = poly_roots(a, degree, z);
+    for (int k = 0; k < nz; ++k)
+        if (std::abs(z[k].imag()) < 1e-9 * S && z[k].real() >= 0.0 &&
+            z[k].real() < S) {
+            double p, dp;
+            eval(a, nz, z[k].real(), p, dp);
+            if (std::abs(dp) > 0.0) {
+                x.push_back(z[k].real());
+                w.push_back(1.0 / std::abs(dp));
+            }
+        }
 }
 
 } // namespace poly_interval

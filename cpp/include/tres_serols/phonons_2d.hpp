@@ -159,6 +159,22 @@ struct PhononDos2D : PhononRun2D
     BandArray N, dos;
 };
 
+/// The velocity-weighted DOS in two dimensions, per channel (as
+/// PhononVelocityDos): the components (00, 11, 01) of the tensor in
+/// reduced coordinates, each (n_channels, n_omega), and g from the same
+/// points.
+struct PhononVelocityDos2D : PhononRun2D
+{
+    Eigen::VectorXd omega;
+    std::vector<BandArray> tensor;
+    BandArray dos;
+
+    Eigen::VectorXd total(std::size_t c) const
+    {
+        return tensor.at(c).colwise().sum();
+    }
+};
+
 /// The Green's-function path in two dimensions, in \f$W\f$, per channel (as
 /// PhononGreens).
 struct PhononGreens2D : PhononRun2D
@@ -221,6 +237,10 @@ PhononDos2D phonon_dos(const PhononGrid2D& grid,
 PhononGreens2D phonon_greens(const PhononGrid2D& grid,
                              const Eigen::Ref<const Eigen::VectorXd>& W,
                              const PhononOptions& options = {});
+PhononVelocityDos2D phonon_velocity_dos(
+    const PhononGrid2D& grid,
+    const Eigen::Ref<const Eigen::VectorXd>& omega,
+    const PhononOptions& options = {});
 
 /// The projected paths in two dimensions; they need the eigenvectors, and
 /// take the same options plus `projected_memory_mb`. Within the acoustic

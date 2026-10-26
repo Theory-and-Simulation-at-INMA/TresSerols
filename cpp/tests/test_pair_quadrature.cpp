@@ -1,6 +1,7 @@
 // The pair quadrature's far-line rule (Gauss-Legendre with a rigorous error
 // bound for energies outside a line's range) against the root-based line
 // integrals it replaces.
+#include "bernstein_bridge.hpp"
 #include "block3_quadrature.hpp"
 #include "gamma_quadrature.hpp"
 #include "line_tools.hpp"
@@ -426,5 +427,139 @@ TEST(PairQuadrature, EnergyAtADegenerateCorner)
             EXPECT_NEAR(dos[0], dos[k], 5e-3 * std::abs(dos[k]));
             EXPECT_NEAR(regf[0], regf[k], 5e-3 * std::abs(regf[k]));
         }
+    }
+}
+
+TEST(PairQuadrature, VelocityOfLinearSheets)
+{
+    // S = 2 a.x and v = (2 b.x, 0, 0) on the cube, where b.x >= 0: the
+    // sheets W_(-/+) = (S -/+ |v|) / 2 = (a -/+ b).x are linear, with
+    // constant gradients c_(-/+) = a -/+ b. Above the lower sheet's range
+    // (4.5) only the upper one meets W, and the tensor is c_+ c_+^T g.
+    const double a[3] = {1.0, 2.0, 3.0}, b[3] = {0.5, 0.5, 0.5};
+    std::array<double, 64> S{}, vx{}, vy{}, vz{};
+    // x^1: c[16], y^1: c[4], z^1: c[1]
+    const int lin[3] = {16, 4, 1};
+    for (int k = 0; k < 3; ++k) {
+        S[lin[k]] = 2.0 * a[k];
+        vx[lin[k]] = 2.0 * b[k];
+    }
+    const std::vector<PairPatch> patches{
+        {S.data(), {vx.data(), vy.data(), vz.data()}}};
+    const std::vector<double> W{5.0, 6.0, 7.0};
+    std::vector<double> t(6 * W.size()), dos(W.size());
+    scan_pair_velocity(patches, W.data(), static_cast<int>(W.size()), 2,
+                       1, t.data(), dos.data());
+    const double c[3] = {a[0] + b[0], a[1] + b[1], a[2] + b[2]};
+    const int A_[6] = {0, 1, 2, 1, 0, 0}, B_[6] = {0, 1, 2, 2, 2, 1};
+    for (std::size_t w = 0; w < W.size(); ++w) {
+        EXPECT_GT(dos[w], 0.0);
+        for (int q = 0; q < 6; ++q)
+            EXPECT_NEAR(t[q * W.size() + w] / dos[w],
+                        c[A_[q]] * c[B_[q]], 1e-12 * 16.0)
+                << "W " << W[w] << " component " << q;
+    }
+}
+
+TEST(PairQuadrature, VelocityOfCurvedSheetsMatchesTheBandEngine)
+{
+    // As VelocityOfLinearSheets with a curved S = 2 (a.x + q x^2 - r y z +
+    // e (x^3 + y^3 + z^3)): the upper sheet W_+ = (a + b).x + q x^2 - r y z
+    // + e (x^3 + y^3 + z^3), alone at these energies, has a gradient that
+    // varies over the cube, and the pair's tensor must equal the per-band
+    // engine's for that polynomial (the cubic terms keep every line a
+    // genuine cubic, as the per-band engine's Cardano roots need).
+    const double a[3] = {1.0, 2.0, 3.0}, b[3] = {0.5, 0.5, 0.5};
+    const double q = 0.7, r = 0.4, e = 0.05;
+    std::array<double, 64> S{}, vx{}, vy{}, vz{}, band{};
+    const int lin[3] = {16, 4, 1};
+    for (int k = 0; k < 3; ++k) {
+        S[lin[k]] = 2.0 * a[k];
+        vx[lin[k]] = 2.0 * b[k];
+        band[lin[k]] = a[k] + b[k];
+    }
+    S[32] = 2.0 * q; // x^2
+    S[5] = -2.0 * r; // y z
+    band[32] = q;
+    band[5] = -r;
+    for (const int k : {48, 12, 3}) { // x^3, y^3, z^3
+        S[k] = 2.0 * e;
+        band[k] = e;
+    }
+    const std::vector<PairPatch> patches{
+        {S.data(), {vx.data(), vy.data(), vz.data()}}};
+    const std::vector<double> W{5.0, 6.0, 7.0};
+    const std::size_t n = W.size();
+    std::vector<double> t(6 * n), dos(n);
+    scan_pair_velocity(patches, W.data(), static_cast<int>(n), 2, 1,
+                       t.data(), dos.data());
+    // the per-band engine on W_+
+    std::vector<double> tb(6 * n, 0.0), db(n, 0.0);
+    const int A_[6] = {0, 1, 2, 1, 0, 0}, B_[6] = {0, 1, 2, 2, 2, 1};
+    cube_scan_points(
+        band.data(), build_leaf_decomposition(band.data(), 6), W,
+        [&](std::size_t w, const std::array<double, 3>& x,
+            double weight) {
+            const std::array<double, 3> g =
+                line::patch_gradient(band.data(), x);
+            for (int k = 0; k < 6; ++k)
+                tb[k * n + w] += weight * g[A_[k]] * g[B_[k]];
+            db[w] += weight;
+        });
+    for (std::size_t w = 0; w < n; ++w) {
+        // (two different quadratures of the same integral)
+        EXPECT_NEAR(dos[w], db[w], 1e-6 * db[w]) << "W " << W[w];
+        for (int k = 0; k < 6; ++k)
+            EXPECT_NEAR(t[k * n + w], tb[k * n + w],
+                        1e-5 * std::abs(tb[0 * n + w]))
+                << "W " << W[w] << " component " << k;
+    }
+}
+
+TEST(Block3Quadrature, VelocityMatchesTheBandEngineOnADiagonalBlock)
+{
+    // A diagonal block of three curved sheets h_s (crossing one another):
+    // its tensor is the sum of the per-band engine's for the three
+    // polynomials, to the two quadratures' accuracy.
+    std::array<std::array<double, 64>, BLOCK3_COMPONENTS> H{};
+    const double slope[3][3] = {
+        {1.0, 2.0, 3.0}, {3.0, 1.0, 2.0}, {2.0, 2.5, 1.5}};
+    const double curve[3] = {0.7, -0.4, 0.3};
+    const int lin[3] = {16, 4, 1};
+    for (int s = 0; s < 3; ++s) {
+        for (int k = 0; k < 3; ++k)
+            H[s][lin[k]] = slope[s][k];
+        H[s][32] = curve[s]; // x^2
+        H[s][5] = -curve[s]; // y z
+        for (const int k : {48, 12, 3})
+            H[s][k] = 0.05 * (s + 1);
+    }
+    Block3Patch patch;
+    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+        patch.H[c] = H[c].data();
+    const std::vector<double> W{2.0, 3.0, 4.0};
+    const std::size_t n = W.size();
+    std::vector<double> t(6 * n), dos(n);
+    scan_block3_velocity({patch}, W.data(), static_cast<int>(n), 2, 1,
+                         t.data(), dos.data());
+    std::vector<double> tb(6 * n, 0.0), db(n, 0.0);
+    const int A_[6] = {0, 1, 2, 1, 0, 0}, B_[6] = {0, 1, 2, 2, 2, 1};
+    for (int s = 0; s < 3; ++s)
+        cube_scan_points(
+            H[s].data(), build_leaf_decomposition(H[s].data(), 6), W,
+            [&](std::size_t w, const std::array<double, 3>& x,
+                double weight) {
+                const std::array<double, 3> g =
+                    line::patch_gradient(H[s].data(), x);
+                for (int k = 0; k < 6; ++k)
+                    tb[k * n + w] += weight * g[A_[k]] * g[B_[k]];
+                db[w] += weight;
+            });
+    for (std::size_t w = 0; w < n; ++w) {
+        EXPECT_NEAR(dos[w], db[w], 1e-6 * db[w]) << "W " << W[w];
+        for (int k = 0; k < 6; ++k)
+            EXPECT_NEAR(t[k * n + w], tb[k * n + w],
+                        1e-5 * std::abs(tb[0 * n + w]))
+                << "W " << W[w] << " component " << k;
     }
 }

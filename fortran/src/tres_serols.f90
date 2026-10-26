@@ -64,6 +64,10 @@ module tres_serols
     interface phonon_dos
         module procedure phonon_dos_3d, phonon_dos_2d, phonon_dos_1d
     end interface phonon_dos
+    interface phonon_velocity_dos
+        module procedure phonon_velocity_dos_3d, phonon_velocity_dos_2d, &
+            phonon_velocity_dos_1d
+    end interface phonon_velocity_dos
     interface phonon_greens
         module procedure phonon_greens_3d, phonon_greens_2d, phonon_greens_1d
     end interface phonon_greens
@@ -81,6 +85,7 @@ module tres_serols
     public :: phonon_options_t, crystal_symmetry_t, phonon_channel_t, phonon_run_t, &
               phonon_dos_result_t, phonon_greens_result_t, phonon_pdos_result_t, &
               phonon_greens_matrix_result_t, phonon_delta_weights_result_t
+    public :: phonon_velocity_dos, phonon_velocity_dos_result_t
     public :: phonon_dos, phonon_greens, phonon_pdos, phonon_greens_matrix, &
               phonon_delta_weights
     public :: reduced_gradients, reduced_velocity_matrices, zone_section, &
@@ -248,6 +253,16 @@ module tres_serols
         procedure :: total_dos => dos_total_dos
     end type phonon_dos_result_t
 
+    !> phonon_velocity_dos: per channel the symmetric tensor M_ab(omega) =
+    !> sum over the channel's modes of int (d omega/du_a)(d omega/du_b)
+    !> delta(omega - omega_lambda) d^3u in reduced coordinates, tensor(3, 3,
+    !> n_omega, n_channels), and g(omega) from the same points, dos(n_omega,
+    !> n_channels). The Cartesian tensor in grad_k omega is A^T M A /
+    !> (2 pi)^2, with the direct lattice vectors as the rows of A.
+    type, extends(phonon_run_t) :: phonon_velocity_dos_result_t
+        real(c_double), allocatable :: tensor(:, :, :, :), dos(:, :)
+    end type phonon_velocity_dos_result_t
+
     !> phonon_greens: Re G(W) and Im G(W), (n_W, n_channels) each.
     type, extends(phonon_run_t) :: phonon_greens_result_t
         real(c_double), allocatable :: re_g(:, :), im_g(:, :)
@@ -296,7 +311,8 @@ module tres_serols
 
     ! the phonon paths, by what they compute
     integer, parameter :: path_dos = 1, path_greens = 2, path_pdos = 3, &
-                          path_greens_matrix = 4, path_delta_weights = 5
+                          path_greens_matrix = 4, path_delta_weights = 5, &
+                          path_velocity_dos = 6
 
 contains
 
@@ -1009,6 +1025,138 @@ contains
             deallocate (result%channels, result%summary, result%n, result%dos)
     end subroutine phonon_dos_3d
 
+    !> The velocity-weighted DOS at frequencies omega:
+    !> per channel the tensor of phonon_velocity_dos_result_t and g(omega)
+    !> from the same quadrature points.
+    subroutine phonon_velocity_dos_3d(values, gradients, omega, result, &
+                                      eigenvectors, velocities, offset, &
+                                      options, symmetry, stat, errmsg)
+        real(c_double), intent(in), contiguous, target :: values(:, :, :, :)
+        real(c_double), intent(in), contiguous, target :: &
+            gradients(:, :, :, :, :)
+        real(c_double), intent(in), contiguous :: omega(:)
+        type(phonon_velocity_dos_result_t), intent(out) :: result
+        complex(c_double_complex), intent(in), contiguous, target, &
+            optional :: eigenvectors(:, :, :, :, :), &
+                        velocities(:, :, :, :, :, :)
+        real(c_double), intent(in), optional :: offset(3)
+        type(phonon_options_t), intent(in), optional :: options
+        type(crystal_symmetry_t), intent(in), optional :: symmetry
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+
+        integer, parameter :: ca(6) = [1, 2, 3, 2, 1, 1], &
+                              cb(6) = [1, 2, 3, 3, 3, 2]
+        real(c_double), allocatable :: comps(:, :, :)
+        type(c_ptr) :: h
+        integer(c_int) :: status
+        integer :: n_ch, q
+
+        if (phonon_call(path_velocity_dos, values, gradients, omega, &
+                        eigenvectors, velocities, offset, options, symmetry, &
+                        h, stat, errmsg) /= tsrls_ok) return
+        call read_run(h, result)
+        n_ch = size(result%channels)
+        ! C's (channel, component, point) row-major: (point, component,
+        ! channel) here
+        allocate (comps(size(omega), 6, n_ch), result%dos(size(omega), n_ch))
+        status = tsrls_phonon_result_velocity_dos(h, comps, result%dos)
+        call tsrls_phonon_result_free(h)
+        if (finish(status, stat, errmsg) /= tsrls_ok) then
+            deallocate (result%channels, result%summary, result%dos)
+            return
+        end if
+        allocate (result%tensor(3, 3, size(omega), n_ch))
+        do q = 1, 6
+            result%tensor(ca(q), cb(q), :, :) = comps(:, q, :)
+            result%tensor(cb(q), ca(q), :, :) = comps(:, q, :)
+        end do
+    end subroutine phonon_velocity_dos_3d
+
+    !> The velocity-weighted DOS of a wire: tensor(1, 1, n_omega,
+    !> n_channels) and dos; arrays as for phonon_dos_1d.
+    subroutine phonon_velocity_dos_1d(values, gradients, omega, result, &
+                                      offset, &
+                                      options, stat, errmsg)
+        real(c_double), intent(in), contiguous, target :: values(:, :)
+        real(c_double), intent(in), contiguous, target :: gradients(:, :)
+        real(c_double), intent(in), contiguous :: omega(:)
+        type(phonon_velocity_dos_result_t), intent(out) :: result
+        real(c_double), intent(in), optional :: offset
+        type(phonon_options_t), intent(in), optional :: options
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+
+        integer, parameter :: ca(1) = [1], cb(1) = [1]
+        real(c_double), allocatable :: comps(:, :, :)
+        type(c_ptr) :: h
+        integer(c_int) :: status
+        integer :: n_ch, q
+
+        if (phonon_call_1d(path_velocity_dos, values, gradients, omega, offset, &
+                           options, h, stat, errmsg) /= tsrls_ok) &
+            return
+        call read_run(h, result)
+        n_ch = size(result%channels)
+        allocate (comps(size(omega), 1, n_ch), result%dos(size(omega), n_ch))
+        status = tsrls_phonon_result_velocity_dos(h, comps, result%dos)
+        call tsrls_phonon_result_free(h)
+        if (finish(status, stat, errmsg) /= tsrls_ok) then
+            deallocate (result%channels, result%summary, result%dos)
+            return
+        end if
+        allocate (result%tensor(1, 1, size(omega), n_ch))
+        do q = 1, 1
+            result%tensor(ca(q), cb(q), :, :) = comps(:, q, :)
+            result%tensor(cb(q), ca(q), :, :) = comps(:, q, :)
+        end do
+    end subroutine phonon_velocity_dos_1d
+
+    !> The velocity-weighted DOS of a layer: tensor(2, 2, n_omega,
+    !> n_channels) and dos; arrays as for phonon_dos_2d.
+    subroutine phonon_velocity_dos_2d(values, gradients, omega, result, &
+                                      eigenvectors, &
+                                      velocities, offset, options, stat, &
+                                      errmsg, mirror)
+        real(c_double), intent(in), contiguous, target :: values(:, :, :)
+        real(c_double), intent(in), contiguous, target :: gradients(:, :, :, :)
+        real(c_double), intent(in), contiguous :: omega(:)
+        type(phonon_velocity_dos_result_t), intent(out) :: result
+        complex(c_double_complex), intent(in), contiguous, target, &
+            optional :: eigenvectors(:, :, :, :), velocities(:, :, :, :, :)
+        real(c_double), intent(in), optional :: offset(2)
+        type(phonon_options_t), intent(in), optional :: options
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        real(c_double), intent(in), contiguous, target, optional :: &
+            mirror(:, :)
+
+        integer, parameter :: ca(3) = [1, 2, 1], cb(3) = [1, 2, 2]
+        real(c_double), allocatable :: comps(:, :, :)
+        type(c_ptr) :: h
+        integer(c_int) :: status
+        integer :: n_ch, q
+
+        if (phonon_call_2d(path_velocity_dos, values, gradients, omega, offset, &
+                           options, h, stat, errmsg, eigenvectors, &
+                           velocities=velocities, mirror=mirror) /= tsrls_ok) &
+            return
+        call read_run(h, result)
+        n_ch = size(result%channels)
+        allocate (comps(size(omega), 3, n_ch), result%dos(size(omega), n_ch))
+        status = tsrls_phonon_result_velocity_dos(h, comps, result%dos)
+        call tsrls_phonon_result_free(h)
+        if (finish(status, stat, errmsg) /= tsrls_ok) then
+            deallocate (result%channels, result%summary, result%dos)
+            return
+        end if
+        allocate (result%tensor(2, 2, size(omega), n_ch))
+        do q = 1, 3
+            result%tensor(ca(q), cb(q), :, :) = comps(:, q, :)
+            result%tensor(cb(q), ca(q), :, :) = comps(:, q, :)
+        end do
+    end subroutine phonon_velocity_dos_2d
+
     !> The Green's-function path at values W: Re G(W) and Im G(W) per channel.
     subroutine phonon_greens_3d(values, gradients, w, result, &
                                 eigenvectors, &
@@ -1699,6 +1847,9 @@ contains
         case (path_delta_weights)
             status = tsrls_phonon_delta_weights(grid, points, n_points, &
                                                 c_options, sym, h)
+        case (path_velocity_dos)
+            status = tsrls_phonon_velocity_dos(grid, points, n_points, &
+                                               c_options, sym, h)
         end select
         status = finish(status, stat, errmsg)
         if (status /= tsrls_ok) h = c_null_ptr
@@ -1820,6 +1971,9 @@ contains
             status = tsrls_phonon_greens_matrix_1d(grid, points, n_points, &
                                                    int(supercell, c_int), &
                                                    c_options, h)
+        case (path_velocity_dos)
+            status = tsrls_phonon_velocity_dos_1d(grid, points, n_points, &
+                                                  c_options, h)
         case default
             status = tsrls_phonon_delta_weights_1d(grid, points, n_points, &
                                                    c_options, h)
@@ -1872,6 +2026,9 @@ contains
             status = tsrls_phonon_greens_matrix_2d(grid, points, n_points, &
                                                    int(supercell, c_int), &
                                                    c_options, h)
+        case (path_velocity_dos)
+            status = tsrls_phonon_velocity_dos_2d(grid, points, n_points, &
+                                                  c_options, h)
         case default
             status = tsrls_phonon_delta_weights_2d(grid, points, n_points, &
                                                    c_options, h)

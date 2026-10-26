@@ -25,6 +25,7 @@ Two paths, each costing only what it returns:
 
 from __future__ import annotations
 
+import dataclasses
 import warnings
 from dataclasses import dataclass, field
 from typing import Sequence
@@ -133,6 +134,42 @@ class PhononGreens(PhononRun):
     W: np.ndarray
     re_g: ChannelResolved
     im_g: ChannelResolved
+
+
+@dataclass(frozen=True, kw_only=True)
+class PhononVelocityDos(PhononRun):
+    r"""The velocity-weighted DOS path, in :math:`\omega`: per channel the
+    symmetric tensor
+
+    .. math::
+
+        M_{ab}(\omega) = \sum_\lambda \int v_a v_b \,
+        \delta(\omega - \omega_\lambda) \, d^3u,
+
+    over the channel's modes, ``tensor`` (n_channels, d, d, n_omega) for a
+    d-dimensional grid, with
+    :math:`v = \partial\omega_\lambda/\partial\mathbf u` in reduced
+    coordinates or, if a lattice was given, :math:`v = \nabla_{\mathbf
+    k}\omega_\lambda` (:math:`\mathbf k = 2\pi\mathbf q`); and ``dos``,
+    :math:`g(\omega)` from the same quadrature points (:class:`PhononDos`').
+    Zero at :math:`\omega = 0`."""
+
+    omega: np.ndarray
+    tensor: np.ndarray
+    dos: ChannelResolved
+    cartesian: bool
+
+    @property
+    def total(self) -> np.ndarray:
+        """The tensor summed over channels, (d, d, n_omega)."""
+        return self.tensor.sum(axis=0)
+
+    @property
+    def trace(self) -> ChannelResolved:
+        r""":math:`\int \lvert v\rvert^2 \delta(\omega - \omega_\lambda)`
+        per channel and in total (with a lattice, three times the
+        isotropic crystal's phonon transport distribution)."""
+        return ChannelResolved(np.trace(self.tensor, axis1=1, axis2=2))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -411,8 +448,8 @@ def _run(
     dof_per_atom,
     num_threads,
 ):
-    """The driver's path ("dos", "greens", "pdos", "greens_matrix" or
-    "delta_weights") and
+    """The driver's path ("dos", "greens", "pdos", "greens_matrix",
+    "delta_weights" or "velocity_dos") and
     the shared parts of its result."""
     points = np.ascontiguousarray(points, dtype=np.float64)
     if not isinstance(grid, PhononGrid):  # a plain BandGrid: bands only
@@ -510,6 +547,27 @@ def _result(path, r, shared, points, shape, supercell):
         )
     if path == "pdos":
         return PhononPdos(omega=points, pdos=r["pdos"], **shared)
+    if path == "velocity_dos":
+        # (n_channels, n_components, n): (00, 11, 22, 12, 02, 01) in three
+        # dimensions, (00, 11, 01) in two, 00 in one
+        comps = r["tensor"]
+        d = len(shape)
+        index = {
+            3: ((0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1)),
+            2: ((0, 0), (1, 1), (0, 1)),
+            1: ((0, 0),),
+        }[d]
+        tensor = np.zeros((comps.shape[0], d, d, comps.shape[2]))
+        for c, (a, b) in enumerate(index):
+            tensor[:, a, b] = comps[:, c]
+            tensor[:, b, a] = comps[:, c]
+        return PhononVelocityDos(
+            omega=points,
+            tensor=tensor,
+            dos=ChannelResolved(r["dos"]),
+            cartesian=False,
+            **shared,
+        )
     if path == "delta_weights":
         node = np.stack(np.unravel_index(r["node"], shape), axis=-1)
         return PhononDeltaWeights(
@@ -595,6 +653,93 @@ def phonon_dos(
         dof_per_atom=dof_per_atom,
         num_threads=num_threads,
     )
+
+
+def phonon_velocity_dos(
+    grid: PhononGrid,
+    omega,
+    *,
+    lattice=None,
+    gamma_acoustic_radius: int | None = None,
+    flexural_bands: Sequence[int] = (),
+    n_flexural: int = 0,
+    symmetry=None,
+    volume_prefactor: float = 1.0,
+    max_depth: int = 6,
+    pair_max_depth: int = 1,
+    acoustic_max_depth: int = 2,
+    alpha: float = 1.0,
+    max_point_span: int = 5,
+    min_overlap: float = 0.5,
+    fd_order: int = 4,
+    allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    symmetry_dilate: int = 0,
+    dof_per_atom: int = 3,
+    num_threads: int = 0,
+) -> PhononVelocityDos:
+    r"""The velocity-weighted DOS of phonon bands at the frequencies
+    ``omega`` (see :class:`PhononVelocityDos`), for example the phonon
+    transport distribution of an isotropic crystal, a third of the trace,
+    which with the modes' heat capacity and lifetime gives the thermal
+    conductivity in the relaxation-time approximation. In one and two
+    dimensions the channels are those of :func:`phonon_dos` there (bands,
+    the acoustic models or joint model at :math:`\Gamma`, touching pairs,
+    mirror sectors).
+
+    The velocity at each quadrature point of :math:`\delta(\omega -
+    \omega_\lambda)` (those of :func:`phonon_dos`' :math:`g`) is the
+    gradient of the channel's own local model: a band's patch, or the
+    eigenvalue's of the touching pair's or the acoustic block's
+    (Hellmann-Feynman), or of the :math:`\Gamma` model; with :math:`W =
+    \omega^2`,
+
+    .. math::
+
+        M_{ab}(\omega) = \frac{M^W_{ab}(\omega^2)}{2 \lvert\omega\rvert},
+        \qquad M^W_{ab}(W) = \sum_\lambda \int
+        \partial_a W_\lambda \, \partial_b W_\lambda \,
+        \delta(W - W_\lambda) \, d^3u.
+
+    With ``lattice`` (the direct lattice vectors as rows, (d, d): the
+    in-plane vectors of a layer, the period of a wire) the tensor is
+    converted to Cartesian :math:`\nabla_{\mathbf k}\omega` after the
+    integration, :math:`A^T M A / (2\pi)^2`, as in
+    :func:`~tres_serols.band_velocity_dos`.
+    """
+    result = _run(
+        "velocity_dos",
+        grid,
+        omega,
+        gamma_acoustic_radius=gamma_acoustic_radius,
+        flexural_bands=flexural_bands,
+        n_flexural=n_flexural,
+        symmetry=symmetry,
+        volume_prefactor=volume_prefactor,
+        max_depth=max_depth,
+        pair_max_depth=pair_max_depth,
+        acoustic_max_depth=acoustic_max_depth,
+        alpha=alpha,
+        max_point_span=max_point_span,
+        min_overlap=min_overlap,
+        fd_order=fd_order,
+        allowed_pairs=allowed_pairs,
+        symmetry_dilate=symmetry_dilate,
+        dof_per_atom=dof_per_atom,
+        num_threads=num_threads,
+    )
+    if lattice is None:
+        return result
+    A = np.asarray(lattice, dtype=np.float64)
+    d = result.tensor.shape[1]
+    if A.shape != (d, d):
+        raise InvalidInput(
+            f"lattice must have shape ({d}, {d}) for a {d}-dimensional grid "
+            "(the direct lattice vectors as rows)"
+        )
+    tensor = (
+        np.einsum("ai,cabw,bj->cijw", A, result.tensor, A) / (2 * np.pi) ** 2
+    )
+    return dataclasses.replace(result, tensor=tensor, cartesian=True)
 
 
 def phonon_greens(
@@ -843,3 +988,4 @@ phonon_greens.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
 phonon_pdos.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
 phonon_greens_matrix.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
 phonon_delta_weights.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
+phonon_velocity_dos.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC

@@ -140,4 +140,16 @@ void scan_pair_patches(const std::vector<PairPatch>& patches,
                        double* dos_out, PairScanStats* stats,
                        bool want_re_g = true, bool far_rule = true);
 
+// The pair's velocity-weighted DOS over a list of patches: per energy w,
+//   tensor[q * n_W + w] = int (dW/dx_a)(dW/dx_b) delta(W - W_s)
+// summed over both sheets s (cube-local coordinates and volume, summed over
+// the patches), q = 0..5 for (a, b) = (0,0), (1,1), (2,2), (1,2), (0,2),
+// (0,1), and dos_out[w] = int delta(W - W_s) from the same points. At a
+// root of P on a line, the sheet's gradient is (grad S + sum_j v_j grad v_j
+// / (2W - S)) / 2, from W_s = (S +- |v|) / 2 and 2W - S = +-|v|.
+void scan_pair_velocity(const std::vector<PairPatch>& patches,
+                        const double* W_query, int n_W, int max_depth,
+                        int num_threads, double* tensor_out,
+                        double* dos_out);
+
 } // namespace tres_serols

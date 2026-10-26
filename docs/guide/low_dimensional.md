@@ -51,6 +51,15 @@ same rule: for any $f_n$ interpolated bilinearly from the nodes, $\int f_n
 the nodes they are $g$. In C, `tsrls_band_delta_weights_2d`; in Fortran,
 `band_delta_weights` is generic, with `nodes(2, :)`.
 
+{py:func}`~tres_serols.phonon_velocity_dos` does the same for phonons, a
+(2, 2) or (1, 1) tensor per channel, with the velocity of each channel's
+own model: the squares' patches, the touching pairs' blocks, the acoustic
+models at $\Gamma$ (one per band, or the joint one, where $\nabla W =
+-\nabla_{\mathbf x} P / P_W$ from $\det(W - H) = 0$); `lattice` takes the
+in-plane vectors of a layer or the period of a wire. In C,
+`tsrls_phonon_velocity_dos_2d` and `_1d`; in Fortran, the generic
+`phonon_velocity_dos`.
+
 {py:func}`~tres_serols.band_velocity_dos` works on layers and wires too,
 with a (2, 2) or (1, 1) tensor per band and energy and, for the Cartesian
 conversion, the in-plane lattice vectors as a (2, 2) `lattice` (the period

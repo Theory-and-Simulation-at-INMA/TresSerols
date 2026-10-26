@@ -88,6 +88,22 @@ struct PhononDos1D : PhononRun1D
     BandArray N, dos;
 };
 
+/// The velocity-weighted DOS in one dimension, per band (as
+/// PhononVelocityDos): \f$\int (\partial\omega/\partial u)^2
+/// \delta(\omega - \omega_b) du\f$, one component (n_bands, n_omega), and g
+/// from the same points.
+struct PhononVelocityDos1D : PhononRun1D
+{
+    Eigen::VectorXd omega;
+    std::vector<BandArray> tensor;
+    BandArray dos;
+
+    Eigen::VectorXd total(std::size_t c) const
+    {
+        return tensor.at(c).colwise().sum();
+    }
+};
+
 /// The Green's-function path in one dimension, in \f$W\f$, per band (as
 /// PhononGreens).
 struct PhononGreens1D : PhononRun1D
@@ -146,6 +162,10 @@ PhononDos1D phonon_dos(const PhononGrid1D& grid,
 PhononGreens1D phonon_greens(const PhononGrid1D& grid,
                              const Eigen::Ref<const Eigen::VectorXd>& W,
                              const PhononOptions& options = {});
+PhononVelocityDos1D phonon_velocity_dos(
+    const PhononGrid1D& grid,
+    const Eigen::Ref<const Eigen::VectorXd>& omega,
+    const PhononOptions& options = {});
 
 /// The projected paths in one dimension; they need the eigenvectors, and
 /// take the same options plus `projected_memory_mb`. The eigenvector

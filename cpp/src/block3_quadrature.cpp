@@ -544,6 +544,100 @@ struct Block3CornerSink
     }
 };
 
+// The velocity-weighted DOS, as the pair's PairVelocitySink: at each real
+// root of P on a line, the weight node_w span |P_W| / |P'| (as the DOS) and
+// the gradient v^H (grad H) v of the sheet at W there.
+struct Block3VelocitySink
+{
+    const Block3Patch& patch;
+    int axis, outer, inner;
+    double a_lo;
+    std::size_t n_e;
+    std::vector<double>& tensor;
+    std::vector<double>& dos;
+
+    void skip(std::size_t, bool, double)
+    {
+    }
+
+    bool far(std::size_t, FarLine3& f, double W, double, double, double,
+             double)
+    {
+        int rule;
+        return f.applies(W, false, rule);
+    }
+
+    static Eigen::Matrix3cd hermitian(const double c[BLOCK3_COMPONENTS])
+    {
+        Eigen::Matrix3cd h;
+        h.diagonal() << c[0], c[1], c[2];
+        h(0, 1) = C(c[3], c[4]);
+        h(0, 2) = C(c[5], c[6]);
+        h(1, 2) = C(c[7], c[8]);
+        h(1, 0) = std::conj(h(0, 1));
+        h(2, 0) = std::conj(h(0, 2));
+        h(2, 1) = std::conj(h(1, 2));
+        return h;
+    }
+
+    void line(std::size_t w, const LineData3& L, double W, double span,
+              double node_w, RootCache9& cache, double u, double wv)
+    {
+        static constexpr int A_[6] = {0, 1, 2, 1, 0, 0};
+        static constexpr int B_[6] = {0, 1, 2, 2, 2, 1};
+        double P[10];
+        block3_polynomial(L, W, P);
+        const int n = roots_of<9>(P, cache);
+        double PW[7];
+        for (int i = 0; i < 7; ++i)
+            PW[i] = L.c2[i];
+        for (int i = 0; i < 4; ++i)
+            PW[i] -= 2.0 * W * L.c1[i];
+        PW[0] += 3.0 * W * W;
+        for (int i = 0; i < n; ++i) {
+            const C z = cache.z[i];
+            if (!(is_real(z) && z.real() >= -INTERVAL_EPS &&
+                  z.real() <= 1.0 + INTERVAL_EPS))
+                continue;
+            const double t = std::clamp(z.real(), 0.0, 1.0);
+            double dPt = 0.0;
+            for (int k = 9; k >= 1; --k)
+                dPt = dPt * t + k * P[k];
+            if (!(std::abs(dPt) > 1e-300))
+                continue;
+            const double weight = node_w * span *
+                                  std::abs(eval_real(PW, 6, t)) /
+                                  std::abs(dPt);
+            std::array<double, 3> x;
+            x[axis] = a_lo + span * t;
+            x[outer] = u;
+            x[inner] = wv;
+            double value[BLOCK3_COMPONENTS], grad[3][BLOCK3_COMPONENTS];
+            for (int c = 0; c < BLOCK3_COMPONENTS; ++c) {
+                const std::array<double, 3> g =
+                    patch_gradient(patch.H[c], x, &value[c]);
+                for (int a = 0; a < 3; ++a)
+                    grad[a][c] = g[a];
+            }
+            const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3cd> eig(
+                hermitian(value));
+            int sheet = 0;
+            for (int k = 1; k < 3; ++k)
+                if (std::abs(eig.eigenvalues()[k] - W) <
+                    std::abs(eig.eigenvalues()[sheet] - W))
+                    sheet = k;
+            const Eigen::Vector3cd v = eig.eigenvectors().col(sheet);
+            double g[3];
+            for (int a = 0; a < 3; ++a)
+                g[a] =
+                    (v.adjoint() * hermitian(grad[a]) * v).real()(0, 0);
+            for (int q = 0; q < 6; ++q)
+                tensor[q * n_e + w] += weight * g[A_[q]] * g[B_[q]];
+            dos[w] += weight;
+        }
+    }
+};
+
 template<class Sink>
 void leaf_contribution(const Block3Patch& patch, const Block3Leaf& leaf,
                        const std::vector<double>& W_query, Sink& sink,
@@ -976,6 +1070,55 @@ void scan_block3_patches(const std::vector<Block3Patch>& patches,
             stats->n_far_lines += t_stats[t].n_far_lines;
         }
     }
+}
+
+void scan_block3_velocity(const std::vector<Block3Patch>& patches,
+                          const double* W_query_ptr, int n_W,
+                          int max_depth, int num_threads,
+                          double* tensor_out, double* dos_out)
+{
+    const std::size_t nw = static_cast<std::size_t>(n_W);
+    const std::vector<double> W_query(W_query_ptr, W_query_ptr + n_W);
+    std::vector<double> tensor(6 * nw, 0.0), dos(nw, 0.0);
+#ifdef _OPENMP
+    const int nthreads =
+        num_threads > 0 ? num_threads : omp_get_max_threads();
+#pragma omp parallel num_threads(nthreads)
+#else
+    (void)num_threads;
+#endif
+    {
+        std::vector<double> t_tensor(6 * nw, 0.0), t_dos(nw, 0.0);
+#ifdef _OPENMP
+#pragma omp for schedule(dynamic)
+#endif
+        for (long long p = 0;
+             p < static_cast<long long>(patches.size()); ++p) {
+            const Block3Patch& patch =
+                patches[static_cast<std::size_t>(p)];
+            for (const Block3Leaf& leaf :
+                 build_block3_leaf_decomposition(patch, max_depth)) {
+                int outer, inner;
+                other_axes(leaf.axis, outer, inner);
+                Block3VelocitySink sink{
+                    patch, leaf.axis, outer, inner, leaf.lo[leaf.axis],
+                    nw,    t_tensor,  t_dos};
+                leaf_contribution(patch, leaf, W_query, sink, false,
+                                  true);
+            }
+        }
+#ifdef _OPENMP
+#pragma omp critical
+#endif
+        {
+            for (std::size_t k = 0; k < tensor.size(); ++k)
+                tensor[k] += t_tensor[k];
+            for (std::size_t k = 0; k < nw; ++k)
+                dos[k] += t_dos[k];
+        }
+    }
+    std::copy(tensor.begin(), tensor.end(), tensor_out);
+    std::copy(dos.begin(), dos.end(), dos_out);
 }
 
 } // namespace tres_serols

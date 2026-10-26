@@ -107,18 +107,21 @@ struct tsrls_phonon_result
     std::optional<tres_serols::PhononPdos> pdos;
     std::optional<tres_serols::PhononGreensMatrix> matrix;
     std::optional<tres_serols::PhononDeltaWeights> weights;
+    std::optional<tres_serols::PhononVelocityDos> velocity;
     // the one-dimensional paths
     std::optional<tres_serols::PhononDos1D> dos_1d;
     std::optional<tres_serols::PhononGreens1D> greens_1d;
     std::optional<tres_serols::PhononPdos1D> pdos_1d;
     std::optional<tres_serols::PhononGreensMatrix1D> matrix_1d;
     std::optional<tres_serols::PhononDeltaWeights1D> weights_1d;
+    std::optional<tres_serols::PhononVelocityDos1D> velocity_1d;
     // the two-dimensional paths
     std::optional<tres_serols::PhononDos2D> dos_2d;
     std::optional<tres_serols::PhononGreens2D> greens_2d;
     std::optional<tres_serols::PhononPdos2D> pdos_2d;
     std::optional<tres_serols::PhononGreensMatrix2D> matrix_2d;
     std::optional<tres_serols::PhononDeltaWeights2D> weights_2d;
+    std::optional<tres_serols::PhononVelocityDos2D> velocity_2d;
     std::string summary;
 
     const std::vector<tres_serols::Channel>& channels() const
@@ -133,6 +136,8 @@ struct tsrls_phonon_result
             return matrix_1d->channels;
         if (weights_1d)
             return weights_1d->channels;
+        if (velocity_1d)
+            return velocity_1d->channels;
         if (dos_2d)
             return dos_2d->channels;
         if (greens_2d)
@@ -143,6 +148,8 @@ struct tsrls_phonon_result
             return matrix_2d->channels;
         if (weights_2d)
             return weights_2d->channels;
+        if (velocity_2d)
+            return velocity_2d->channels;
         return run().channels;
     }
     // the projected DOS of the pdos path in any dimension, or nullptr
@@ -239,6 +246,8 @@ struct tsrls_phonon_result
             return *pdos;
         if (weights)
             return *weights;
+        if (velocity)
+            return *velocity;
         return *matrix;
     }
     // the Green's matrices of the greens_matrix and delta_weights paths
@@ -294,7 +303,7 @@ void copy_out(const tres_serols::BandArray& a, double* out)
 
 // The velocity-weighted DOS tensor as (n_bands, n_components, n_energies),
 // row-major.
-void copy_tensor(const tres_serols::BandVelocityDos& v, double* out)
+template<class V> void copy_tensor(const V& v, double* out)
 {
     if (!out)
         return;
@@ -743,7 +752,8 @@ enum class PhononPath
     greens,
     pdos,
     greens_matrix,
-    delta_weights
+    delta_weights,
+    velocity_dos
 };
 
 // The flexural bands of the C options.
@@ -863,6 +873,9 @@ static tsrls_status phonon_path(
             case PhononPath::delta_weights:
                 result->weights = phonon_delta_weights(pg, points, po);
                 break;
+            case PhononPath::velocity_dos:
+                result->velocity = phonon_velocity_dos(pg, points, po);
+                break;
         }
         result->summary = result->run().summary();
         *out = result.release();
@@ -939,6 +952,10 @@ static tsrls_status phonon_path_1d(const tsrls_phonon_grid_1d* grid,
             case PhononPath::delta_weights:
                 keep(result->weights_1d,
                      phonon_delta_weights(pg, p, po));
+                break;
+            case PhononPath::velocity_dos:
+                keep(result->velocity_1d,
+                     phonon_velocity_dos(pg, p, po));
                 break;
         }
         *out = result.release();
@@ -1044,6 +1061,10 @@ static tsrls_status phonon_path_2d(const tsrls_phonon_grid_2d* grid,
                 keep(result->weights_2d,
                      phonon_delta_weights(pg, p, po));
                 break;
+            case PhononPath::velocity_dos:
+                keep(result->velocity_2d,
+                     phonon_velocity_dos(pg, p, po));
+                break;
         }
         *out = result.release();
     });
@@ -1057,6 +1078,15 @@ tsrls_status tsrls_phonon_dos(const tsrls_phonon_grid* grid,
 {
     return phonon_path(grid, omega, n, options, symmetry, out,
                        PhononPath::dos);
+}
+
+tsrls_status tsrls_phonon_velocity_dos(
+    const tsrls_phonon_grid* grid, const double* omega, int64_t n,
+    const tsrls_phonon_options* options, const tsrls_symmetry* symmetry,
+    tsrls_phonon_result** out)
+{
+    return phonon_path(grid, omega, n, options, symmetry, out,
+                       PhononPath::velocity_dos);
 }
 
 tsrls_status tsrls_phonon_greens(const tsrls_phonon_grid* grid,
@@ -1256,6 +1286,14 @@ tsrls_status tsrls_phonon_dos_1d(const tsrls_phonon_grid_1d* grid,
                           PhononPath::dos);
 }
 
+tsrls_status tsrls_phonon_velocity_dos_1d(
+    const tsrls_phonon_grid_1d* grid, const double* omega, int64_t n,
+    const tsrls_phonon_options* options, tsrls_phonon_result** out)
+{
+    return phonon_path_1d(grid, omega, n, options, out,
+                          PhononPath::velocity_dos);
+}
+
 tsrls_status tsrls_phonon_greens_1d(const tsrls_phonon_grid_1d* grid,
                                     const double* W, int64_t n,
                                     const tsrls_phonon_options* options,
@@ -1344,6 +1382,14 @@ tsrls_status tsrls_phonon_dos_2d(const tsrls_phonon_grid_2d* grid,
 {
     return phonon_path_2d(grid, omega, n, options, out,
                           PhononPath::dos);
+}
+
+tsrls_status tsrls_phonon_velocity_dos_2d(
+    const tsrls_phonon_grid_2d* grid, const double* omega, int64_t n,
+    const tsrls_phonon_options* options, tsrls_phonon_result** out)
+{
+    return phonon_path_2d(grid, omega, n, options, out,
+                          PhononPath::velocity_dos);
 }
 
 tsrls_status tsrls_phonon_greens_2d(const tsrls_phonon_grid_2d* grid,
@@ -1439,6 +1485,30 @@ tsrls_status tsrls_phonon_result_dos(const tsrls_phonon_result* result,
             throw InvalidInput("the result comes from another path");
         copy_out(*result->values(0), N);
         copy_out(*result->values(1), dos);
+    });
+}
+
+tsrls_status tsrls_phonon_result_velocity_dos(
+    const tsrls_phonon_result* result, double* tensor, double* dos)
+{
+    using namespace tres_serols;
+    return guarded([&] {
+        if (!result)
+            throw InvalidInput("null pointer argument");
+        if (result->velocity) {
+            copy_tensor(*result->velocity, tensor);
+            copy_out(result->velocity->dos, dos);
+        }
+        else if (result->velocity_2d) {
+            copy_tensor(*result->velocity_2d, tensor);
+            copy_out(result->velocity_2d->dos, dos);
+        }
+        else if (result->velocity_1d) {
+            copy_tensor(*result->velocity_1d, tensor);
+            copy_out(result->velocity_1d->dos, dos);
+        }
+        else
+            throw InvalidInput("the result comes from another path");
     });
 }
 

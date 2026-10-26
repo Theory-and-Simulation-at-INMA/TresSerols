@@ -339,6 +339,47 @@ ModelIntegral integrate_model(
     return out;
 }
 
+ModelVelocity integrate_model_velocity(
+    const Model& model, const GridShape& shape,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    double volume_prefactor, int extent, int n_panels, int num_threads)
+{
+    // the model in units of the box (y = x / extent), as integrate_model
+    const int D1 = model.degree + 1;
+    std::vector<double> coeffs = model.coeffs;
+    for (int c = 0; c < 9; ++c)
+        for (int i = 0; i < D1; ++i)
+            for (int j = 0; j < D1; ++j)
+                for (int k = 0; k < D1; ++k)
+                    coeffs[((c * D1 + i) * D1 + j) * D1 + k] *=
+                        std::pow(static_cast<double>(extent),
+                                 i + j + k);
+    std::vector<int> signs;
+    for (int a = 0; a < 2; ++a)
+        for (int b = 0; b < 2; ++b)
+            for (int c = 0; c < 2; ++c)
+                for (int v : {a, b, c})
+                    signs.push_back(2 * v - 1);
+    const Index n = energies.size();
+    std::vector<double> tensor(6 * n), dos(n);
+    const Eigen::VectorXd e = energies;
+    scan_gamma_velocity(GammaModel{coeffs.data(), model.degree},
+                        signs.data(), 8, e.data(), static_cast<int>(n),
+                        n_panels, num_threads, tensor.data(),
+                        dos.data());
+    // the volume as integrate_model; gradients d/dx = (1 / extent) d/dy
+    const double scale = volume_prefactor *
+                         std::pow(static_cast<double>(extent), 3) /
+                         static_cast<double>(shape.n_nodes());
+    ModelVelocity out;
+    for (int q = 0; q < 6; ++q)
+        out.tensor.push_back(scale / (extent * extent) *
+                             Eigen::Map<const Eigen::VectorXd>(
+                                 tensor.data() + q * n, n));
+    out.dos = scale * Eigen::Map<const Eigen::VectorXd>(dos.data(), n);
+    return out;
+}
+
 std::vector<std::array<int, 3>> box_nodes(int extent)
 {
     return box_offsets(extent);

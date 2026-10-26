@@ -476,3 +476,83 @@ TEST(Phonons, CInterfaceProjectedPaths)
     }
     tsrls_phonon_result_free(res);
 }
+
+TEST(Phonons, VelocityDos)
+{
+    // every channel (single bands, the TA pair, the acoustic block at
+    // Gamma): g from the same points as phonon_dos' g, a symmetric
+    // nonnegative diagonal, nothing at omega = 0; and the C interface
+    const auto& c = crystal();
+    PhononOptions o;
+    o.max_depth = 3;
+    o.gamma_acoustic_radius = 1;
+    Eigen::VectorXd omega = c.omegas(12);
+    omega[0] = 0.0;
+    const PhononDos d = phonon_dos(c.grid(), omega, o);
+    const PhononVelocityDos v = phonon_velocity_dos(c.grid(), omega, o);
+    EXPECT_EQ(v.channels, d.channels);
+    ASSERT_EQ(v.tensor.size(), 6u);
+    const double scale = d.dos.abs().maxCoeff();
+    EXPECT_LT((v.dos - d.dos).abs().maxCoeff(), 1e-12 * scale);
+    for (int q = 0; q < 6; ++q)
+        EXPECT_TRUE((v.tensor[q].col(0) == 0.0).all());
+    for (int q = 0; q < 3; ++q)
+        EXPECT_TRUE((v.total(q).array() >= 0.0).all());
+    // the diagonal of the cubic crystal's total: equal components
+    const double big = v.total(0).cwiseAbs().maxCoeff();
+    EXPECT_GT(big, 0.0);
+    for (int q = 1; q < 3; ++q)
+        EXPECT_LT((v.total(q) - v.total(0)).cwiseAbs().maxCoeff(),
+                  0.05 * big);
+
+    const Index N = c.N;
+    tsrls_phonon_grid g{};
+    g.bands.n_bands = 3;
+    g.bands.shape[0] = g.bands.shape[1] = g.bands.shape[2] = N;
+    g.bands.values = c.W.data();
+    const int64_t vs[4] = {N * N * N, N * N, N, 1};
+    std::copy(vs, vs + 4, g.bands.values_strides);
+    g.bands.gradients = c.grad.data();
+    const int64_t gs[5] = {3 * N * N * N, 3 * N * N, 3 * N, 3, 1};
+    std::copy(gs, gs + 5, g.bands.gradients_strides);
+    g.eigenvectors = reinterpret_cast<const double*>(c.U.data());
+    const int64_t us[5] = {9 * N * N, 9 * N, 9, 3, 1};
+    std::copy(us, us + 5, g.eigenvectors_strides);
+    g.velocities = reinterpret_cast<const double*>(c.V.data());
+    const int64_t ws[6] = {27 * N * N, 27 * N, 27, 9, 3, 1};
+    std::copy(ws, ws + 6, g.velocities_strides);
+    tsrls_phonon_options opts;
+    tsrls_phonon_options_default(&opts);
+    opts.max_depth = 3;
+    opts.gamma_acoustic_radius = 1;
+    tsrls_phonon_result* res = nullptr;
+    ASSERT_EQ(tsrls_phonon_velocity_dos(&g, omega.data(), omega.size(),
+                                        &opts, nullptr, &res),
+              TSRLS_OK)
+        << tsrls_last_error();
+    const int64_t n_ch = tsrls_phonon_result_n_channels(res);
+    ASSERT_EQ(n_ch, static_cast<int64_t>(v.channels.size()));
+    const Index n_e = omega.size();
+    std::vector<double> tensor(n_ch * 6 * n_e), dos(n_ch * n_e);
+    ASSERT_EQ(tsrls_phonon_result_velocity_dos(res, tensor.data(),
+                                               dos.data()),
+              TSRLS_OK);
+    for (int64_t ch = 0; ch < n_ch; ++ch)
+        for (Index e = 0; e < n_e; ++e) {
+            EXPECT_NEAR(dos[ch * n_e + e], v.dos(ch, e), 1e-12 * scale);
+            for (int q = 0; q < 6; ++q)
+                EXPECT_NEAR(tensor[(ch * 6 + q) * n_e + e],
+                            v.tensor[q](ch, e), 1e-12 * big);
+        }
+    // a velocity result has no N, and a DOS result no tensor
+    EXPECT_EQ(tsrls_phonon_result_dos(res, nullptr, dos.data()),
+              TSRLS_INVALID_INPUT);
+    tsrls_phonon_result_free(res);
+    ASSERT_EQ(tsrls_phonon_dos(&g, omega.data(), omega.size(), &opts,
+                               nullptr, &res),
+              TSRLS_OK);
+    EXPECT_EQ(
+        tsrls_phonon_result_velocity_dos(res, tensor.data(), nullptr),
+        TSRLS_INVALID_INPUT);
+    tsrls_phonon_result_free(res);
+}

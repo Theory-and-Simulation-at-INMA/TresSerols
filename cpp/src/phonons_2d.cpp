@@ -195,7 +195,34 @@ AcousticModel2D fit_model(const BandGrid2D& bands, Index b, Index g0,
 struct Sums
 {
     double n = 0.0, g = 0.0, re = 0.0;
+    // with the velocities: (00, 11, 01) of int (dW/du_a)(dW/du_b) delta
+    double t[3] = {0.0, 0.0, 0.0};
 };
+
+Sums sum(const Sums& a, const Sums& b)
+{
+    Sums s{a.n + b.n, a.g + b.g, a.re + b.re};
+    for (int k = 0; k < 3; ++k)
+        s.t[k] = a.t[k] + b.t[k];
+    return s;
+}
+
+// The model's gradient in the reduced coordinates u at x = u / u_max.
+std::array<double, 2> model_gradient(const AcousticModel2D& mo,
+                                     double x1, double x2)
+{
+    const std::vector<Term> t = terms(mo.degree);
+    std::array<double, 2> g{0.0, 0.0};
+    for (std::size_t k = 0; k < t.size(); ++k) {
+        if (t[k].p > 0)
+            g[0] += mo.c[k] * t[k].p * std::pow(x1, t[k].p - 1) *
+                    std::pow(x2, t[k].q);
+        if (t[k].q > 0)
+            g[1] += mo.c[k] * t[k].q * std::pow(x1, t[k].p) *
+                    std::pow(x2, t[k].q - 1);
+    }
+    return {g[0] / mo.u_max[0], g[1] / mo.u_max[1]};
+}
 
 // The relative tolerance and the maximum number of bisections of the
 // integration across the rays.
@@ -205,18 +232,32 @@ constexpr int MODEL_MAX_REFINE = 10;
 // A ray's integrals in s in [0, 1]: the length below W, sum 1 / |dW/ds|
 // and PV int ds / (W - W(s)).
 Sums ray(const AcousticModel2D& mo, int side, double t, double W,
-         bool want_re_g)
+         bool want_re_g, bool want_velocity = false)
 {
     double H[poly_interval::MAX_DEGREE + 1];
     side_coefficients(mo, side, t, H);
     Sums s;
     poly_interval::integrals(H, mo.degree / 2, 1.0, W, want_re_g, s.n,
                              s.g, s.re);
+    if (want_velocity) {
+        // at the crossings s of g: x = sigma (1, t) or sigma (t, 1)
+        std::vector<double> xs, ws;
+        poly_interval::crossings(H, mo.degree / 2, 1.0, W, xs, ws);
+        for (std::size_t k = 0; k < xs.size(); ++k) {
+            const double sigma = std::sqrt(xs[k]);
+            const double x1 = side == 0 ? sigma : sigma * t,
+                         x2 = side == 0 ? sigma * t : sigma;
+            const std::array<double, 2> g = model_gradient(mo, x1, x2);
+            s.t[0] += ws[k] * g[0] * g[0];
+            s.t[1] += ws[k] * g[1] * g[1];
+            s.t[2] += ws[k] * g[0] * g[1];
+        }
+    }
     return s;
 }
 
 Sums across(const AcousticModel2D& mo, int side, double t0, double t1,
-            double W, bool want_re_g)
+            double W, bool want_re_g, bool want_velocity = false)
 {
     Sums s;
     const double h = t1 - t0;
@@ -224,10 +265,12 @@ Sums across(const AcousticModel2D& mo, int side, double t0, double t1,
         const double t = 0.5 * (line::GL6_X[i] + 1.0);
         const double x = t0 + h * t * t * (3.0 - 2.0 * t);
         const double w = 0.5 * line::GL6_W[i] * h * 6.0 * t * (1.0 - t);
-        const Sums r = ray(mo, side, x, W, want_re_g);
+        const Sums r = ray(mo, side, x, W, want_re_g, want_velocity);
         s.n += w * r.n;
         s.g += w * r.g;
         s.re += w * r.re;
+        for (int k = 0; k < 3; ++k)
+            s.t[k] += w * r.t[k];
     }
     return s;
 }
@@ -242,12 +285,17 @@ Sums across(const AcousticModel2D& mo, int side, double t0, double t1,
 Sums across_adaptive(
     const AcousticModel2D& mo, int side, double t0, double t1, double W,
     bool want_re_g, const Sums& whole, double tol, int depth,
-    std::vector<std::array<double, 2>>* intervals = nullptr)
+    std::vector<std::array<double, 2>>* intervals = nullptr,
+    bool want_velocity = false)
 {
+    // (refined by N, g and Re G only: the velocity tensor rides on the
+    // points of g)
     const double tm = 0.5 * (t0 + t1);
-    const Sums l = across(mo, side, t0, tm, W, want_re_g),
-               r = across(mo, side, tm, t1, W, want_re_g);
-    const Sums s{l.n + r.n, l.g + r.g, l.re + r.re};
+    const Sums l = across(mo, side, t0, tm, W, want_re_g,
+                          want_velocity),
+               r = across(mo, side, tm, t1, W, want_re_g,
+                          want_velocity);
+    const Sums s = sum(l, r);
     auto close = [tol](double a, double b) {
         return std::abs(a - b) <=
                tol * std::max(std::abs(a), std::abs(b));
@@ -261,10 +309,12 @@ Sums across_adaptive(
         return s;
     }
     const Sums a = across_adaptive(mo, side, t0, tm, W, want_re_g, l,
-                                   tol, depth - 1, intervals),
+                                   tol, depth - 1, intervals,
+                                   want_velocity),
                b = across_adaptive(mo, side, tm, t1, W, want_re_g, r,
-                                   tol, depth - 1, intervals);
-    return {a.n + b.n, a.g + b.g, a.re + b.re};
+                                   tol, depth - 1, intervals,
+                                   want_velocity);
+    return sum(a, b);
 }
 
 // Where the model equals W on the side, as values of t in (-1, 1).
@@ -287,7 +337,7 @@ std::vector<double> side_crossings(const AcousticModel2D& mo, int side,
 
 // The model's N, g and PV int d^2u / (W - model) over its window.
 Sums model_integrals(const AcousticModel2D& mo, double W,
-                     bool want_re_g)
+                     bool want_re_g, bool want_velocity = false)
 {
     Sums out;
     if (W == 0.0) {
@@ -307,19 +357,21 @@ Sums model_integrals(const AcousticModel2D& mo, double W,
             const double t0 = cuts[k], t1 = cuts[k + 1];
             if (t1 - t0 <= 1e-14)
                 continue;
-            const Sums s =
-                across_adaptive(mo, side, t0, t1, W, want_re_g,
-                                across(mo, side, t0, t1, W, want_re_g),
-                                MODEL_TOL, MODEL_MAX_REFINE);
-            out.n += s.n;
-            out.g += s.g;
-            out.re += s.re;
+            const Sums s = across_adaptive(
+                mo, side, t0, t1, W, want_re_g,
+                across(mo, side, t0, t1, W, want_re_g, want_velocity),
+                MODEL_TOL, MODEL_MAX_REFINE, nullptr, want_velocity);
+            out = sum(out, s);
         }
     }
     // the two sides' rays cover half the window, d^2x = ds dt / 2, and the
-    // other half is the same by evenness; d^2u = u_max,1 u_max,2 d^2x
+    // other half is the same by evenness (W and so v_a v_b are even);
+    // d^2u = u_max,1 u_max,2 d^2x
     const double area = mo.u_max[0] * mo.u_max[1];
-    return {area * out.n, area * out.g, area * out.re};
+    Sums scaled{area * out.n, area * out.g, area * out.re};
+    for (int k = 0; k < 3; ++k)
+        scaled.t[k] = area * out.t[k];
+    return scaled;
 }
 
 // --- the plan ------------------------------------------------------------
@@ -790,6 +842,82 @@ void scan(const PhononGrid2D& grid, const Plan2D& p,
                 N(r, w) += area * s.n;
                 g(r, w) += area * s.g;
                 re(r, w) += area * s.re;
+            }
+    }
+}
+
+// Per row, g and the velocity tensor's (00, 11, 01) at the energies W in
+// reduced coordinates, unscaled; rows as scan's.
+void scan_velocity(const PhononGrid2D& grid, const Plan2D& p,
+                   const Eigen::VectorXd& W,
+                   const PhononOptions& options, BandArray& g,
+                   std::array<BandArray, 3>& t)
+{
+    const BandGrid2D& bands = grid.bands;
+    SpectraOptions so;
+    so.max_depth = options.max_depth;
+    so.num_threads = options.num_threads;
+    const BandSquareMask mask = BandSquareMask::row_major(
+        p.mask.data(), {bands.n_bands(), bands.n_a(), bands.n_b()});
+    const Index nb = bands.n_bands(), rows = n_rows(p, nb);
+    g = BandArray::Zero(rows, W.size());
+    for (auto& x : t)
+        x = BandArray::Zero(rows, W.size());
+    {
+        const BandVelocityDos s =
+            band_velocity_dos(bands, W, so, &mask);
+        g.topRows(nb) = s.dos;
+        for (int k = 0; k < 3; ++k)
+            t[k].topRows(nb) = s.tensor[k];
+    }
+    const int threads =
+        options.num_threads > 0 ? options.num_threads : 0;
+    for (const AcousticModel2D& mo : p.models) {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)                             \
+    num_threads(threads > 0 ? threads : omp_get_max_threads())
+#endif
+        for (Index w = 0; w < W.size(); ++w) {
+            const Sums s = model_integrals(mo, W[w], false, true);
+            g(mo.band, w) += s.g;
+            for (int k = 0; k < 3; ++k)
+                t[k](mo.band, w) += s.t[k];
+        }
+    }
+    if (p.joint) {
+        const Index b0 = joint_row(nb);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)                             \
+    num_threads(threads > 0 ? threads : omp_get_max_threads())
+#endif
+        for (Index w = 0; w < W.size(); ++w) {
+            const acoustic2d::Sums s =
+                acoustic2d::integrals(*p.joint, W[w], false, true);
+            g(b0, w) += s.g;
+            for (int k = 0; k < 3; ++k)
+                t[k](b0, w) += s.t[k];
+        }
+    }
+    const std::vector<PairSquare> pairs =
+        pair_squares(grid, p, options);
+    if (!pairs.empty()) {
+        // the squares' coordinates: d/du_a = N_a d/dx_a, d^2u = d^2x / (Na Nb)
+        const double na = double(bands.n_a()),
+                     nbb = double(bands.n_b());
+        const double area = 1.0 / (na * nbb);
+        const double red[3] = {na * na, nbb * nbb, na * nbb};
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)                             \
+    num_threads(threads > 0 ? threads : omp_get_max_threads())
+#endif
+        for (Index w = 0; w < W.size(); ++w)
+            for (const PairSquare& ps : pairs) {
+                const pairs2d::Sums s =
+                    pairs2d::square_velocity(ps.patch, W[w]);
+                const Index r = pair_row(p, nb, ps.b);
+                g(r, w) += area * s.g;
+                for (int k = 0; k < 3; ++k)
+                    t[k](r, w) += area * red[k] * s.t[k];
             }
     }
 }
@@ -1524,6 +1652,37 @@ PhononDos2D phonon_dos(const PhononGrid2D& input,
         out.dos.col(w) *= 2.0 * std::abs(omega[w]);
     out.N *= options.volume_prefactor;
     out.dos *= options.volume_prefactor;
+    fill_run(out, p, w);
+    return out;
+}
+
+PhononVelocityDos2D phonon_velocity_dos(
+    const PhononGrid2D& input,
+    const Eigen::Ref<const Eigen::VectorXd>& omega,
+    const PhononOptions& options)
+{
+    const Working w = working(input);
+    const PhononGrid2D& grid = *w.grid;
+    Plan2D p = plan(grid, options);
+    const Eigen::VectorXd W = omega.cwiseProduct(omega.cwiseAbs());
+    PhononVelocityDos2D out;
+    out.omega = omega;
+    BandArray g;
+    std::array<BandArray, 3> t;
+    scan_velocity(grid, p, W, options, g, t);
+    const Index nb = grid.bands.n_bands();
+    out.dos = options.volume_prefactor * channel_rows(p, nb, g);
+    for (int k = 0; k < 3; ++k)
+        out.tensor.push_back(options.volume_prefactor *
+                             channel_rows(p, nb, t[k]));
+    // M(omega) = M_W(omega^2) / (2 |omega|), g(omega) = 2 |omega| g_W
+    for (Index e = 0; e < omega.size(); ++e) {
+        const double a = std::abs(omega[e]);
+        out.dos.col(e) *= 2.0 * a;
+        for (auto& x : out.tensor)
+            x.col(e) = a > 0.0 ? (x.col(e) / (2.0 * a)).eval()
+                               : Eigen::ArrayXd::Zero(x.rows()).eval();
+    }
     fill_run(out, p, w);
     return out;
 }

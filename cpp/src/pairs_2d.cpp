@@ -119,9 +119,66 @@ struct Piece
     double s0, s1, t0, t1;
 };
 
-// N, g and PV int Tr (W - H)^-1 along the line over [lo, hi]
+// value and gradient of the bicubic sum c[i][j] x^i y^j
+double bicubic(const patch_2d::Coeffs& c, double x, double y,
+               double g[2])
+{
+    double v = 0.0;
+    g[0] = g[1] = 0.0;
+    double xi = 1.0;
+    for (int i = 0; i < 4; ++i) {
+        double yj = 1.0;
+        for (int j = 0; j < 4; ++j) {
+            v += c[i][j] * xi * yj;
+            if (i > 0)
+                g[0] += i * c[i][j] * std::pow(x, i - 1) * yj;
+            if (j > 0)
+                g[1] += j * c[i][j] * xi * std::pow(y, j - 1);
+            yj *= y;
+        }
+        xi *= x;
+    }
+    return v;
+}
+
+// The velocity part of a line's crossings: at each, the point (c along
+// `axis`, tau across), the weight of g there and the sheet's gradient.
+void line_velocity(const Patch& p, int axis, double tau,
+                   const std::vector<double>& PW,
+                   const phase_moments::BlockRoots& roots,
+                   const std::vector<double>& cross, double W,
+                   double t[3])
+{
+    for (double c : cross) {
+        const double d = roots.derivative(c);
+        const double pw = phase_moments::eval_real(PW, c);
+        if (!(std::abs(d) > 1e-300) || pw == 0.0)
+            continue;
+        const double weight = std::abs(pw) / std::abs(d);
+        const double x = axis == 0 ? c : tau, y = axis == 0 ? tau : c;
+        double gS[2], grad[2];
+        bicubic(p.S, x, y, gS);
+        grad[0] = gS[0];
+        grad[1] = gS[1];
+        for (int k = 0; k < 3; ++k) {
+            double gv[2];
+            const double vk = bicubic(p.v[k], x, y, gv);
+            grad[0] += vk * gv[0] / pw;
+            grad[1] += vk * gv[1] / pw;
+        }
+        grad[0] *= 0.5;
+        grad[1] *= 0.5;
+        t[0] += weight * grad[0] * grad[0];
+        t[1] += weight * grad[1] * grad[1];
+        t[2] += weight * grad[0] * grad[1];
+    }
+}
+
+// N, g and PV int Tr (W - H)^-1 along the line over [lo, hi]; with `vel`
+// (the patch, the line's axis and transverse value), the velocity tensor
 Sums line_integrals(const LineCubics& l, double W, bool want_re_g,
-                    double lo, double hi)
+                    double lo, double hi, const Patch* vel = nullptr,
+                    int axis = 0, double tau = 0.0)
 {
     std::vector<double> P, PW;
     dets(l, W, P, PW);
@@ -142,6 +199,8 @@ Sums line_integrals(const LineCubics& l, double W, bool want_re_g,
             s.g +=
                 std::abs(phase_moments::eval_real(PW, c)) / std::abs(d);
     }
+    if (vel)
+        line_velocity(*vel, axis, tau, PW, roots, cross, W, s.t);
     if (want_re_g) {
         phase_moments::CPoly num(PW.begin(), PW.end());
         std::vector<Cx> dd, vv;
@@ -329,30 +388,44 @@ constexpr double TOL = 1e-7;
 constexpr int MAX_REFINE = 10;
 
 Sums across(const Patch& p, const Piece& pc, double t0, double t1,
-            double W, bool want_re_g)
+            double W, bool want_re_g, bool want_velocity = false)
 {
     Sums s;
     double ts[6], ws[6];
     patch_2d::smoothstep6(t0, t1, ts, ws);
     for (int q = 0; q < 6; ++q) {
-        const Sums r = line_integrals(line(p, pc.axis, ts[q]), W,
-                                      want_re_g, pc.s0, pc.s1);
+        const Sums r = line_integrals(
+            line(p, pc.axis, ts[q]), W, want_re_g, pc.s0, pc.s1,
+            want_velocity ? &p : nullptr, pc.axis, ts[q]);
         s.n += ws[q] * r.n;
         s.g += ws[q] * r.g;
         s.re += ws[q] * r.re;
+        for (int k = 0; k < 3; ++k)
+            s.t[k] += ws[q] * r.t[k];
     }
     return s;
 }
 
+Sums sum(const Sums& a, const Sums& b)
+{
+    Sums s{a.n + b.n, a.g + b.g, a.re + b.re};
+    for (int k = 0; k < 3; ++k)
+        s.t[k] = a.t[k] + b.t[k];
+    return s;
+}
+
+// (refined by N, g and Re G only: the velocity tensor rides on the same
+// points as g)
 Sums across_adaptive(const Patch& p, const Piece& pc, double t0,
                      double t1, double W, bool want_re_g,
                      const Sums& whole, int depth,
-                     std::vector<Piece>* pieces)
+                     std::vector<Piece>* pieces,
+                     bool want_velocity = false)
 {
     const double tm = 0.5 * (t0 + t1);
-    const Sums l = across(p, pc, t0, tm, W, want_re_g),
-               r = across(p, pc, tm, t1, W, want_re_g);
-    const Sums s{l.n + r.n, l.g + r.g, l.re + r.re};
+    const Sums l = across(p, pc, t0, tm, W, want_re_g, want_velocity),
+               r = across(p, pc, tm, t1, W, want_re_g, want_velocity);
+    const Sums s = sum(l, r);
     auto close = [](double a, double b) {
         return std::abs(a - b) <=
                TOL * std::max(std::abs(a), std::abs(b)) + 1e-14;
@@ -366,17 +439,17 @@ Sums across_adaptive(const Patch& p, const Piece& pc, double t0,
         return s;
     }
     const Sums a = across_adaptive(p, pc, t0, tm, W, want_re_g, l,
-                                   depth - 1, pieces),
+                                   depth - 1, pieces, want_velocity),
                b = across_adaptive(p, pc, tm, t1, W, want_re_g, r,
-                                   depth - 1, pieces);
-    return {a.n + b.n, a.g + b.g, a.re + b.re};
+                                   depth - 1, pieces, want_velocity);
+    return sum(a, b);
 }
 
 // The square's integrals and (if given) the pieces of its rule: per leaf,
 // lines along its axis, cut across where the isocontour meets the leaf's
 // faces at the lines' ends.
 Sums integrate(const Patch& p, double W, bool want_re_g,
-               std::vector<Piece>* pieces)
+               std::vector<Piece>* pieces, bool want_velocity = false)
 {
     std::vector<Leaf> leaves;
     decompose(det_poly(p, W), 0.0, 1.0, 0.0, 1.0, 0, leaves);
@@ -410,13 +483,11 @@ Sums integrate(const Patch& p, double W, bool want_re_g,
             const double t0 = cuts[k], t1 = cuts[k + 1];
             if (t1 - t0 <= 1e-14)
                 continue;
-            const Sums s =
-                across_adaptive(p, pc, t0, t1, W, want_re_g,
-                                across(p, pc, t0, t1, W, want_re_g),
-                                MAX_REFINE, pieces);
-            out.n += s.n;
-            out.g += s.g;
-            out.re += s.re;
+            const Sums s = across_adaptive(
+                p, pc, t0, t1, W, want_re_g,
+                across(p, pc, t0, t1, W, want_re_g, want_velocity),
+                MAX_REFINE, pieces, want_velocity);
+            out = sum(out, s);
         }
     }
     return out;
@@ -646,6 +717,11 @@ Patch square_patch(const PhononGrid2D& grid, Index b, Index i, Index j,
 Sums square_integrals(const Patch& p, double W, bool want_re_g)
 {
     return integrate(p, W, want_re_g, nullptr);
+}
+
+Sums square_velocity(const Patch& p, double W)
+{
+    return integrate(p, W, false, nullptr, true);
 }
 
 void add_square_weights(const Patch& p, Index b, Index i, Index j,

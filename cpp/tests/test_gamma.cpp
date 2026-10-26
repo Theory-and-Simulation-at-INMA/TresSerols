@@ -106,3 +106,51 @@ TEST(GammaQuadrature, ClosedFaceContoursMatchEllipsoidCaps)
         EXPECT_NEAR(dos[k], exact_g, 3e-6 * exact_g);
     }
 }
+
+TEST(GammaQuadrature, VelocityOfSphericalSheets)
+{
+    // H = diag(mu1 |x|^2, mu2 |x|^2, q |x|^4) over [-1,1]^3, at energies
+    // whose spheres stay inside: the sheet mu |x|^2 meets W on the sphere r
+    // = sqrt(W / mu) with |grad W| = 2 mu r, the quartic one on r = (W /
+    // q)^(1/4) with |grad W| = 4 q r^3, so int |grad W|^2 delta = 4 pi r^2
+    // |grad W| and, by isotropy, each diagonal component is a third of it;
+    // the off-diagonal ones vanish, and g is the DOS path's.
+    constexpr int n = 5;
+    std::vector<double> coeffs(9 * n * n * n, 0.0);
+    auto at = [&](int b, int i, int j, int k) -> double& {
+        return coeffs[((b * n + i) * n + j) * n + k];
+    };
+    const double mu1 = 2.0, mu2 = 3.0, q = 5.0;
+    for (int b = 0; b < 2; ++b)
+        at(b, 2, 0, 0) = at(b, 0, 2, 0) = at(b, 0, 0, 2) =
+            b ? mu2 : mu1;
+    at(2, 4, 0, 0) = at(2, 0, 4, 0) = at(2, 0, 0, 4) = q;
+    at(2, 2, 2, 0) = at(2, 0, 2, 2) = at(2, 2, 0, 2) = 2.0 * q;
+    int signs[24];
+    for (int k = 0; k < 8; ++k)
+        for (int a = 0; a < 3; ++a)
+            signs[3 * k + a] = (k & (1 << a)) ? 1 : -1;
+    const double W[] = {0.3, 0.9, 1.5};
+    constexpr int nw = 3;
+    double tensor[6 * nw], dos[nw], volume[nw], reg[nw], g[nw];
+    scan_gamma_velocity({coeffs.data(), n - 1}, signs, 8, W, nw, 24, 1,
+                        tensor, dos);
+    scan_gamma_cubes({coeffs.data(), n - 1}, signs, 8, W, nw, 24, 1,
+                     volume, reg, g, nullptr, false);
+    const double pi = std::acos(-1.0);
+    for (int k = 0; k < nw; ++k) {
+        double trace = 0.0;
+        for (double mu : {mu1, mu2}) {
+            const double r = std::sqrt(W[k] / mu);
+            trace += 4.0 * pi * r * r * 2.0 * mu * r;
+        }
+        const double r = std::pow(W[k] / q, 0.25);
+        trace += 4.0 * pi * r * r * 4.0 * q * r * r * r;
+        for (int c = 0; c < 3; ++c)
+            EXPECT_NEAR(tensor[c * nw + k], trace / 3.0, 1e-6 * trace)
+                << "W " << W[k] << " component " << c;
+        for (int c = 3; c < 6; ++c)
+            EXPECT_NEAR(tensor[c * nw + k], 0.0, 1e-6 * trace);
+        EXPECT_NEAR(dos[k], g[k], 1e-12 * g[k]);
+    }
+}

@@ -367,7 +367,10 @@ suffixes `_1d` and `_2d` in C.
   quadrature points; its trace over three is the transport distribution
   $`\Xi(E)`$ of an isotropic crystal. Where bands cross, the patch smooths
   the kink of the sorted bands, which limits the convergence in that energy
-  window.
+  window. For phonons, `phonon_velocity_dos(grid, omega, lattice=A)` does
+  the same in $`\omega`$, with the velocity of each channel's own model
+  (touching pairs and the acoustic block at $`\Gamma`$ included), for
+  crystals, layers and wires.
 - **Three-phonon processes**: `three_phonon_weights(grid, q, sign, omega)`
   gives the delta-function weights of absorption and emission processes at
   the node `q`, with the cones of the acoustic branches integrated in their
@@ -479,7 +482,8 @@ src/tres_serols/
     spectra.py          band_dos, band_greens, band_delta_weights,
                         band_velocity_dos, band_patches: the per-band engine
     phonons.py          phonon_dos, phonon_greens, phonon_pdos,
-                        phonon_greens_matrix, phonon_delta_weights: the phonon driver
+                        phonon_greens_matrix, phonon_delta_weights,
+                        phonon_velocity_dos: the phonon driver
     three_phonon.py     three_phonon_weights, ThreePhononIntegrator
     subperiodic.py      zone_section, line_through_zone, reduced_gradients,
                         layer_mirror, ...: layers, wires and sections

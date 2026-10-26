@@ -89,4 +89,17 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
                         GammaScanStats* stats = nullptr,
                         bool want_re_g = true, bool far_rule = true);
 
+// The model's velocity-weighted DOS over the same cubes, from the same rays
+// and radial panels as scan_gamma_cubes' g: per energy w,
+//   tensor[q * n_W + w] = int (dW/dx_a)(dW/dx_b) delta(W - W_s)
+// summed over the three sheets (the model's coordinates and volume, as
+// scan_gamma_cubes), q = 0..5 for (a, b) = (0,0), (1,1), (2,2), (1,2), (0,2),
+// (0,1), and dos_out[w] = int delta(W - W_s) (scan_gamma_cubes' g). At a
+// root of P on a ray, the sheet's gradient is v^H (grad H) v for its
+// eigenvector v (Hellmann-Feynman). W = 0 contributes nothing.
+void scan_gamma_velocity(const GammaModel& model, const int* cube_signs,
+                         int n_cubes, const double* W_query, int n_W,
+                         int n_panels, int num_threads,
+                         double* tensor_out, double* dos_out);
+
 } // namespace tres_serols

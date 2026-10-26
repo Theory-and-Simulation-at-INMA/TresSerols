@@ -1626,7 +1626,8 @@ enum class PhononPath
     greens,
     pdos,
     greens_matrix,
-    delta_weights
+    delta_weights,
+    velocity_dos
 };
 
 // ThreePhononWeights -> dict: start, second, third, node (flat), value,
@@ -1853,11 +1854,15 @@ py::dict py_phonon_path(
     std::optional<PhononPdos> pdos;
     std::optional<PhononGreensMatrix> gm;
     std::optional<PhononDeltaWeights> dw;
+    std::optional<PhononVelocityDos> vd;
     {
         py::gil_scoped_release release;
         switch (path) {
             case PhononPath::dos:
                 dos = phonon_dos(grid, points, o);
+                break;
+            case PhononPath::velocity_dos:
+                vd = phonon_velocity_dos(grid, points, o);
                 break;
             case PhononPath::greens:
                 gr = phonon_greens(grid, points, o);
@@ -1890,6 +1895,20 @@ py::dict py_phonon_path(
             out["dos"] = rows_array(dos->dos);
             run = &*dos;
             break;
+        case PhononPath::velocity_dos: {
+            // (n_channels, 6, n): the components (00, 11, 22, 12, 02, 01)
+            const Index n_ch = vd->dos.rows(), n_e = vd->dos.cols();
+            DArray t({n_ch, Index(6), n_e});
+            auto m = t.mutable_unchecked<3>();
+            for (Index c = 0; c < n_ch; ++c)
+                for (int q = 0; q < 6; ++q)
+                    for (Index e = 0; e < n_e; ++e)
+                        m(c, q, e) = vd->tensor[q](c, e);
+            out["tensor"] = t;
+            out["dos"] = rows_array(vd->dos);
+            run = &*vd;
+            break;
+        }
         case PhononPath::greens:
             out["re_g"] = rows_array(gr->re_g);
             out["im_g"] = rows_array(gr->im_g);
@@ -2107,6 +2126,7 @@ py::dict low_dim_path(const Grid& grid, const CArray& points,
     std::optional<decltype(phonon_greens_matrix(grid, p, supercell, o))>
         gm;
     std::optional<decltype(phonon_delta_weights(grid, p, o))> dw;
+    std::optional<decltype(phonon_velocity_dos(grid, p, o))> vd;
     {
         py::gil_scoped_release release;
         switch (path) {
@@ -2125,9 +2145,27 @@ py::dict low_dim_path(const Grid& grid, const CArray& points,
             case PhononPath::delta_weights:
                 dw = phonon_delta_weights(grid, p, o);
                 break;
+            case PhononPath::velocity_dos:
+                vd = phonon_velocity_dos(grid, p, o);
+                break;
         }
     }
     switch (path) {
+        case PhononPath::velocity_dos: {
+            // (n_channels, n_components, n)
+            const Index n_ch = vd->dos.rows(), n_e = vd->dos.cols(),
+                        n_c = Index(vd->tensor.size());
+            DArray t({n_ch, n_c, n_e});
+            auto m = t.mutable_unchecked<3>();
+            for (Index c = 0; c < n_ch; ++c)
+                for (Index q = 0; q < n_c; ++q)
+                    for (Index e = 0; e < n_e; ++e)
+                        m(c, q, e) = vd->tensor[q](c, e);
+            out["tensor"] = t;
+            out["dos"] = bands(vd->dos);
+            finish(*vd);
+            break;
+        }
         case PhononPath::dos:
             out["N"] = bands(dos->N);
             out["dos"] = bands(dos->dos);
@@ -2662,11 +2700,19 @@ lattice shifts of each, and the representation on eigenvectors. Build with
          "The delta-function weights path (points: W): as "
          "phonon_greens_matrix for one cell, plus the sparse node "
          "weights "
-         "start (n + 1), node (flat), row, col and value (nnz)."}};
-    const char* names[] = {"phonon_dos", "phonon_greens", "phonon_pdos",
-                           "phonon_greens_matrix",
-                           "phonon_delta_weights"};
-    for (int k = 0; k < 5; ++k) {
+         "start (n + 1), node (flat), row, col and value (nnz)."},
+        {PhononPath::velocity_dos, "The velocity-weighted DOS path "
+                                   "(points: omega): as phonon_dos, "
+                                   "with tensor (n_channels, 6, n) "
+                                   "(reduced coordinates, components "
+                                   "00, 11, 22, 12, 02, 01) and dos "
+                                   "(n_channels, n) instead of N and "
+                                   "dos."}};
+    const char* names[] = {
+        "phonon_dos",           "phonon_greens",
+        "phonon_pdos",          "phonon_greens_matrix",
+        "phonon_delta_weights", "phonon_velocity_dos"};
+    for (int k = 0; k < 6; ++k) {
         const PhononPath path = paths[k].first;
         m.def(
             names[k],
@@ -2716,7 +2762,8 @@ lattice shifts of each, and the representation on eigenvectors. Build with
         {PhononPath::greens, "greens"},
         {PhononPath::pdos, "pdos"},
         {PhononPath::greens_matrix, "greens_matrix"},
-        {PhononPath::delta_weights, "delta_weights"}};
+        {PhononPath::delta_weights, "delta_weights"},
+        {PhononPath::velocity_dos, "velocity_dos"}};
     for (const auto& [path, name] : low_dim_paths) {
         m.def(
             fmt::format("phonon_{}_1d", name).c_str(),

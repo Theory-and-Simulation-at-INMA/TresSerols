@@ -139,6 +139,40 @@ transition rates from a state to each mode of the grid in elastic
 scattering. They are nonzero only at the corners of the cubes that the
 isosurface crosses.
 
+## Velocity-weighted DOS
+
+For thermal transport,
+{py:func}`~tres_serols.phonon_velocity_dos` integrates the group velocities
+against the delta function: per channel, the symmetric tensor
+$M_{ab}(\omega) = \sum_\lambda \int v_a v_b\,
+\delta(\omega - \omega_\lambda)\,d^3u$, whose trace over three, with the
+modes' heat capacity and lifetime, gives the conductivity of an isotropic
+crystal in the relaxation-time approximation:
+
+```python
+from tres_serols import phonon_velocity_dos
+
+lattice = ...   # direct lattice vectors as rows
+v = phonon_velocity_dos(grid, omega, lattice=lattice,
+                        gamma_acoustic_radius=2)
+v.tensor        # (n_channels, 3, 3, n_omega): grad_k omega (k = 2 pi q)
+v.trace.total   # three times the transport distribution
+v.dos.total     # g(omega), as phonon_dos's
+```
+
+The velocity at each quadrature point of $\delta(\omega - \omega_\lambda)$
+(those of `phonon_dos`'s $g$) comes from the channel's own model: a band's
+patch, or the eigenvalue's gradient of a touching pair's or the acoustic
+block's $H$ (Hellmann-Feynman), or of the $\Gamma$ model, so that touching
+bands keep their joint treatment. Internally the tensor is integrated in
+$W = \omega^2$ and converted, $M(\omega) = M^W(\omega^2)/2|\omega|$; it
+vanishes at $\omega = 0$. Without `lattice` it is in reduced coordinates.
+Layers and wires work the same way (see {doc}`low_dimensional`). Where the
+plan assigns cubes to a pair
+asymmetrically, the tensor shows the pair treatment's own accuracy (about
+1 % in a window of CsCl's optical branches, which $g$ cannot show as an
+anisotropy).
+
 ## Three-phonon processes
 
 For an incoming phonon at the node $\mathbf q$ and a sign $s = \pm 1$,

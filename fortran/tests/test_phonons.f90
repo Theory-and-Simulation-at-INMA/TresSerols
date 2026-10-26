@@ -35,6 +35,7 @@ program test_phonons
     type(crystal_symmetry_t) :: symmetry
     type(c_ptr) :: c_symmetry, h
     type(phonon_dos_result_t) :: d, d2
+    type(phonon_velocity_dos_result_t) :: vd
     type(phonon_greens_result_t) :: g
     type(phonon_pdos_result_t) :: pd
     type(phonon_greens_matrix_result_t) :: gm
@@ -138,6 +139,20 @@ program test_phonons
         call check(maxval(abs(sum(pd%pdos, dim=2) - dos_tot)) &
                    < 1e-3_c_double * maxval(dos_tot), "sum of the pdos")
     end associate
+    ! the velocity-weighted DOS: the DOS path's channels and g, and a
+    ! symmetric tensor with a nonnegative diagonal
+    call phonon_velocity_dos(values, gradients, omega, vd, eigenvectors=u, &
+                             velocities=v, options=projected, &
+                             symmetry=symmetry)
+    call check(size(vd%channels) == size(d2%channels) .and. &
+               all(shape(vd%tensor) == [3, 3, n_w, size(vd%channels)]), &
+               "velocity DOS shapes")
+    call check(maxval(abs(vd%dos - d2%dos)) &
+               < 1e-12_c_double * maxval(abs(d2%dos)), "velocity DOS g")
+    call check(all(vd%tensor == reshape(vd%tensor, shape(vd%tensor), &
+                                        order=[2, 1, 3, 4])) .and. &
+               all(vd%tensor(1, 1, :, :) >= 0) .and. &
+               all(vd%tensor(3, 3, :, :) >= 0), "velocity DOS tensor")
     do p = 1, n_m
         call check(maxval(abs(gm%gamma_pv(:, :, p) - &
                               conjg(transpose(gm%gamma_pv(:, :, p))))) &

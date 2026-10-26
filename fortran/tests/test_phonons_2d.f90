@@ -14,6 +14,7 @@ program test_phonons_2d
     type(phonon_options_t) :: options
     type(phonon_dos_result_t) :: d
     type(phonon_greens_result_t) :: g
+    type(phonon_velocity_dos_result_t) :: v
     integer :: i, j
 
     pi = acos(-1.0_c_double)
@@ -48,6 +49,13 @@ program test_phonons_2d
     ! the flexural branch's exact N at omega = 0.1: s < sqrt(W / 0.3)
     call check(abs(d%n(1, 1) - n_below(sqrt(omega(1)**2 / 0.3_c_double))) &
                < 1e-3_c_double * d%n(1, 1), "flexural N at small W")
+    ! the velocity-weighted DOS: g from the same points, a symmetric (2, 2)
+    ! tensor
+    call phonon_velocity_dos(values, gradients, omega, v, options=options)
+    call check(all(shape(v%tensor) == [2, 2, 3, n_bands]) .and. &
+               maxval(abs(v%dos - d%dos)) < 1e-12_c_double * maxval(d%dos) &
+               .and. all(v%tensor(1, 2, :, :) == v%tensor(2, 1, :, :)) .and. &
+               all(v%tensor(1, 1, :, :) >= 0), "velocity DOS")
     ! band 1 marked flexural: no q**2 term, the same N
     options%flexural_bands = [1]
     call phonon_dos(values, gradients, omega, d, options=options)

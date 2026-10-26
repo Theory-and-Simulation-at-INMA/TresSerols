@@ -73,6 +73,11 @@ blocks, for diagnostics and for custom workflows.
 
 .. autofunction:: phonon_delta_weights
 
+.. autofunction:: phonon_velocity_dos
+
+.. autoclass:: PhononVelocityDos
+   :members:
+
 .. autoclass:: PhononDeltaWeights
    :members:
 

@@ -5,6 +5,7 @@
 #include "phase_line.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -524,6 +525,73 @@ struct PairCornerSink
     }
 };
 
+// The velocity-weighted DOS: at each real root t of P on a line, the
+// point x (t along the leaf's axis, (u, wv) across), its weight node_w span
+// |P_W| / |P'| (as the DOS), and the sheet's gradient there. Far lines have
+// no root.
+struct PairVelocitySink
+{
+    const PairPatch& patch;
+    int axis, outer, inner;
+    double a_lo;
+    std::size_t n_e;
+    std::vector<double>& tensor;
+    std::vector<double>& dos;
+
+    void skip(std::size_t, bool, double)
+    {
+    }
+
+    bool far(std::size_t, FarLine& f, double W, double, double, double,
+             double)
+    {
+        int rule;
+        return f.applies(W, false, rule);
+    }
+
+    void line(std::size_t w, const LineData& L, double W, double span,
+              double node_w, RootCache6& cache, double u, double wv)
+    {
+        static constexpr int A_[6] = {0, 1, 2, 1, 0, 0};
+        static constexpr int B_[6] = {0, 1, 2, 2, 2, 1};
+        double P[7];
+        pair_polynomial(L, W, P);
+        const int n = roots_of<6>(P, cache);
+        for (int i = 0; i < n; ++i) {
+            const C z = cache.z[i];
+            if (!(is_real(z) && z.real() >= -INTERVAL_EPS &&
+                  z.real() <= 1.0 + INTERVAL_EPS))
+                continue;
+            const double t = std::clamp(z.real(), 0.0, 1.0);
+            double dPt = 0.0;
+            for (int k = 6; k >= 1; --k)
+                dPt = dPt * t + k * P[k];
+            const double pw = 2.0 * W - eval_real(L.s, 3, t);
+            if (!(std::abs(dPt) > 1e-300) || pw == 0.0)
+                continue;
+            const double weight =
+                node_w * span * std::abs(pw) / std::abs(dPt);
+            std::array<double, 3> x;
+            x[axis] = a_lo + span * t;
+            x[outer] = u;
+            x[inner] = wv;
+            std::array<double, 3> g = patch_gradient(patch.S, x);
+            for (int c = 0; c < 3; ++c) {
+                double vc;
+                const std::array<double, 3> gv =
+                    patch_gradient(patch.V[c], x, &vc);
+                for (int a = 0; a < 3; ++a)
+                    g[a] += vc * gv[a] / pw;
+            }
+            for (int a = 0; a < 3; ++a)
+                g[a] *= 0.5;
+            for (int q = 0; q < 6; ++q)
+                tensor[q * n_e + w] += weight * g[A_[q]] * g[B_[q]];
+            dos[w] += weight;
+        }
+    }
+};
+
 template<class Sink>
 void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
                        const std::vector<double>& W_query, Sink& sink,
@@ -978,6 +1046,55 @@ void scan_pair_patches(const std::vector<PairPatch>& patches,
                 s.n_leaf_energies_without_breakpoints;
         }
     }
+}
+
+void scan_pair_velocity(const std::vector<PairPatch>& patches,
+                        const double* W_query_ptr, int n_W,
+                        int max_depth, int num_threads,
+                        double* tensor_out, double* dos_out)
+{
+    const std::size_t nw = static_cast<std::size_t>(n_W);
+    const std::vector<double> W_query(W_query_ptr, W_query_ptr + n_W);
+    std::vector<double> tensor(6 * nw, 0.0), dos(nw, 0.0);
+#ifdef _OPENMP
+    const int nthreads =
+        num_threads > 0 ? num_threads : omp_get_max_threads();
+#pragma omp parallel num_threads(nthreads)
+#else
+    (void)num_threads;
+#endif
+    {
+        std::vector<double> t_tensor(6 * nw, 0.0), t_dos(nw, 0.0);
+#ifdef _OPENMP
+#pragma omp for schedule(dynamic)
+#endif
+        for (long long p = 0;
+             p < static_cast<long long>(patches.size()); ++p) {
+            const PairPatch& patch =
+                patches[static_cast<std::size_t>(p)];
+            for (const PairLeaf& leaf :
+                 build_pair_leaf_decomposition(patch, max_depth)) {
+                int outer, inner;
+                other_axes(leaf.axis, outer, inner);
+                PairVelocitySink sink{
+                    patch, leaf.axis, outer, inner, leaf.lo[leaf.axis],
+                    nw,    t_tensor,  t_dos};
+                leaf_contribution(patch, leaf, W_query, sink, nullptr,
+                                  false, true);
+            }
+        }
+#ifdef _OPENMP
+#pragma omp critical
+#endif
+        {
+            for (std::size_t k = 0; k < tensor.size(); ++k)
+                tensor[k] += t_tensor[k];
+            for (std::size_t k = 0; k < nw; ++k)
+                dos[k] += t_dos[k];
+        }
+    }
+    std::copy(tensor.begin(), tensor.end(), tensor_out);
+    std::copy(dos.begin(), dos.end(), dos_out);
 }
 
 } // namespace tres_serols

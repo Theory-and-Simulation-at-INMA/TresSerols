@@ -13,6 +13,7 @@ program test_phonons_1d
     type(phonon_options_t) :: options
     type(phonon_dos_result_t) :: d
     type(phonon_greens_result_t) :: g
+    type(phonon_velocity_dos_result_t) :: v
     integer :: i
 
     pi = acos(-1.0_c_double)
@@ -37,6 +38,11 @@ program test_phonons_1d
     ! g(omega) = 2 omega g_W(omega^2), Im G = -pi g_W
     call check(maxval(abs(-g%im_g(:, 1) / pi * 2 * omega - d%dos(:, 1))) &
                < 1e-10_c_double * (1 + maxval(d%dos(:, 1))), "Im G = -pi g")
+    ! the velocity-weighted DOS: g from the same points, a (1, 1) tensor
+    call phonon_velocity_dos(values, gradients, omega, v, options=options)
+    call check(all(shape(v%tensor) == [1, 1, 4, n_bands]) .and. &
+               maxval(abs(v%dos - d%dos)) < 1e-12_c_double * maxval(d%dos) &
+               .and. all(v%tensor >= 0), "velocity DOS")
     ! the flexural branch's exact N at W = 1e-4: acos(1 - sqrt(2 W)) / pi
     call phonon_dos(values, gradients, [1e-2_c_double], d, options=options)
     call check(abs(d%n(1, 1) - acos(1 - sqrt(2e-4_c_double)) / pi) &

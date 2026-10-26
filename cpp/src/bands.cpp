@@ -3,6 +3,7 @@
 #include "band_integrals.hpp"
 #include "band_patches.hpp"
 #include "bernstein_bridge.hpp"
+#include "line_tools.hpp"
 #include "quadrature.hpp"
 #include "tres_serols/errors.hpp"
 
@@ -497,48 +498,6 @@ BandDeltaWeights band_delta_weights(
     return out;
 }
 
-namespace
-{
-
-// The gradient of the tricubic sum_{ijk} c[16 i + 4 j + k] x^i y^j z^k at x
-// (cube-local coordinates).
-std::array<double, 3> patch_gradient(const double c[64],
-                                     const std::array<double, 3>& x)
-{
-    double p[3][4], d[3][4];
-    for (int a = 0; a < 3; ++a) {
-        p[a][0] = 1.0;
-        d[a][0] = 0.0;
-        for (int m = 1; m < 4; ++m) {
-            p[a][m] = p[a][m - 1] * x[a];
-            d[a][m] = m * p[a][m - 1];
-        }
-    }
-    // contract z, then y, then x: (P, dP/dz) per (i, j), then (P, dP/dy,
-    // dP/dz) per i
-    std::array<double, 3> g{0.0, 0.0, 0.0};
-    for (int i = 0; i < 4; ++i) {
-        double s = 0.0, sy = 0.0, sz = 0.0;
-        for (int j = 0; j < 4; ++j) {
-            const double* cij = c + 16 * i + 4 * j;
-            double v = 0.0, vz = 0.0;
-            for (int k = 0; k < 4; ++k) {
-                v += cij[k] * p[2][k];
-                vz += cij[k] * d[2][k];
-            }
-            s += v * p[1][j];
-            sy += v * d[1][j];
-            sz += vz * p[1][j];
-        }
-        g[0] += s * d[0][i];
-        g[1] += sy * p[0][i];
-        g[2] += sz * p[0][i];
-    }
-    return g;
-}
-
-} // namespace
-
 BandVelocityDos band_velocity_dos(
     const BandGrid& bands,
     const Eigen::Ref<const Eigen::VectorXd>& energies,
@@ -597,7 +556,7 @@ BandVelocityDos band_velocity_dos(
                 [&](std::size_t w, const std::array<double, 3>& x,
                     double weight) {
                     const std::array<double, 3> gx =
-                        patch_gradient(c.data(), x);
+                        line::patch_gradient(c.data(), x);
                     const double gu[3] = {
                         n_a[0] * gx[0], n_a[1] * gx[1], n_a[2] * gx[2]};
                     for (int q = 0; q < 6; ++q)

@@ -114,6 +114,83 @@ only at
 the nodes, as it is for every quantity that comes from a phonon
 calculation.
 
+\section{The velocity-weighted density of states}
+\label{sec:phonon-velocity-dos}
+
+The group velocity is such a quantity: every local model of the engine
+determines it wherever it is evaluated. The tensor
+\begin{equation}
+  M_{ab}(\omega) = \sum_\lambda \int
+    \diffp{\omega_\lambda}{u_a}\diffp{\omega_\lambda}{u_b}\,
+    \delta\pqty*{\omega - \omega_\lambda(\vb u)}\,\dvol{u}
+  \label{eq:phonon-velocity-dos}
+\end{equation}
+gives, with the heat capacity and the lifetime of the modes, the thermal
+conductivity in the relaxation-time approximation; its trace over three is
+the phonon transport distribution of an isotropic crystal. With $W =
+\omega^2$, $\partial\omega/\partial u_a = (\partial W/\partial u_a)/2\omega$
+and $\delta(\omega - \omega_\lambda) = 2\omega\,\delta(W - W_\lambda)$, so
+that
+\begin{equation}
+  M_{ab}(\omega) = \frac{M^W_{ab}(\omega^2)}{2\abs{\omega}}, \qquad
+  M^W_{ab}(W) = \sum_\lambda \int
+    \diffp{W_\lambda}{u_a}\diffp{W_\lambda}{u_b}\,
+    \delta(W - W_\lambda)\,\dvol{u},
+  \label{eq:phonon-velocity-w}
+\end{equation}
+and every channel integrates $\nabla W\otimes\nabla W$ against the delta
+function of $W$, at the quadrature points of its own $g$, with the same
+weights. Each point takes the gradient of the channel's own model there:
+\begin{itemize}
+  \item a single band: the gradient of its tricubic patch, as for any band
+    structure (\cref{sec:electrons});
+  \item a touching pair (\cref{ch:pairs}): with $H = (S/2)\,\one +
+    (1/2)\,\vb v\cdot\boldsymbol\sigma$, the sheets $W_\pm = (S \pm
+    \abs{\vb v})/2$, and since $2W - S = \pm\abs{\vb v}$ picks the sheet,
+    \begin{equation}
+      \nabla W = \frac12\pqty*{\nabla S + \frac{\sum_j v_j \nabla v_j}{2W - S}},
+      \label{eq:pair-velocity}
+    \end{equation}
+    from the patches of $S$ and $\vb v$;
+  \item the acoustic block, by patches or by the model of \cref{ch:gamma}:
+    $\nabla W = u^\dagger(\nabla H)u$ for the eigenvector $u$ of $H$ at
+    the point, whose eigenvalue is $W$ (\cref{thm:hellmann-feynman}). The
+    model's points are the roots along its rays, including the splits at
+    cut curves and fold curves of \cref{ch:gamma}.
+\end{itemize}
+The library returns $M$ in reduced coordinates; with the direct lattice
+vectors as the rows of $A$ the Cartesian tensor in $\nabla_{\vb k}\omega$
+is $A^\up{T} M A/(2\cpi)^2$, as for electrons.
+
+Each part was checked separately: a pair of linear sheets and one of curved
+sheets against the per-band engine on the same polynomials, a diagonal
+block likewise, and the model on spherical sheets, $\mu\abs{\vb x}^2$ and
+$q\abs{\vb x}^4$, against the closed form $\tr M^W = 4\cpi r^2
+\abs{\nabla W}$. For the whole crystal, the integral of the trace over
+$\omega$ is the zone average of $\sum_\lambda\abs{\partial\omega_\lambda/
+\partial\vb u}^2$; on the CsCl spring crystal of \cref{ch:reference-data},
+against that average from the exact bands on $40^3$ nodes, the integral
+from $8^3$, $12^3$ and $16^3$ grids is low by $1.0\times10^{-2}$,
+$3.3\times10^{-3}$ and $5\times10^{-5}$, with its touching pairs. The
+crystal is cubic, so $M$ must be isotropic: the single bands are, to a few
+$10^{-3}$, but the pair of optical branches $3$ and $4$ gives an
+anisotropy of $2\%$ between $\omega = 2.13$ and $2.43$ on every grid. The
+pair's $g$ differs from that of the sorted bands there by a similar amount,
+$1\%$ on a $24^3$ grid; the cubes are assigned to the pair numerically, not
+symmetrically, and the tensor exposes the differences of the two
+treatments, which $g$ hides.
+
+In two and one dimensions the same holds with the treatments of
+\cref{ch:two-dimensional,ch:one-dimensional}: the squares' patches and the
+pairs' blocks as above; along the rays of a band's model at $\GP$, the
+gradient of its polynomial; and for the acoustic bands' joint model, from
+$\det(W - H) = 0$, $\nabla W = -\nabla_{\vb x}P/P_W$, with $P$'s
+coefficients (the invariants of $H$, or the fitted ones) differentiated
+exactly. On the layer and the wire of the tests (flexural, in-plane and
+optical branches, modelled at $\GP$) the sum rule holds to $3\times10^{-5}$,
+on a touching pair to $5\times10^{-5}$, and the chain $W = 4\sin^2(\cpi u)$
+reproduces $M = 4\cpi\sqrt{1 - \omega^2/4}$ to $10^{-4}$ on $32$ nodes.
+
 \begin{incode}
   \code{band\_delta\_weights} (any band structure, three or two dimensions)
   and \code{phonon\_delta\_weights} (with the pairs and the acoustic block,
@@ -121,5 +198,12 @@ calculation.
   \file{src/tres\_serols/phonons.py}; the corner weights come from
   \code{cube\_scan\_corners}, and the internal quadrature points from
   \code{cube\_scan\_points}, in \file{cpp/src/quadrature.cpp}. The weights
-  are returned sparsely, energy by energy.
+  are returned sparsely, energy by energy. The velocity-weighted density of
+  states: \code{phonon\_velocity\_dos} in \file{cpp/src/phonons.cpp}, with
+  \code{scan\_pair\_velocity}, \code{scan\_block3\_velocity} and
+  \code{scan\_gamma\_velocity} (\file{cpp/src/pair\_quadrature.cpp},
+  \file{block3\_quadrature.cpp}, \file{gamma\_quadrature.cpp}), and in
+  \file{phonons\_2d.cpp}, \file{acoustic\_2d.cpp}, \file{pairs\_2d.cpp}
+  and \file{phonons\_1d.cpp}; the Python function of the same name
+  converts to Cartesian coordinates.
 \end{incode}

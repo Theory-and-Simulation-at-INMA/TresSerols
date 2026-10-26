@@ -185,6 +185,42 @@ struct PhononGreens : PhononRun
     }
 };
 
+/// The velocity-weighted DOS, in \f$\omega\f$: per channel and component
+/// (as BandVelocityDos: \f$(M_{00}, M_{11}, M_{22}, M_{12}, M_{02},
+/// M_{01})\f$, each (n_channels, n_omega)), in reduced coordinates,
+/// \f[
+///   M_{ab}(\omega) = \sum_{\lambda} \int
+///   \frac{\partial \omega_\lambda}{\partial u_a}
+///   \frac{\partial \omega_\lambda}{\partial u_b} \,
+///   \delta(\omega - \omega_\lambda(\mathbf u)) \, d^3u
+///   = \frac{M^W_{ab}(\omega^2)}{2 \lvert\omega\rvert},
+/// \f]
+/// over the channel's modes, with \f$M^W\f$ the same integral of
+/// \f$\nabla_{\mathbf u} W\f$ against \f$\delta(W - W_\lambda)\f$; and
+/// \f$g(\omega)\f$ from the same quadrature points, as PhononDos'. The
+/// velocity at each point is the gradient of the local model of the
+/// channel: the band's patch, or the eigenvalue's of the pair's or the
+/// acoustic block's (Hellmann-Feynman), or the \f$\Gamma\f$ model's. With
+/// the direct lattice vectors as the rows of \f$A\f$ and \f$\mathbf k = 2
+/// \pi \mathbf q\f$, the Cartesian tensor in \f$\nabla_{\mathbf k} \omega\f$
+/// is \f$A^T M A / (2\pi)^2\f$. Zero at \f$\omega = 0\f$.
+struct PhononVelocityDos : PhononRun
+{
+    Eigen::VectorXd omega;
+    std::vector<BandArray> tensor;
+    BandArray dos;
+
+    /// component c summed over the channels
+    Eigen::VectorXd total(std::size_t c) const
+    {
+        return tensor.at(c).colwise().sum();
+    }
+    Eigen::VectorXd total_dos() const
+    {
+        return dos.colwise().sum();
+    }
+};
+
 /// The projected DOS path, in \f$\omega\f$: per mode \f$a\f$ (a row of the
 /// eigenvectors: atom-major Cartesian components of the mass-weighted
 /// displacements), (n_modes, n_omega),
@@ -258,7 +294,7 @@ struct PhononDeltaWeights : PhononGreensMatrix
     std::vector<std::complex<double>> value;
 };
 
-/// All five throw InvalidInput for inconsistent input or options, and
+/// All six throw InvalidInput for inconsistent input or options, and
 /// GammaIsolationError when the \f$\Gamma\f$ treatment's ground rules fail;
 /// the projected ones need the eigenvectors.
 PhononDos phonon_dos(const PhononGrid& grid,
@@ -267,6 +303,10 @@ PhononDos phonon_dos(const PhononGrid& grid,
 PhononGreens phonon_greens(const PhononGrid& grid,
                            const Eigen::Ref<const Eigen::VectorXd>& W,
                            const PhononOptions& options = {});
+PhononVelocityDos phonon_velocity_dos(
+    const PhononGrid& grid,
+    const Eigen::Ref<const Eigen::VectorXd>& omega,
+    const PhononOptions& options = {});
 PhononPdos phonon_pdos(const PhononGrid& grid,
                        const Eigen::Ref<const Eigen::VectorXd>& omega,
                        const PhononOptions& options = {});

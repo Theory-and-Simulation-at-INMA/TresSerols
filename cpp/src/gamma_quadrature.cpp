@@ -2447,4 +2447,162 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
         }
 }
 
+namespace
+{
+
+// The model's components and their gradients at the point y (model
+// coordinates).
+void model_value_gradient(const GammaModel& m, const double y[3],
+                          double value[BLOCK3_COMPONENTS],
+                          double grad[3][BLOCK3_COMPONENTS])
+{
+    const int n1 = m.degree + 1;
+    std::vector<double> p[3], d[3];
+    for (int a = 0; a < 3; ++a) {
+        p[a].assign(n1, 1.0);
+        d[a].assign(n1, 0.0);
+        for (int i = 1; i < n1; ++i) {
+            p[a][i] = p[a][i - 1] * y[a];
+            d[a][i] = i * p[a][i - 1];
+        }
+    }
+    for (int c = 0; c < BLOCK3_COMPONENTS; ++c) {
+        value[c] = 0.0;
+        for (int a = 0; a < 3; ++a)
+            grad[a][c] = 0.0;
+    }
+    for (int i = 0; i < n1; ++i)
+        for (int j = 0; i + j < n1; ++j)
+            for (int k = 0; i + j + k < n1; ++k) {
+                if (i + j + k < 2) // as model_on_line
+                    continue;
+                for (int c = 0; c < BLOCK3_COMPONENTS; ++c) {
+                    const double coef =
+                        m.coeffs[((static_cast<std::size_t>(c) * n1 +
+                                   i) *
+                                      n1 +
+                                  j) *
+                                     n1 +
+                                 k];
+                    if (coef == 0.0)
+                        continue;
+                    value[c] += coef * p[0][i] * p[1][j] * p[2][k];
+                    grad[0][c] += coef * d[0][i] * p[1][j] * p[2][k];
+                    grad[1][c] += coef * p[0][i] * d[1][j] * p[2][k];
+                    grad[2][c] += coef * p[0][i] * p[1][j] * d[2][k];
+                }
+            }
+}
+
+// One ray of the velocity scan at one energy: per radial panel, the real
+// roots of P with the DOS's weights (panel_contribution's g), and there the
+// sheet's gradient.
+void velocity_ray(const GammaModel& m, const Ray& ray, double W,
+                  const std::vector<double>& edges,
+                  std::vector<RootCache>& caches, double* tensor,
+                  double& dos)
+{
+    static constexpr int A_[6] = {0, 1, 2, 1, 0, 0};
+    static constexpr int B_[6] = {0, 1, 2, 2, 2, 1};
+    const double base[3] = {0.0, 0.0, 0.0};
+    const Invariants inv =
+        invariants(model_on_line(m, base, ray.dir.data()));
+    Poly P, PW, Q2;
+    characteristic(inv, W, P, PW, Q2);
+    for (std::size_t k = 0; k + 1 < edges.size(); ++k) {
+        const double a = edges[k], h = edges[k + 1] - a;
+        const Poly Pp = affine_substitute(P, a, h);
+        const int n = roots_of(Pp, caches[k]);
+        for (int i = 0; i < n; ++i) {
+            const C z = caches[k].z[i];
+            if (!(line::is_real(z) && z.real() >= -line::INTERVAL_EPS &&
+                  z.real() <= 1.0 + line::INTERVAL_EPS))
+                continue;
+            const double t = std::clamp(z.real(), 0.0, 1.0);
+            double dPt = 0.0;
+            for (int d = static_cast<int>(Pp.size()) - 1; d >= 1; --d)
+                dPt = dPt * t + d * Pp[d];
+            if (!(std::abs(dPt) > 1e-300))
+                continue;
+            const double rho = a + h * t;
+            const double weight = ray.weight * h * rho * rho *
+                                  std::abs(eval_real(PW, rho)) /
+                                  std::abs(dPt);
+            const double y[3] = {rho * ray.dir[0], rho * ray.dir[1],
+                                 rho * ray.dir[2]};
+            double value[BLOCK3_COMPONENTS], grad[3][BLOCK3_COMPONENTS];
+            model_value_gradient(m, y, value, grad);
+            std::array<double, BLOCK3_COMPONENTS> v0;
+            std::copy(value, value + BLOCK3_COMPONENTS, v0.begin());
+            const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3cd> eig(
+                block_matrix(v0));
+            int sheet = 0;
+            for (int b = 1; b < 3; ++b)
+                if (std::abs(eig.eigenvalues()[b] - W) <
+                    std::abs(eig.eigenvalues()[sheet] - W))
+                    sheet = b;
+            const Eigen::Vector3cd v = eig.eigenvectors().col(sheet);
+            double g[3];
+            for (int x = 0; x < 3; ++x) {
+                std::array<double, BLOCK3_COMPONENTS> gx;
+                std::copy(grad[x], grad[x] + BLOCK3_COMPONENTS,
+                          gx.begin());
+                g[x] =
+                    (v.adjoint() * block_matrix(gx) * v).real()(0, 0);
+            }
+            for (int q = 0; q < 6; ++q)
+                tensor[q] += weight * g[A_[q]] * g[B_[q]];
+            dos += weight;
+        }
+    }
+}
+
+} // namespace
+
+void scan_gamma_velocity(const GammaModel& model, const int* cube_signs,
+                         int n_cubes, const double* W_query, int n_W,
+                         int n_panels, int num_threads,
+                         double* tensor_out, double* dos_out)
+{
+    std::vector<double> edges{0.0};
+    for (int k = n_panels; k >= 0; --k)
+        edges.push_back(std::ldexp(1.0, -k));
+#ifdef _OPENMP
+    const int nthreads =
+        num_threads > 0 ? num_threads : omp_get_max_threads();
+#else
+    const int nthreads = 1;
+    (void)num_threads;
+#endif
+    const int n_pyr = 3 * n_cubes;
+    const auto turning = pyramid_turning(model, cube_signs, n_cubes);
+    const auto folds =
+        pyramid_folds(model, cube_signs, n_cubes, nthreads);
+    const std::size_t nw = static_cast<std::size_t>(n_W);
+    std::fill(tensor_out, tensor_out + 6 * nw, 0.0);
+    std::fill(dos_out, dos_out + nw, 0.0);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(nthreads)
+#endif
+    for (int w = 0; w < n_W; ++w) {
+        if (W_query[w] == 0.0)
+            continue;
+        std::vector<RootCache> caches(edges.size());
+        GammaScanStats st;
+        double t[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, dos = 0.0;
+        for (int p = 0; p < n_pyr; ++p) {
+            std::vector<Ray> rays;
+            pyramid_rays(model, cube_signs + 3 * (p / 3), p % 3,
+                         turning[p], folds[p].get(), W_query[w], st,
+                         false, rays);
+            for (const Ray& r : rays)
+                velocity_ray(model, r, W_query[w], edges, caches, t,
+                             dos);
+        }
+        for (int q = 0; q < 6; ++q)
+            tensor_out[q * nw + w] = t[q];
+        dos_out[w] = dos;
+    }
+}
+
 } // namespace tres_serols

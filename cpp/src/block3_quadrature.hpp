@@ -114,4 +114,13 @@ void scan_block3_patches(const std::vector<Block3Patch>& patches,
                          Block3ScanStats* stats, bool want_re_g = true,
                          bool far_rule = true);
 
+// The block's velocity-weighted DOS over a list of patches, as
+// scan_pair_velocity: tensor[q * n_W + w] (six components) and dos_out[w],
+// summed over the three sheets. At a root of P on a line, the sheet's
+// gradient is v^H (grad H) v for its eigenvector v (Hellmann-Feynman).
+void scan_block3_velocity(const std::vector<Block3Patch>& patches,
+                          const double* W_query, int n_W, int max_depth,
+                          int num_threads, double* tensor_out,
+                          double* dos_out);
+
 } // namespace tres_serols

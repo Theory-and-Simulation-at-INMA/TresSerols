@@ -13,7 +13,9 @@
 #include <fmt/ranges.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <map>
 #include <utility>
 
 namespace tres_serols
@@ -581,6 +583,141 @@ PhononGreens phonon_greens(const PhononGrid& grid,
     PhononIntegrals r = phonon_integrals(grid, W, options, true);
     return PhononGreens{std::move(static_cast<PhononRun&>(r)), W,
                         std::move(r.re_g), -M_PI * r.dos};
+}
+
+PhononVelocityDos phonon_velocity_dos(
+    const PhononGrid& grid,
+    const Eigen::Ref<const Eigen::VectorXd>& omega,
+    const PhononOptions& options)
+{
+    // W = omega^2 (-omega^2 for imaginary modes), as phonon_dos
+    const Eigen::VectorXd W = omega.cwiseProduct(omega.cwiseAbs());
+    detail::PhononSetup setup = detail::phonon_setup(grid, options);
+    const GridShape& shape = grid.bands.shape();
+    const Index n_bands = grid.bands.n_bands();
+    const Index n_cubes = shape.n_cubes();
+    const Index n_e = W.size();
+    const double scale = shape.cube_volume() * options.volume_prefactor;
+    const ChannelPlan& plan = setup.run.plan;
+    // the scans' gradients are along the grid's index axes (a cube is one
+    // step): d/du_a = N_a d/dx_a
+    static constexpr int A_[6] = {0, 1, 2, 1, 0, 0};
+    static constexpr int B_[6] = {0, 1, 2, 2, 2, 1};
+    double reduced[6];
+    for (int q = 0; q < 6; ++q)
+        reduced[q] = double(shape[A_[q]]) * double(shape[B_[q]]);
+
+    struct Result
+    {
+        std::array<Eigen::VectorXd, 6> t;
+        Eigen::VectorXd dos;
+    };
+    std::map<Channel, Result> per_channel;
+    {
+        const BandCubeMask single = BandCubeMask::row_major(
+            plan.single_cubes.data(),
+            {n_bands, shape[0], shape[1], shape[2]});
+        SpectraOptions so;
+        so.max_depth = options.max_depth;
+        so.volume_prefactor = options.volume_prefactor;
+        so.num_threads = options.num_threads;
+        // already in reduced coordinates and scaled
+        const BandVelocityDos v =
+            band_velocity_dos(*setup.bands, W, so, &single);
+        for (Index b = 0; b < n_bands; ++b) {
+            Result r;
+            for (int q = 0; q < 6; ++q)
+                r.t[q] = v.tensor[q].row(b).transpose();
+            r.dos = v.dos.row(b).transpose();
+            per_channel[{b}] = std::move(r);
+        }
+    }
+    // a scan's (6, n_e) and (n_e) in index units and cube volume
+    auto from_scan = [&](const std::vector<double>& t,
+                         const std::vector<double>& dos,
+                         double factor) {
+        Result r;
+        for (int q = 0; q < 6; ++q)
+            r.t[q] = factor * reduced[q] *
+                     Eigen::Map<const Eigen::VectorXd>(
+                         t.data() + q * n_e, n_e);
+        r.dos =
+            factor * Eigen::Map<const Eigen::VectorXd>(dos.data(), n_e);
+        return r;
+    };
+    for (const auto& [pair, pp] : setup.pair_patches) {
+        const GridMask& mask = plan.pair_cubes.at(pair);
+        std::vector<PairPatch> patches;
+        for (Index p = 0; p < n_cubes; ++p)
+            if (mask[p])
+                patches.push_back(
+                    {pp.S[p].data(),
+                     {pp.v[p][0].data(), pp.v[p][1].data(),
+                      pp.v[p][2].data()}});
+        std::vector<double> t(6 * n_e), dos(n_e);
+        scan_pair_velocity(patches, W.data(), static_cast<int>(n_e),
+                           options.pair_max_depth, options.num_threads,
+                           t.data(), dos.data());
+        per_channel[{pair[0], pair[1]}] = from_scan(t, dos, scale);
+    }
+    if (setup.gamma_node) {
+        const gamma::ModelVelocity m = gamma::integrate_model_velocity(
+            *setup.model, shape, W, options.volume_prefactor,
+            gamma::BOX, 24, options.num_threads);
+        Result r;
+        for (int q = 0; q < 6; ++q)
+            r.t[q] = reduced[q] * m.tensor[q];
+        r.dos = m.dos;
+        std::vector<Block3Patch> patches;
+        for (std::size_t c = 0; c < setup.acoustic_list.size(); ++c) {
+            const auto& q = setup.acoustic_list[c];
+            if (!(*plan.acoustic_cubes)[shape.flat(q[0], q[1], q[2])])
+                continue;
+            Block3Patch patch;
+            for (int k = 0; k < BLOCK3_COMPONENTS; ++k)
+                patch.H[k] = setup.acoustic.coeffs[c][k].data();
+            patches.push_back(patch);
+        }
+        if (!patches.empty()) {
+            std::vector<double> t(6 * n_e), dos(n_e);
+            scan_block3_velocity(
+                patches, W.data(), static_cast<int>(n_e),
+                options.acoustic_max_depth, options.num_threads,
+                t.data(), dos.data());
+            const Result b = from_scan(t, dos, scale);
+            for (int q = 0; q < 6; ++q)
+                r.t[q] += b.t[q];
+            r.dos += b.dos;
+        }
+        per_channel[{0, 1, 2}] = std::move(r);
+    }
+
+    // channels as phonon_integrals'; omega: M_W / (2 |omega|), 2 |omega| g_W
+    std::vector<Channel> channels;
+    for (const auto& [c, r] : per_channel)
+        channels.push_back(c);
+    std::sort(channels.begin(), channels.end(),
+              [](const Channel& a, const Channel& b) {
+                  return std::make_pair(a.front(), a.size()) <
+                         std::make_pair(b.front(), b.size());
+              });
+    const Index n_ch = static_cast<Index>(channels.size());
+    PhononVelocityDos out{std::move(setup.run), omega, {}, {}};
+    out.channels = channels;
+    out.tensor.assign(6, BandArray::Zero(n_ch, n_e));
+    out.dos = BandArray::Zero(n_ch, n_e);
+    for (Index c = 0; c < n_ch; ++c) {
+        const Result& r = per_channel.at(channels[c]);
+        for (Index e = 0; e < n_e; ++e) {
+            const double w = std::abs(omega[e]);
+            if (w == 0.0)
+                continue;
+            for (int q = 0; q < 6; ++q)
+                out.tensor[q](c, e) = r.t[q][e] / (2.0 * w);
+            out.dos(c, e) = 2.0 * w * r.dos[e];
+        }
+    }
+    return out;
 }
 
 } // namespace tres_serols

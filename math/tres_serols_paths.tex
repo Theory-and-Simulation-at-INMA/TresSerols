@@ -236,10 +236,11 @@
     \fn{tsrls\_band\_delta\_weights}, \fn{tsrls\_phonon\_delta\_weights} &
     \yes & \yes & \yes\,\textsuperscript{a} \\
   Velocity-weighted DOS $\int v_a v_b\,\delta(E - E_n)$ &
-    The patch gradient at the engine's points of $\delta(E - E_n)$, per
-    band; reduced coordinates, Cartesian $A^\mathrm{T} M A/(2\cpi)^2$ in
-    Python; bands only &
-    \fn{band\_velocity\_dos} & \fn{tsrls\_band\_velocity\_dos} &
+    The gradient of each channel's model (patch, pair, block, $\GP$ model)
+    at the engine's points of $\delta$; reduced coordinates, Cartesian
+    $A^\mathrm{T} M A/(2\cpi)^2$ in Python &
+    \fn{band\_velocity\_dos}, \fn{phonon\_velocity\_dos} &
+    \fn{tsrls\_band\_velocity\_dos}, \fn{tsrls\_phonon\_velocity\_dos} &
     \yes & \yes & \yes \\
   Three-phonon weights for $\omega = \omega_k(\vb q + s\vb q') -
     s\,\omega_j(\vb q')$ &

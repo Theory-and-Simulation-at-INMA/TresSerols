@@ -86,6 +86,20 @@ ModelIntegral integrate_model(
     double volume_prefactor = 1.0, int extent = BOX, int n_panels = 24,
     int num_threads = 0, bool want_re_g = true);
 
+// The model's velocity-weighted DOS over its box (scan_gamma_velocity), in
+// the grid's index units and normalized as integrate_model: tensor[q] (six
+// components, as BandVelocityDos) and dos, each per energy.
+struct ModelVelocity
+{
+    std::vector<Eigen::VectorXd> tensor;
+    Eigen::VectorXd dos;
+};
+ModelVelocity integrate_model_velocity(
+    const Model& model, const GridShape& shape,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    double volume_prefactor = 1.0, int extent = BOX, int n_panels = 24,
+    int num_threads = 0);
+
 // Per-node weights of projected quantities over the model's box |x|_inf <=
 // extent. A projected quantity's numerator is Tr[A~ adj(W - H)] with A~ =
 // F^H A F, F the acoustic frame closest to the one at Gamma (the model's);

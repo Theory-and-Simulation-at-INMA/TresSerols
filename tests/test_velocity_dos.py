@@ -5,15 +5,19 @@ against the sum over their smooth branches."""
 
 import numpy as np
 import pytest
+from fixtures import cscl_crystal
 from scipy.integrate import quad
 from scipy.special import ellipkm1
 
 from tres_serols import (
     BandGrid,
     InvalidInput,
+    PhononGrid,
     band_delta_weights,
     band_dos,
     band_velocity_dos,
+    phonon_dos,
+    phonon_velocity_dos,
 )
 
 
@@ -174,3 +178,120 @@ def test_crossing_bands():
     crossing = [1, 2]
     assert np.all(np.abs(new[crossing]) < 0.05)
     assert np.all(new[crossing] < 0)
+
+
+# --- phonons ---------------------------------------------------------------
+
+
+def test_phonon_velocity_dos_against_the_dos_path_and_a_sum_rule():
+    # CsCl's spring crystal on 8^3 nodes, with its pairs: g from the same
+    # points as phonon_dos', a symmetric tensor, nothing at omega = 0; and
+    # the sum rule int Tr M d omega = sum over the modes of the zone average
+    # of |d omega / du|^2 (the right side from the exact bands on 40^3
+    # nodes; at 8^3 the interpolation is good to about 1%)
+    crystal = cscl_crystal()
+    W, gW, U, V = crystal.grid_data(8)
+    grid = PhononGrid(W, gW, eigenvectors=U, velocity_matrices=V)
+    omega = np.linspace(0.0, np.sqrt(W.max()) * 1.001, 241)
+    v = phonon_velocity_dos(grid, omega)
+    d = phonon_dos(grid, omega)
+    assert v.channels == d.channels
+    assert v.tensor.shape == (len(v.channels), 3, 3, len(omega))
+    assert np.allclose(
+        v.dos.per_channel,
+        d.dos.per_channel,
+        rtol=0,
+        atol=1e-12 * d.dos.total.max(),
+    )
+    assert np.array_equal(v.tensor, np.swapaxes(v.tensor, 1, 2))
+    assert np.all(v.tensor[..., 0] == 0)
+    assert not v.cartesian
+
+    Wd, gWd, _, _ = crystal.grid_data(40)
+    w = np.sqrt(np.abs(Wd))
+    nonzero = w > 1e-9
+    speed2 = (
+        np.where(
+            nonzero[..., None],
+            gWd / (2 * np.where(nonzero, w, 1.0))[..., None],
+            0.0,
+        )
+        ** 2
+    )
+    zone_average = speed2.sum(axis=-1).sum(axis=0).mean()
+    integral = np.trapezoid(v.trace.total, omega)
+    assert abs(integral / zone_average - 1) < 0.02
+
+
+def test_phonon_velocity_dos_cartesian_and_dimensions():
+    crystal = cscl_crystal()
+    W, gW, U, V = crystal.grid_data(6)
+    grid = PhononGrid(W, gW, eigenvectors=U, velocity_matrices=V)
+    omega = np.linspace(0.3, 2.0, 5)
+    m = phonon_velocity_dos(grid, omega)
+    A = 2.5 * np.eye(3)
+    t = phonon_velocity_dos(grid, omega, lattice=A)
+    assert t.cartesian
+    assert np.allclose(t.tensor, (2.5 / (2 * np.pi)) ** 2 * m.tensor)
+    with pytest.raises(InvalidInput):
+        phonon_velocity_dos(grid, omega, lattice=np.eye(2))
+
+
+def test_phonon_velocity_dos_of_a_chain():
+    # W = 4 sin^2(pi u): (d omega/du)^2 at the two crossings, M = 4 pi
+    # sqrt(1 - omega^2 / 4), with and without the model at Gamma
+    n = 32
+    t = 2 * np.pi * np.arange(n) / n
+    grid = PhononGrid((2 - 2 * np.cos(t))[None], (4 * np.pi * np.sin(t))[None])
+    omega = np.array([0.0, 0.2, 0.7, 1.2, 1.7, 1.95])
+    exact = 4 * np.pi * np.sqrt(1 - omega[1:] ** 2 / 4)
+    for radius in (None, 2):
+        v = phonon_velocity_dos(grid, omega, gamma_acoustic_radius=radius)
+        d = phonon_dos(grid, omega, gamma_acoustic_radius=radius)
+        assert v.tensor.shape == (1, 1, 1, len(omega))
+        assert np.all(v.tensor[..., 0] == 0)
+        np.testing.assert_allclose(v.trace.total[1:], exact, rtol=2e-4)
+        assert np.allclose(v.dos.total, d.dos.total, rtol=1e-12)
+    t = phonon_velocity_dos(
+        grid, omega, lattice=[[4.0]], gamma_acoustic_radius=2
+    )
+    assert np.allclose(t.tensor, (4 / (2 * np.pi)) ** 2 * v.tensor)
+
+
+def test_phonon_velocity_dos_of_a_layer():
+    # a flexural, an in-plane and an optical branch (the per-band models at
+    # Gamma): g from phonon_dos' points, and the sum rule against the zone
+    # average of sum |d omega / du|^2 from the exact bands
+    from test_two_dimensional import layer
+
+    def zone_average(grid):
+        w = np.sqrt(np.abs(grid.values))
+        ok = w > 1e-9
+        v = np.where(
+            ok[..., None],
+            grid.gradients / (2 * np.where(ok, w, 1.0))[..., None],
+            0,
+        )
+        return (v**2).sum(axis=-1).sum(axis=0).mean()
+
+    grid = layer(16)
+    omega = np.linspace(0.0, np.sqrt(grid.values.max()) * 1.001, 601)
+    kw = dict(gamma_acoustic_radius=2, flexural_bands=[0])
+    v = phonon_velocity_dos(grid, omega, **kw)
+    d = phonon_dos(grid, omega, **kw)
+    assert v.channels == d.channels
+    assert v.tensor.shape == (3, 2, 2, len(omega))
+    assert np.allclose(
+        v.dos.per_channel,
+        d.dos.per_channel,
+        rtol=0,
+        atol=1e-12 * d.dos.total.max(),
+    )
+    integral = np.trapezoid(v.trace.total, omega)
+    assert abs(integral / zone_average(layer(128)) - 1) < 1e-3
+    A = np.array([[1.0, 0.0], [0.5, 2.0]])
+    t = phonon_velocity_dos(grid, omega[:5], lattice=A, **kw)
+    m = v.tensor[..., :5]
+    assert np.allclose(
+        t.tensor, np.einsum("ai,cabw,bj->cijw", A, m, A) / (2 * np.pi) ** 2
+    )

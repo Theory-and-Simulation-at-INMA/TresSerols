@@ -60,7 +60,10 @@ eigenvectors and velocity matrices) and call
 and {cpp:func}`tres_serols::phonon_greens_matrix` are the projected paths
 (per-mode DOS, supercell Green's matrix), and
 {cpp:func}`tres_serols::phonon_delta_weights` returns the per-node weights
-they contract (the delta function's quadrature weights at the nodes).
+they contract (the delta function's quadrature weights at the nodes), and
+{cpp:func}`tres_serols::phonon_velocity_dos` the velocity-weighted DOS per
+channel (in C, `tsrls_phonon_velocity_dos` and its `_2d` and `_1d`
+variants, read with `tsrls_phonon_result_velocity_dos`).
 
 Invalid input throws {cpp:class}`tres_serols::InvalidInput`.
 

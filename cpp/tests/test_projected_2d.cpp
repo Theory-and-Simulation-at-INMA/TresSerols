@@ -288,7 +288,8 @@ TEST(Projected2D, AcousticPolarizationsAtGamma)
 
 // The joint models of the acoustic bands (acoustic_2d.hpp) on the strongly
 // anisotropic lattice: N and g of the two acoustic bands at low W against
-// a ray-by-ray integration of the exact bands.
+// a ray-by-ray integration of the exact bands, and the velocity tensor
+// (00, 11, 01) of int (dW/du_a)(dW/du_b) delta(W - W_b) likewise.
 TEST(Acoustic2D, JointModelsOnTheAnisotropicLattice)
 {
     KY = 2.0;
@@ -297,7 +298,7 @@ TEST(Acoustic2D, JointModelsOnTheAnisotropicLattice)
     for (double W : {0.01, 0.09}) {
         // reference: per direction and band, the crossing rho, N += rho^2/2
         // and g += rho / |dW/drho| (d^2u = rho drho dphi)
-        double n_ref = 0.0, g_ref = 0.0;
+        double n_ref = 0.0, g_ref = 0.0, t_ref[3] = {0.0, 0.0, 0.0};
         const int n_phi = 4096;
         for (int k = 0; k < n_phi; ++k) {
             const double phi = 2.0 * M_PI * (k + 0.5) / n_phi;
@@ -318,6 +319,22 @@ TEST(Acoustic2D, JointModelsOnTheAnisotropicLattice)
                     (band(rho + h) - band(rho - h)) / (2 * h);
                 n_ref += 0.5 * rho * rho * (2.0 * M_PI / n_phi);
                 g_ref += rho / std::abs(dW) * (2.0 * M_PI / n_phi);
+                // the band's gradient at the crossing
+                auto at = [&](double x, double y) {
+                    return Eigen::SelfAdjointEigenSolver<
+                               Eigen::Matrix2d>(D(x, y))
+                        .eigenvalues()[b];
+                };
+                const double x = rho * c, y = rho * s;
+                const double gx = (at(x + h, y) - at(x - h, y)) /
+                                  (2 * h),
+                             gy = (at(x, y + h) - at(x, y - h)) /
+                                  (2 * h);
+                const double wgt =
+                    rho / std::abs(dW) * (2.0 * M_PI / n_phi);
+                t_ref[0] += wgt * gx * gx;
+                t_ref[1] += wgt * gy * gy;
+                t_ref[2] += wgt * gx * gy;
             }
         }
         for (bool block : {false, true}) {
@@ -332,6 +349,17 @@ TEST(Acoustic2D, JointModelsOnTheAnisotropicLattice)
                        s.n / n_ref - 1.0, s.g / g_ref - 1.0, mo.misfit);
             EXPECT_LT(std::abs(s.n / n_ref - 1.0), 5e-3);
             EXPECT_LT(std::abs(s.g / g_ref - 1.0), 5e-3);
+            // the velocities from the same points as the DOS path's g
+            const acoustic2d::Sums v =
+                acoustic2d::integrals(mo, W, false, true);
+            const acoustic2d::Sums d =
+                acoustic2d::integrals(mo, W, false);
+            EXPECT_NEAR(v.g, d.g, 1e-12 * d.g);
+            const double scale = std::max(t_ref[0], t_ref[1]);
+            for (int k = 0; k < 3; ++k)
+                EXPECT_NEAR(v.t[k], t_ref[k], 5e-3 * scale)
+                    << (block ? "block" : "invariants") << ", W " << W
+                    << ", component " << k;
         }
     }
     KY = 1.0;

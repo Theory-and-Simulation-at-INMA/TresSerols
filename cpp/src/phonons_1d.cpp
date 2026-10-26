@@ -143,11 +143,15 @@ AcousticModel1D fit_model(const BandGrid1D& bands, Index b, Index i0,
 }
 
 // The model's N, g and PV int du / (W - model) over u in [0, u_max], from
-// the roots of model(u) - W (a polynomial of degree <= 2 K in u).
+// the roots of model(u) - W (a polynomial of degree <= 2 K in u); with `t`,
+// also int (dW/du)^2 delta(W - model) du (|dW/du| at each crossing).
 void model_integrals(const AcousticModel1D& mo, double W,
-                     bool want_re_g, double& n, double& g, double& re)
+                     bool want_re_g, double& n, double& g, double& re,
+                     double* t = nullptr)
 {
     n = g = re = 0.0;
+    if (t)
+        *t = 0.0;
     if (W == 0.0) {
         // the branch's bottom, a multiple root at Gamma: no states below,
         // and PV int du / (0 - W(u)) diverges (to -infinity) in one
@@ -180,8 +184,11 @@ void model_integrals(const AcousticModel1D& mo, double W,
         start = x[k];
         below = !below;
         const double dd = std::abs(model_derivative(mo.a, x[k]));
-        if (dd > 0.0)
+        if (dd > 0.0) {
             g += 1.0 / dd;
+            if (t)
+                *t += dd;
+        }
     }
     if (below)
         n += mo.u_max - start;
@@ -590,6 +597,44 @@ PhononDos1D phonon_dos(const PhononGrid1D& grid,
     out.N *= options.volume_prefactor;
     out.dos *= options.volume_prefactor;
     fill_run(out, p, grid.bands.n_bands());
+    return out;
+}
+
+PhononVelocityDos1D phonon_velocity_dos(
+    const PhononGrid1D& grid,
+    const Eigen::Ref<const Eigen::VectorXd>& omega,
+    const PhononOptions& options)
+{
+    check_grid(grid);
+    Plan1D p = plan(grid, options);
+    const Eigen::VectorXd W = omega.cwiseProduct(omega.cwiseAbs());
+    const BandGrid1D& bands = grid.bands;
+    SpectraOptions so;
+    so.num_threads = options.num_threads;
+    const BandSegmentMask mask = BandSegmentMask::row_major(
+        p.mask.data(), {bands.n_bands(), bands.n_nodes()});
+    const BandVelocityDos s = band_velocity_dos(bands, W, so, &mask);
+    BandArray t = s.tensor[0], g = s.dos;
+    for (const AcousticModel1D& mo : p.models)
+        for (Index w = 0; w < W.size(); ++w) {
+            double n, gg, r, tt;
+            model_integrals(mo, W[w], false, n, gg, r, &tt);
+            // both sides of Gamma
+            g(mo.band, w) += 2.0 * gg;
+            t(mo.band, w) += 2.0 * tt;
+        }
+    PhononVelocityDos1D out;
+    out.omega = omega;
+    // M(omega) = M_W(omega^2) / (2 |omega|), g(omega) = 2 |omega| g_W
+    for (Index e = 0; e < omega.size(); ++e) {
+        const double a = std::abs(omega[e]);
+        g.col(e) *= 2.0 * a;
+        t.col(e) = a > 0.0 ? (t.col(e) / (2.0 * a)).eval()
+                           : Eigen::ArrayXd::Zero(t.rows()).eval();
+    }
+    out.dos = options.volume_prefactor * g;
+    out.tensor.push_back(options.volume_prefactor * t);
+    fill_run(out, p, bands.n_bands());
     return out;
 }
 

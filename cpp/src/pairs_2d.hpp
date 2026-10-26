@@ -76,8 +76,14 @@ Patch square_patch(const PhononGrid2D& grid, Index b, Index i, Index j,
 struct Sums
 {
     double n = 0.0, g = 0.0, re = 0.0;
+    // with the velocities: int (dW/dx_a)(dW/dx_b) delta(W - W_s) over both
+    // sheets, (00, 11, 01), in the square's coordinates
+    double t[3] = {0.0, 0.0, 0.0};
 };
 Sums square_integrals(const Patch& p, double W, bool want_re_g);
+// N, g and the velocity tensor t of the square (at the points of g, the
+// sheet's gradient (grad S + sum_j v_j grad v_j / (2W - S)) / 2)
+Sums square_velocity(const Patch& p, double W);
 
 // The projected weights of square (i, j) of pair b at energy e: per corner
 // node, the 2 x 2 band-space matrix (in the node's eigenvectors), into the

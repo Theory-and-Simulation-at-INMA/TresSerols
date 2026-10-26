@@ -200,6 +200,48 @@ inline void patch_on_line(const double c[64], int axis,
     restrict_cubic(A, x0, span, B);
 }
 
+// The gradient of the tricubic sum_{ijk} c[16 i + 4 j + k] x^i y^j z^k at x
+// (cube-local coordinates), and with `value` its value there.
+inline std::array<double, 3> patch_gradient(
+    const double c[64], const std::array<double, 3>& x,
+    double* value = nullptr)
+{
+    double p[3][4], d[3][4];
+    for (int a = 0; a < 3; ++a) {
+        p[a][0] = 1.0;
+        d[a][0] = 0.0;
+        for (int m = 1; m < 4; ++m) {
+            p[a][m] = p[a][m - 1] * x[a];
+            d[a][m] = m * p[a][m - 1];
+        }
+    }
+    // contract z, then y, then x: (P, dP/dz) per (i, j), then (P, dP/dy,
+    // dP/dz) per i
+    std::array<double, 3> g{0.0, 0.0, 0.0};
+    double f = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        double s = 0.0, sy = 0.0, sz = 0.0;
+        for (int j = 0; j < 4; ++j) {
+            const double* cij = c + 16 * i + 4 * j;
+            double v = 0.0, vz = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                v += cij[k] * p[2][k];
+                vz += cij[k] * d[2][k];
+            }
+            s += v * p[1][j];
+            sy += v * d[1][j];
+            sz += vz * p[1][j];
+        }
+        g[0] += s * d[0][i];
+        g[1] += sy * p[0][i];
+        g[2] += sz * p[0][i];
+        f += s * p[0][i];
+    }
+    if (value)
+        *value = f;
+    return g;
+}
+
 // out[0 .. na+nb] += factor * a * b (a of degree na, b of degree nb).
 inline void add_product(const double* a, int na, const double* b,
                         int nb, double factor, double* out)

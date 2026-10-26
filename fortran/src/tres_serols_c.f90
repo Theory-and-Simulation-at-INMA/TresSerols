@@ -46,7 +46,9 @@ module tres_serols_c
               tsrls_phonon_dos_2d, tsrls_phonon_greens_2d, tsrls_phonon_pdos_1d, &
               tsrls_phonon_greens_matrix_1d, tsrls_phonon_delta_weights_1d, &
               tsrls_phonon_pdos_2d, tsrls_phonon_greens_matrix_2d, &
-              tsrls_phonon_delta_weights_2d
+              tsrls_phonon_delta_weights_2d, tsrls_phonon_velocity_dos
+    public :: tsrls_phonon_result_velocity_dos, &
+              tsrls_phonon_velocity_dos_1d, tsrls_phonon_velocity_dos_2d
     public :: tsrls_phonon_result_free, tsrls_phonon_result_n_channels, &
               tsrls_phonon_result_channel, tsrls_phonon_result_dos, &
               tsrls_phonon_result_greens, tsrls_phonon_result_pdos, &
@@ -570,6 +572,47 @@ module tres_serols_c
             integer(c_int) :: tsrls_phonon_dos
         end function tsrls_phonon_dos
 
+        function tsrls_phonon_velocity_dos(grid, omega, n, options, symmetry, &
+                                           out) &
+            bind(c, name="tsrls_phonon_velocity_dos")
+            import :: c_int, c_int64_t, c_double, c_ptr, tsrls_phonon_grid, &
+                tsrls_phonon_options
+            implicit none
+            type(tsrls_phonon_grid), intent(in) :: grid
+            real(c_double), intent(in) :: omega(*)
+            integer(c_int64_t), value, intent(in) :: n
+            type(tsrls_phonon_options), intent(in), optional :: options
+            type(c_ptr), value, intent(in) :: symmetry
+            type(c_ptr), intent(out) :: out
+            integer(c_int) :: tsrls_phonon_velocity_dos
+        end function tsrls_phonon_velocity_dos
+
+        function tsrls_phonon_velocity_dos_1d(grid, omega, n, options, out) &
+            bind(c, name="tsrls_phonon_velocity_dos_1d")
+            import :: c_int, c_int64_t, c_double, c_ptr, tsrls_phonon_grid_1d, &
+                tsrls_phonon_options
+            implicit none
+            type(tsrls_phonon_grid_1d), intent(in) :: grid
+            real(c_double), intent(in) :: omega(*)
+            integer(c_int64_t), value, intent(in) :: n
+            type(tsrls_phonon_options), intent(in), optional :: options
+            type(c_ptr), intent(out) :: out
+            integer(c_int) :: tsrls_phonon_velocity_dos_1d
+        end function tsrls_phonon_velocity_dos_1d
+
+        function tsrls_phonon_velocity_dos_2d(grid, omega, n, options, out) &
+            bind(c, name="tsrls_phonon_velocity_dos_2d")
+            import :: c_int, c_int64_t, c_double, c_ptr, tsrls_phonon_grid_2d, &
+                tsrls_phonon_options
+            implicit none
+            type(tsrls_phonon_grid_2d), intent(in) :: grid
+            real(c_double), intent(in) :: omega(*)
+            integer(c_int64_t), value, intent(in) :: n
+            type(tsrls_phonon_options), intent(in), optional :: options
+            type(c_ptr), intent(out) :: out
+            integer(c_int) :: tsrls_phonon_velocity_dos_2d
+        end function tsrls_phonon_velocity_dos_2d
+
         function tsrls_phonon_greens(grid, w, n, options, symmetry, out) &
             bind(c, name="tsrls_phonon_greens")
             import :: c_int, c_int64_t, c_double, c_ptr, tsrls_phonon_grid, &
@@ -796,6 +839,15 @@ module tres_serols_c
             real(c_double), intent(out), optional :: n(*), dos(*)
             integer(c_int) :: tsrls_phonon_result_dos
         end function tsrls_phonon_result_dos
+
+        function tsrls_phonon_result_velocity_dos(result, tensor, dos) &
+            bind(c, name="tsrls_phonon_result_velocity_dos")
+            import :: c_int, c_double, c_ptr
+            implicit none
+            type(c_ptr), value, intent(in) :: result
+            real(c_double), intent(out), optional :: tensor(*), dos(*)
+            integer(c_int) :: tsrls_phonon_result_velocity_dos
+        end function tsrls_phonon_result_velocity_dos
 
         function tsrls_phonon_result_greens(result, re_g, im_g) &
             bind(c, name="tsrls_phonon_result_greens")

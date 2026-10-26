@@ -287,6 +287,20 @@ tsrls_status tsrls_phonon_dos(const tsrls_phonon_grid* grid,
                               const tsrls_phonon_options* options,
                               const tsrls_symmetry* symmetry,
                               tsrls_phonon_result** out);
+/** The velocity-weighted DOS at n frequencies \f$\omega\f$, per channel:
+ * the six components (00, 11, 22, 12, 02, 01) of \f$\sum_\lambda \int
+ * (\partial\omega_\lambda/\partial u_a) (\partial\omega_\lambda/
+ * \partial u_b) \delta(\omega - \omega_\lambda) d^3u\f$ in reduced
+ * coordinates, and \f$g(\omega)\f$ from the same points (see
+ * tres_serols::PhononVelocityDos); read with
+ * tsrls_phonon_result_velocity_dos (and tsrls_phonon_velocity_dos_1d,
+ * _2d for wires and layers). The Cartesian
+ * tensor in \f$\nabla_{\mathbf k} \omega\f$ is \f$A^T M A / (2\pi)^2\f$,
+ * with the direct lattice vectors as the rows of \f$A\f$. */
+tsrls_status tsrls_phonon_velocity_dos(
+    const tsrls_phonon_grid* grid, const double* omega, int64_t n,
+    const tsrls_phonon_options* options, const tsrls_symmetry* symmetry,
+    tsrls_phonon_result** out);
 /** The Green's-function path at n values of \f$W\f$: \f$\re G(W)\f$ and
  * \f$\im G(W)\f$ per channel;
  * `options`, `symmetry` and `out` as for tsrls_phonon_dos. */
@@ -425,6 +439,11 @@ tsrls_status tsrls_phonon_dos_1d(const tsrls_phonon_grid_1d* grid,
                                  const double* omega, int64_t n,
                                  const tsrls_phonon_options* options,
                                  tsrls_phonon_result** out);
+/** The one-dimensional velocity-weighted DOS (one component), read with
+ * tsrls_phonon_result_velocity_dos. */
+tsrls_status tsrls_phonon_velocity_dos_1d(
+    const tsrls_phonon_grid_1d* grid, const double* omega, int64_t n,
+    const tsrls_phonon_options* options, tsrls_phonon_result** out);
 tsrls_status tsrls_phonon_greens_1d(const tsrls_phonon_grid_1d* grid,
                                     const double* W, int64_t n,
                                     const tsrls_phonon_options* options,
@@ -466,6 +485,11 @@ tsrls_status tsrls_phonon_dos_2d(const tsrls_phonon_grid_2d* grid,
                                  const double* omega, int64_t n,
                                  const tsrls_phonon_options* options,
                                  tsrls_phonon_result** out);
+/** The two-dimensional velocity-weighted DOS (components 00, 11, 01), read
+ * with tsrls_phonon_result_velocity_dos. */
+tsrls_status tsrls_phonon_velocity_dos_2d(
+    const tsrls_phonon_grid_2d* grid, const double* omega, int64_t n,
+    const tsrls_phonon_options* options, tsrls_phonon_result** out);
 tsrls_status tsrls_phonon_greens_2d(const tsrls_phonon_grid_2d* grid,
                                     const double* W, int64_t n,
                                     const tsrls_phonon_options* options,
@@ -549,6 +573,13 @@ tsrls_status tsrls_phonon_result_dos(const tsrls_phonon_result* result,
                                      double* N, double* dos);
 tsrls_status tsrls_phonon_result_greens(
     const tsrls_phonon_result* result, double* re_g, double* im_g);
+/** The velocity-weighted DOS: caller-allocated, tensor n_channels * n_c * n
+ * row-major (channel, component, point; n_c = 6, 3 or 1 in three, two or
+ * one dimensions), dos n_channels * n (channel,
+ * point); either may be NULL. TSRLS_INVALID_INPUT if the result comes from
+ * another path. */
+tsrls_status tsrls_phonon_result_velocity_dos(
+    const tsrls_phonon_result* result, double* tensor, double* dos);
 /** The projected DOS: caller-allocated, n_modes * n, row-major (mode,
  * point). TSRLS_INVALID_INPUT if the result comes from another path. */
 tsrls_status tsrls_phonon_result_pdos(const tsrls_phonon_result* result,
