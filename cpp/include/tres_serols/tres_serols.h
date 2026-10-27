@@ -29,7 +29,7 @@ typedef enum
 /** Description of the last error on this thread ("" if none). */
 const char* tsrls_last_error(void);
 
-/** The library version, e.g. "0.6.0". */
+/** The library version, e.g. "0.7.0". */
 const char* tsrls_version(void);
 
 /** A band structure on a periodic Na x Nb x Nc grid (see bands.hpp):

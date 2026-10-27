@@ -297,7 +297,7 @@ module tres_serols
 
 contains
 
-    !> The library version, e.g. "0.6.0".
+    !> The library version, e.g. "0.7.0".
     function version()
         character(:), allocatable :: version
         version = c_string(tsrls_version())
