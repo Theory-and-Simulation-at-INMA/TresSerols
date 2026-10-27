@@ -167,11 +167,40 @@ block's $H$ (Hellmann-Feynman), or of the $\Gamma$ model, so that touching
 bands keep their joint treatment. Internally the tensor is integrated in
 $W = \omega^2$ and converted, $M(\omega) = M^W(\omega^2)/2|\omega|$; it
 vanishes at $\omega = 0$. Without `lattice` it is in reduced coordinates.
-Layers and wires work the same way (see {doc}`low_dimensional`). Where the
-plan assigns cubes to a pair
-asymmetrically, the tensor shows the pair treatment's own accuracy (about
-1 % in a window of CsCl's optical branches, which $g$ cannot show as an
-anisotropy).
+Layers and wires work the same way (see {doc}`low_dimensional`).
+
+The tensor is more sensitive than $g$ to which cubes go through the pair
+treatment, since it weights the steep parts of the bands, and the anisotropy
+of a cubic crystal shows that treatment's error directly. Two parameters
+decide it:
+
+- `alpha` sets which cubes are paired. A node is flagged when
+  $g/\lvert\nabla g\rvert$, the estimated distance to a contact of the two
+  bands ($g$ their gap), is below `alpha` grid cells. A cube is paired
+  when one of its corners is flagged as part of an extended contact (see
+  {doc}`../change_of_basis`, §9). The default, 1, pairs every cube that a
+  conical contact passes through. It also pairs some neighbouring cubes
+  that hold no contact; per-band patches would integrate those just as
+  well. Where contacts are dense (CsCl's bands 3 and 4 at $N = 16$), only
+  about a quarter of the paired cubes contain one.
+- `pair_max_depth` sets how finely the pair quadrature resolves leaves in
+  which neither sheet is monotone along any axis. There some lines touch
+  the isosurface tangentially and the transverse quadrature loses weight:
+  at depth 1, $\int g\,d\omega$ over CsCl's pair cubes comes out 1–2 %
+  short. Depth 3 brings that to about 0.4 % and cuts CsCl's anisotropy
+  about tenfold, but costs about 20× in the pair cubes. It changes
+  silicon's $g$ and $\operatorname{Re} G$ by under 0.1 points.
+
+Typical errors in CsCl (σ = 0.05 smearing, against a brute-force sum), with
+the default plan at depth 1 → 3: in the trace, 1.4 → 0.6 % at $N = 16$ and
+0.9 → 0.5 % at $N = 24$; in the anisotropy, $1.4 \to 0.5 \cdot 10^{-3}$
+and $0.8 \to 0.2 \cdot 10^{-3}$. To check a material, compare against
+`pair_max_depth=3`, and against `allowed_pairs=()`, which integrates every
+band on its own. The defaults are the best compromise for $g$ and
+$\operatorname{Re} G$ in silicon. Pairing only the cubes that actually
+contain a contact makes CsCl's tensor 2–3× more accurate, but silicon's $g$
+and $\operatorname{Re} G$ less accurate (0.6 → 0.8 % and 0.7 → 1.5 % at
+$N = 12$). For that reason no criterion is used beyond `alpha`.
 
 ## Three-phonon processes
 
