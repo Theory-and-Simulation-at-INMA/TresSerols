@@ -107,17 +107,15 @@ The four paths take the grid's arrays, the energies and a result:
 
 ```fortran
 type(phonon_options_t) :: options
-type(crystal_symmetry_t) :: symmetry
 type(phonon_dos_result_t) :: d
 type(phonon_greens_result_t) :: g
 
-call symmetry%init(lattice, positions, numbers)  ! lattice(:, i): i-th vector
 options%gamma_acoustic_radius = 2
 
 call phonon_dos(W, grad_W, omega, d, eigenvectors=U, velocities=V, &
-                options=options, symmetry=symmetry)
+                options=options)
 call phonon_greens(W, grad_W, W_query, g, eigenvectors=U, velocities=V, &
-                  options=options, symmetry=symmetry)
+                  options=options)
 print "(a)", d%summary
 total_dos = d%total_dos()           ! or sum(d%dos, dim=2)
 ```
@@ -134,7 +132,7 @@ total_dos = d%total_dos()           ! or sum(d%dos, dim=2)
 
 Every result also has `channels(:)` (each with `bands(:)`: a band alone,
 a touching pair, or the acoustic bands at $\Gamma$) and the `summary`
-(the diagnosis, the plan, the symmetry contacts and any warnings).
+(the diagnosis, the plan and any warnings).
 The node weights of `phonon_delta_weights` are the quadrature weights of
 $\delta(W - D)$ (see {doc}`phonons`): the entries of energy `w` are
 `first(w):first(w + 1) - 1`, entry `e` being element
@@ -154,8 +152,8 @@ eigenvectors, acoustic_velocities, offset, options, stat, errmsg)`, with
 $U^\dagger (\partial D/\partial u_a) U$ at the node $\Gamma + (i - 3, j -
 3, k - 3)$, in the basis of `eigenvectors`; then `call
 integrator%weights(q, sign, omega, result, stat, errmsg)` per query, and
-`integrator%free()` (also on finalization). Like `crystal_symmetry_t`, it
-cannot be copied once set. Both are generic over two-dimensional grids
+`integrator%free()` (also on finalization). It cannot be copied once set.
+Both are generic over two-dimensional grids
 (layers; see {doc}`low_dimensional`): `values(Na, Nb, n)`,
 `eigenvectors(n, n, Na, Nb)`, `q = [i, j]`, `nodes(2, :)`, an optional
 `mirror(n, n)`, and for the integrator `acoustic_velocities(3, 3, 2, 2r +
@@ -187,11 +185,6 @@ dimensions every phonon path also takes optional `eigenvectors` and
 `velocities(n, n, 2, Na, Nb)` (the matrices $U^\dagger \partial D /
 \partial u_a\, U$): with them the acoustic bands are modelled jointly at
 $\Gamma$, as their effective block.
-
-`crystal_symmetry_t` holds a C handle: `init` sets it up (replacing any
-previous one), `free` releases it, and so does a finalizer when the
-variable goes out of scope. It cannot be copied once set (assignment
-stops the program): pass it by argument.
 
 ## Errors
 

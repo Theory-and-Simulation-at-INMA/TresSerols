@@ -91,7 +91,6 @@ api/c
 
 change_of_basis
 acoustic_gamma_block
-symmetry
 low_frequency_reference
 benchmark_silicon
 re_g_ripple
@@ -100,8 +99,8 @@ re_g_ripple
 ## License
 
 TresSerols is licensed under the Apache License, Version 2.0. Third-party
-components keep their own licenses (Eigen: MPL-2.0; fmt: MIT; OpenBLAS and
-spglib: BSD 3-Clause; phonopy's silicon example dataset: BSD 3-Clause).
+components keep their own licenses (Eigen: MPL-2.0; fmt: MIT; OpenBLAS:
+BSD 3-Clause; phonopy's silicon example dataset: BSD 3-Clause).
 
 ## Reference
 

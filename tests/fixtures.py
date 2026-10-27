@@ -250,7 +250,7 @@ class TouchingPairModel:
         return np.searchsorted(s, W_query) / s.size * 2.0
 
 
-# --- Spring crystal (tres_serols.symmetry tests) --------------------------------
+# --- Spring crystal ------------------------------------------------------------
 
 
 class SpringCrystal:

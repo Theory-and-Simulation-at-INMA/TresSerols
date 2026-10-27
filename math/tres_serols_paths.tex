@@ -155,7 +155,7 @@
     eigenvectors $U$ (periodic gauge) and velocity matrices
     $U\hc(\partial D/\partial u_a)U$ for the joint treatments; a
     $\GP$-centred grid for the treatment at $\GP$; optionally a mirror
-    (2D) or a \fn{CrystalSymmetry} (3D).\\[1mm]
+    (2D).\\[1mm]
     \textit{Every (band, cube) is integrated exactly once.}};
   \node[plan=58mm] (p1) at (73, 0) {\textbf{Per band} (default)\\[1mm]
     The engine of band~1, for each band on its own. Bands sorted by value
@@ -163,8 +163,7 @@
     \textcolor{slate}{3D \textbullet\ 2D \textbullet\ 1D}};
   \node[plan=66mm] (p2) at (141, 0) {\textbf{Touching pairs: $2 \times 2$
     block}\\[1mm]
-    Contacts from $g/\abs{\nabla g} < \alpha h$, or exactly from
-    symmetry (3D, spglib). Patches of $S$ and $\mathbf v$ in
+    Contacts from $g/\abs{\nabla g} < \alpha h$. Patches of $S$ and $\mathbf v$ in
     $H_\mathrm{eff} = \tfrac{S}{2}\one + \tfrac12\mathbf v\cdot\boldsymbol
     \sigma$; integrals through $P = \det(W - H_\mathrm{eff})$, degree $6$
     on a line, Aberth--Ehrlich roots.\\[1mm]

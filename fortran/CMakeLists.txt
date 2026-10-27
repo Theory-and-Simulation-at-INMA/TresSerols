@@ -44,7 +44,7 @@ if(TRES_SEROLS_BUILD_TESTS)
     foreach(name IN ITEMS test_c_interface test_bands test_bands_1d test_bands_2d test_phonons_1d test_phonons_2d
                           test_projected_low test_subperiodic
                           test_error_stop
-                          test_phonons test_symmetry_copy test_three_phonon_2d)
+                          test_phonons test_three_phonon_2d)
         add_executable(fortran_${name} tests/${name}.f90)
         target_link_libraries(fortran_${name} PRIVATE tres_serols_fortran)
         if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
@@ -72,8 +72,4 @@ if(TRES_SEROLS_BUILD_TESTS)
     set_tests_properties(Fortran.example PROPERTIES
         PASS_REGULAR_EXPRESSION
         "states in the full band: +(2\\.00000000|1\\.99999999)")
-    add_test(NAME Fortran.symmetry_copy COMMAND fortran_test_symmetry_copy)
-    set_tests_properties(Fortran.symmetry_copy PROPERTIES
-        PASS_REGULAR_EXPRESSION "a crystal_symmetry cannot be copied"
-        FAIL_REGULAR_EXPRESSION "not stopped")
 endif()

@@ -1,4 +1,4 @@
-"""Data for Part VI (chapters 17-19): node weights, projected Green's
+"""Data for Part VI (chapters 16-18): node weights, projected Green's
 matrices and three-phonon weights.
 
 Writes to math/data/:

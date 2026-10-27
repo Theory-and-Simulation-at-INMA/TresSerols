@@ -1,4 +1,4 @@
-"""Data for the section on decimation (chapter 20): the Green's function of
+"""Data for the section on decimation (chapter 19): the Green's function of
 a quasi-one-dimensional system by the decimation of a chain of layers, as
 in the atomistic Green's function method (the implementation used in the
 PULGON project's "transmission" code), against the library.

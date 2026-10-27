@@ -102,6 +102,11 @@ History of the stored tests/reference/<case>.npz:
   when the noise-level lines go through Cardano. The stored totals moved by
   up to 1.9e-5 (Si, Re G) and 1.5e-4 (TiNiSn, Re G) of their maxima, at 2
   and 9 energies; the other cases are unchanged.
+- tetragonal re-baselined when the symmetry-based pair detection was
+  removed from the library: the case had used it, and now plans its cubes
+  by the numerical detection like the others. The stored totals moved by
+  up to 9.1e-5 (N, at 4 of 40 energies), 3.2e-3 (g, at 4) and 2.0e-3
+  (Re G) of their maxima; the other cases are unchanged.
 
     python tests/reference/generate.py [repository root] [case ...]
 
@@ -180,15 +185,9 @@ def flexural():
 
 
 def tetragonal():
-    from tres_serols.symmetry import CrystalSymmetry
-
-    crystal = tetragonal_crystal()
-    W, gW, U, V = crystal.grid_data((8, 8, 6))
+    W, gW, U, V = tetragonal_crystal().grid_data((8, 8, 6))
     Wq = np.linspace(-0.05, W.max() * 1.05, 40)
-    sym = CrystalSymmetry.from_cell(
-        crystal.lattice, crystal.positions, crystal.numbers
-    )
-    return _auto(W, gW, U, V, Wq, gamma_acoustic_radius=0, symmetry=sym)
+    return _auto(W, gW, U, V, Wq, gamma_acoustic_radius=0)
 
 
 def _phonopy_case(ph, grid, radius, W_low_max):

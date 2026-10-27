@@ -157,13 +157,3 @@ blocks, for diagnostics and for custom workflows.
    :members:
 ```
 
-### Crystal symmetry
-
-```{eval-rst}
-.. automodule:: tres_serols.symmetry
-   :members:
-
-.. autoclass:: tres_serols.symmetry.CrystalSymmetry
-   :members:
-   :no-index:
-```

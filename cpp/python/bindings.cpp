@@ -8,7 +8,7 @@
 //     phonon driver's paths
 //     (tres_serols/phonons.hpp), and the
 //     pieces it is built from (blocks, degeneracy detection, the Gamma
-//     treatment, symmetry), for tests and diagnostics.
+//     treatment), for tests and diagnostics.
 //   - find_safe_axis / build_leaf_decomposition / cardano_roots: the
 //     lower-level pieces, exposed individually so tests can exercise them
 //     directly rather than only end-to-end.
@@ -44,7 +44,6 @@
 #include "tres_serols/gauge.hpp"
 #include "tres_serols/phonons.hpp"
 #include "tres_serols/subperiodic.hpp"
-#include "tres_serols/symmetry.hpp"
 #include "tres_serols/three_phonon.hpp"
 #include "cardano.hpp"
 #include "gamma_quadrature.hpp"
@@ -1399,208 +1398,6 @@ py::tuple py_integrate_gamma_model(
                           st);
 }
 
-// --- crystal symmetry ----------------------------------------------------------
-
-using tres_serols::CrystalSymmetry;
-
-std::vector<Eigen::MatrixXcd> complex_matrices(const py::list& ms)
-{
-    std::vector<Eigen::MatrixXcd> out;
-    for (const auto& item : ms) {
-        const auto a = py::cast<
-            py::array_t<Cd, py::array::c_style | py::array::forcecast>>(
-            item);
-        if (a.ndim() != 2 || a.shape(0) != a.shape(1))
-            throw tres_serols::InvalidInput(
-                "operator matrices must be square");
-        Eigen::MatrixXcd M(a.shape(0), a.shape(1));
-        for (py::ssize_t i = 0; i < a.shape(0); ++i)
-            for (py::ssize_t j = 0; j < a.shape(1); ++j)
-                M(i, j) = a.at(i, j);
-        out.push_back(M);
-    }
-    return out;
-}
-
-CdArray complex_array(const Eigen::MatrixXcd& M)
-{
-    CdArray a({M.rows(), M.cols()});
-    for (Eigen::Index i = 0; i < M.rows(); ++i)
-        for (Eigen::Index j = 0; j < M.cols(); ++j)
-            a.mutable_at(i, j) = M(i, j);
-    return a;
-}
-
-CrystalSymmetry py_symmetry_from_cell(const DArray& lattice,
-                                      const DArray& positions,
-                                      const std::vector<int>& numbers,
-                                      double symprec)
-{
-    if (lattice.ndim() != 2 || lattice.shape(0) != 3 ||
-        lattice.shape(1) != 3 || positions.ndim() != 2 ||
-        positions.shape(1) != 3)
-        throw tres_serols::InvalidInput(
-            "lattice (3, 3) and positions (n_atoms, 3)");
-    Eigen::Matrix3d A;
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j)
-            A(i, j) = lattice.at(i, j);
-    Eigen::MatrixX3d P(positions.shape(0), 3);
-    for (py::ssize_t a = 0; a < positions.shape(0); ++a)
-        for (int i = 0; i < 3; ++i)
-            P(a, i) = positions.at(a, i);
-    return CrystalSymmetry::from_cell(A, P, numbers, symprec);
-}
-
-py::tuple py_little_groups(
-    const CrystalSymmetry& sym,
-    const std::array<tres_serols::Index, 3>& shape)
-{
-    const tres_serols::GridShape s(shape[0], shape[1], shape[2]);
-    const auto lg = tres_serols::little_groups_on_grid(sym, s);
-    BArray u({s[0], s[1], s[2], py::ssize_t(sym.n_ops())}),
-        a({s[0], s[1], s[2], py::ssize_t(sym.n_ops())});
-    std::transform(lg.unitary.begin(), lg.unitary.end(),
-                   u.mutable_data(),
-                   [](std::uint8_t v) { return v != 0; });
-    std::transform(lg.antiunitary.begin(), lg.antiunitary.end(),
-                   a.mutable_data(),
-                   [](std::uint8_t v) { return v != 0; });
-    return py::make_tuple(u, a);
-}
-
-CdArray py_hermitian_commutant(const py::list& unitary,
-                               const py::list& antiunitary, double tol)
-{
-    const auto X = tres_serols::hermitian_commutant(
-        complex_matrices(unitary), complex_matrices(antiunitary), tol);
-    const py::ssize_t d = X.front().rows();
-    CdArray out({py::ssize_t(X.size()), d, d});
-    for (std::size_t k = 0; k < X.size(); ++k)
-        for (py::ssize_t i = 0; i < d; ++i)
-            for (py::ssize_t j = 0; j < d; ++j)
-                out.mutable_at(k, i, j) = X[k](i, j);
-    return out;
-}
-
-py::list py_invariant_decomposition(const py::list& unitary,
-                                    const py::list& antiunitary,
-                                    double tol, unsigned seed)
-{
-    py::list out;
-    for (const auto& block : tres_serols::invariant_decomposition(
-             complex_matrices(unitary), complex_matrices(antiunitary),
-             tol, seed))
-        out.append(complex_array(block));
-    return out;
-}
-
-py::list py_degenerate_sets(const std::vector<double>& W, double rtol,
-                            double atol)
-{
-    py::list out;
-    for (const auto& s : tres_serols::degenerate_sets(W, rtol, atol))
-        out.append(py::array_t<std::int64_t>(s.size(), s.data()));
-    return out;
-}
-
-double py_check_grid_symmetry(const CrystalSymmetry& sym,
-                              const DArray& W)
-{
-    return tres_serols::check_grid_symmetry(sym, view_of<4>(W, "W"));
-}
-
-// -> (pair_cubes, triple_cubes, node_sets, n_pair_segments,
-//     n_crossing_segments, accidental_nodes, summary)
-py::tuple py_symmetry_contacts(const CrystalSymmetry& sym,
-                               const DArray& W, const CdArray& U,
-                               int dof_per_atom, double rtol)
-{
-    using namespace tres_serols;
-    const auto w = view_of<4>(W, "W");
-    const auto u = view_of<5>(U, "eigenvectors");
-    const SymmetryContacts sc = [&] {
-        py::gil_scoped_release release;
-        return symmetry_contacts(sym, w, u, dof_per_atom, rtol);
-    }();
-    const GridShape s(W.shape(1), W.shape(2), W.shape(3));
-    py::dict node_sets;
-    for (const auto& [d, c] : sc.node_sets)
-        node_sets[py::int_(d)] = c;
-    return py::make_tuple(pair_dict(sc.pair_cubes, s),
-                          mask_array(sc.triple_cubes, s), node_sets,
-                          sc.n_pair_segments, sc.n_crossing_segments,
-                          sc.accidental_nodes, sc.summary(sym));
-}
-
-tres_serols::GridMask grid_mask(
-    const py::array_t<bool, py::array::c_style | py::array::forcecast>&
-        m)
-{
-    return tres_serols::GridMask(m.data(), m.data() + m.size());
-}
-
-BArray py_dilate_cubes(
-    const py::array_t<bool, py::array::c_style | py::array::forcecast>&
-        mask,
-    int width)
-{
-    if (mask.ndim() != 3)
-        throw tres_serols::InvalidInput(
-            "the mask must be (Na, Nb, Nc)");
-    const tres_serols::GridShape s(mask.shape(0), mask.shape(1),
-                                   mask.shape(2));
-    return mask_array(
-        tres_serols::dilate_cubes(grid_mask(mask), s, width), s);
-}
-
-// pair_cubes {(n, n+1): (Na, Nb, Nc)}, triple (Na, Nb, Nc), extended_masks
-// (n_pairs, Na, Nb, Nc) or None -> ({pair: cubes}, single, triple, conflict)
-py::tuple py_plan_from_symmetry(
-    const py::dict& pair_cubes,
-    const py::array_t<bool, py::array::c_style | py::array::forcecast>&
-        triple,
-    tres_serols::Index n_bands,
-    const std::optional<py::array_t<
-        std::uint8_t, py::array::c_style | py::array::forcecast>>&
-        extended_masks,
-    int dilate,
-    const std::optional<std::vector<std::array<tres_serols::Index, 2>>>&
-        allowed)
-{
-    using namespace tres_serols;
-    const GridShape s(triple.shape(0), triple.shape(1),
-                      triple.shape(2));
-    SymmetryContacts sc;
-    sc.triple_cubes = grid_mask(triple);
-    for (const auto& [key, value] : pair_cubes) {
-        const auto p = py::cast<std::array<Index, 2>>(key);
-        sc.pair_cubes[p] = grid_mask(
-            py::cast<py::array_t<bool, py::array::c_style |
-                                           py::array::forcecast>>(
-                value));
-    }
-    std::optional<DegeneracyReport> report;
-    if (extended_masks) {
-        report = DegeneracyReport{s, 1.0, 5, {}, {}};
-        const Index n = s.n_nodes();
-        for (py::ssize_t k = 0; k < extended_masks->shape(0); ++k) {
-            PairContact c{};
-            c.extended_mask.assign(extended_masks->data() + k * n,
-                                   extended_masks->data() +
-                                       (k + 1) * n);
-            report->contacts.push_back(std::move(c));
-        }
-    }
-    std::set<BandPair> allow;
-    if (allowed)
-        allow.insert(allowed->begin(), allowed->end());
-    const ChannelPlan plan = plan_channels_from_symmetry(
-        sc, s, n_bands, report ? &*report : nullptr, dilate,
-        allowed ? &allow : nullptr);
-    return plan_tuple(plan, s, n_bands);
-}
-
 // --- the phonon driver -----------------------------------------------------------
 
 py::dict block_stats(const tres_serols::BlockStats& s)
@@ -1812,8 +1609,7 @@ py::dict py_phonon_path(
     double volume_prefactor, int num_threads, int fd_order,
     const std::optional<std::vector<std::array<tres_serols::Index, 2>>>&
         allowed_pairs,
-    const CrystalSymmetry* symmetry, int symmetry_dilate,
-    int dof_per_atom, std::optional<int> gamma_acoustic_radius,
+    std::optional<int> gamma_acoustic_radius,
     const std::array<int, 3>& supercell, double projected_memory_mb,
     PhononPath path)
 {
@@ -1840,9 +1636,6 @@ py::dict py_phonon_path(
     if (allowed_pairs)
         o.allowed_pairs.emplace(allowed_pairs->begin(),
                                 allowed_pairs->end());
-    o.symmetry = symmetry;
-    o.symmetry_dilate = symmetry_dilate;
-    o.dof_per_atom = dof_per_atom;
     o.gamma_acoustic_radius = gamma_acoustic_radius;
     o.projected_memory_mb = projected_memory_mb;
 
@@ -1981,9 +1774,6 @@ py::dict py_phonon_path(
     }
     else
         out["gamma_stats"] = py::none();
-    out["symmetry_summary"] =
-        r.symmetry_summary ? py::object(py::str(*r.symmetry_summary))
-                           : py::object(py::none());
     out["warnings"] = r.warnings;
     out["summary"] = r.summary();
     return out;
@@ -2530,152 +2320,6 @@ PYBIND11_MODULE(_core, m)
                                &ThreePhononIntegrator2D::model_residual)
         .def_property_readonly("warnings",
                                &ThreePhononIntegrator2D::warnings);
-    py::class_<CrystalSymmetry>(
-        m, "CrystalSymmetry",
-        R"(The space group of a crystal, from spglib: operations
-:math:`\{R \mid \mathbf t\}` on fractional coordinates
-(:math:`\mathbf x' = R\mathbf x + \mathbf t`), the atom permutation and
-lattice shifts of each, and the representation on eigenvectors. Build with
-:meth:`from_cell`.)")
-        .def_static(
-            "from_cell", &py_symmetry_from_cell, py::arg("lattice"),
-            py::arg("positions"), py::arg("numbers"),
-            py::arg("symprec") = 1e-5,
-            "The symmetry of a cell: lattice vectors as rows "
-            "(3, 3), fractional positions (n_atoms, 3), species "
-            "numbers. Raises InvalidInput if spglib finds no "
-            "symmetry or an operation does not map the atoms "
-            "onto themselves.")
-        .def_property_readonly("n_ops", &CrystalSymmetry::n_ops)
-        .def_property_readonly("n_atoms", &CrystalSymmetry::n_atoms)
-        .def_property_readonly("international",
-                               &CrystalSymmetry::international)
-        .def_property_readonly("number", &CrystalSymmetry::number)
-        .def_property_readonly("identity", &CrystalSymmetry::identity)
-        .def_property_readonly(
-            "rotations",
-            [](const CrystalSymmetry& s) {
-                py::array_t<int> a({py::ssize_t(s.n_ops()),
-                                    py::ssize_t(3), py::ssize_t(3)});
-                for (int k = 0; k < s.n_ops(); ++k)
-                    for (int i = 0; i < 3; ++i)
-                        for (int j = 0; j < 3; ++j)
-                            a.mutable_at(k, i, j) =
-                                s.rotations()[k](i, j);
-                return a;
-            })
-        .def_property_readonly(
-            "translations",
-            [](const CrystalSymmetry& s) {
-                DArray a({py::ssize_t(s.n_ops()), py::ssize_t(3)});
-                for (int k = 0; k < s.n_ops(); ++k)
-                    for (int i = 0; i < 3; ++i)
-                        a.mutable_at(k, i) = s.translations()[k](i);
-                return a;
-            })
-        .def_property_readonly(
-            "rotations_cart",
-            [](const CrystalSymmetry& s) {
-                DArray a({py::ssize_t(s.n_ops()), py::ssize_t(3),
-                          py::ssize_t(3)});
-                for (int k = 0; k < s.n_ops(); ++k)
-                    for (int i = 0; i < 3; ++i)
-                        for (int j = 0; j < 3; ++j)
-                            a.mutable_at(k, i, j) =
-                                s.rotations_cart()[k](i, j);
-                return a;
-            })
-        .def_property_readonly(
-            "permutation",
-            [](const CrystalSymmetry& s) {
-                py::array_t<std::int64_t> a(
-                    {py::ssize_t(s.n_ops()), py::ssize_t(s.n_atoms())});
-                for (int k = 0; k < s.n_ops(); ++k)
-                    for (tres_serols::Index b = 0; b < s.n_atoms(); ++b)
-                        a.mutable_at(k, b) = s.permutation(k, b);
-                return a;
-            })
-        .def_property_readonly(
-            "lattice_shifts",
-            [](const CrystalSymmetry& s) {
-                py::array_t<std::int64_t> a({py::ssize_t(s.n_ops()),
-                                             py::ssize_t(s.n_atoms()),
-                                             py::ssize_t(3)});
-                for (int k = 0; k < s.n_ops(); ++k)
-                    for (tres_serols::Index b = 0; b < s.n_atoms(); ++b)
-                        for (int i = 0; i < 3; ++i)
-                            a.mutable_at(k, b, i) =
-                                s.lattice_shift(k, b)(i);
-                return a;
-            })
-        .def_property_readonly(
-            "lattice",
-            [](const CrystalSymmetry& s) {
-                DArray a({py::ssize_t(3), py::ssize_t(3)});
-                for (int i = 0; i < 3; ++i)
-                    for (int j = 0; j < 3; ++j)
-                        a.mutable_at(i, j) = s.lattice()(i, j);
-                return a;
-            })
-        .def_property_readonly(
-            "positions",
-            [](const CrystalSymmetry& s) {
-                DArray a({py::ssize_t(s.n_atoms()), py::ssize_t(3)});
-                for (tres_serols::Index b = 0; b < s.n_atoms(); ++b)
-                    for (int i = 0; i < 3; ++i)
-                        a.mutable_at(b, i) = s.positions()(b, i);
-                return a;
-            })
-        .def_property_readonly("numbers",
-                               [](const CrystalSymmetry& s) {
-                                   return py::array_t<int>(
-                                       s.numbers().size(),
-                                       s.numbers().data());
-                               })
-        .def(
-            "representation",
-            [](const CrystalSymmetry& s, const std::array<double, 3>& q,
-               int op, int dof) {
-                return complex_array(s.representation(
-                    Eigen::RowVector3d(q[0], q[1], q[2]), op, dof));
-            },
-            py::arg("q"), py::arg("op"), py::arg("dof_per_atom") = 3,
-            "The (n, n) representation of operation op at q (periodic "
-            "gauge).");
-    m.def("little_groups_on_grid", &py_little_groups, py::arg("sym"),
-          py::arg("shape"),
-          "Little co-groups of the grid nodes: (unitary, antiunitary), "
-          "each "
-          "(Na, Nb, Nc, n_ops) bool.");
-    m.def("hermitian_commutant", &py_hermitian_commutant,
-          py::arg("unitary"), py::arg("antiunitary"),
-          py::arg("tol") = 1e-8,
-          "Orthonormal basis (k, d, d) of the Hermitian commutant.");
-    m.def("invariant_decomposition", &py_invariant_decomposition,
-          py::arg("unitary"), py::arg("antiunitary"),
-          py::arg("tol") = 1e-8, py::arg("seed") = 0,
-          "Invariant subspaces as (d, d_i) column blocks.");
-    m.def("degenerate_sets", &py_degenerate_sets, py::arg("W"),
-          py::arg("rtol") = 1e-7, py::arg("atol") = -1.0,
-          "Runs of numerically equal sorted eigenvalues.");
-    m.def("check_grid_symmetry", &py_check_grid_symmetry,
-          py::arg("sym"), py::arg("W"),
-          "Largest relative symmetry violation of band data on the "
-          "grid.");
-    m.def("symmetry_contacts", &py_symmetry_contacts, py::arg("sym"),
-          py::arg("W"), py::arg("U"), py::arg("dof_per_atom") = 3,
-          py::arg("rtol") = 1e-7,
-          "Symmetry-enforced contacts on a Gamma-centred grid.");
-    m.def("dilate_cubes", &py_dilate_cubes, py::arg("mask"),
-          py::arg("width"),
-          "Periodic (Chebyshev) dilation of a cube mask.");
-    m.def(
-        "plan_channels_from_symmetry", &py_plan_from_symmetry,
-        py::arg("pair_cubes"), py::arg("triple_cubes"),
-        py::arg("n_bands"), py::arg("extended_masks"),
-        py::arg("dilate"), py::arg("allowed") = py::none(),
-        "Per-cube plan from symmetry contacts: ({pair: cubes}, single, "
-        "triple, conflict).");
     const std::pair<PhononPath, const char*> paths[] = {
         {PhononPath::dos,
          "The phonon driver's DOS path (points: omega): a dict with "
@@ -2728,8 +2372,6 @@ lattice shifts of each, and the representation on eigenvectors. Build with
                    const std::optional<
                        std::vector<std::array<tres_serols::Index, 2>>>&
                        allowed_pairs,
-                   const CrystalSymmetry* symmetry, int symmetry_dilate,
-                   int dof_per_atom,
                    std::optional<int> gamma_acoustic_radius,
                    const std::array<int, 3>& supercell,
                    double projected_memory_mb) {
@@ -2738,8 +2380,8 @@ lattice shifts of each, and the representation on eigenvectors. Build with
                     points, max_depth, pair_max_depth,
                     acoustic_max_depth, alpha, max_point_span,
                     min_overlap, volume_prefactor, num_threads,
-                    fd_order, allowed_pairs, symmetry, symmetry_dilate,
-                    dof_per_atom, gamma_acoustic_radius, supercell,
+                    fd_order, allowed_pairs, gamma_acoustic_radius,
+                    supercell,
                     projected_memory_mb, path);
             },
             py::arg("values"), py::arg("gradients"),
@@ -2751,8 +2393,6 @@ lattice shifts of each, and the representation on eigenvectors. Build with
             py::arg("volume_prefactor") = 1.0,
             py::arg("num_threads") = 0, py::arg("fd_order") = 4,
             py::arg("allowed_pairs") = py::none(),
-            py::arg("symmetry") = py::none(),
-            py::arg("symmetry_dilate") = 0, py::arg("dof_per_atom") = 3,
             py::arg("gamma_acoustic_radius") = py::none(),
             py::arg("supercell") = std::array<int, 3>{1, 1, 1},
             py::arg("projected_memory_mb") = 512.0, paths[k].second);

@@ -1,4 +1,4 @@
-"""Data for chapter 22: the low-frequency reference of
+"""Data for chapter 21: the low-frequency reference of
 examples/phonopy_silicon_low_frequency_demo.py against the library.
 
 Writes math/data/lf_compare.dat: omega (rad/ps); the reference's Re G and

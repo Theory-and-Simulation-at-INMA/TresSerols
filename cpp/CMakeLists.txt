@@ -27,7 +27,6 @@ add_library(tres_serols
     src/quadrature.cpp
     src/sectors_2d.cpp
     src/subperiodic.cpp
-    src/symmetry.cpp
     src/three_phonon.cpp
     src/three_phonon_2d.cpp
 )
@@ -61,10 +60,10 @@ target_compile_definitions(tres_serols PRIVATE
     TRES_SEROLS_VERSION="${PROJECT_VERSION}")
 # Eigen appears in the public C++ headers (results are Eigen arrays). The
 # build-tree-only (BUILD_INTERFACE) dependencies are not part of the
-# installed package: the installed shared library carries OpenBLAS, spglib,
-# fmt and the OpenMP runtime inside it, and its C++ users provide Eigen.
+# installed package: the installed shared library carries OpenBLAS, fmt and
+# the OpenMP runtime inside it, and its C++ users provide Eigen.
 target_link_libraries(tres_serols PUBLIC $<BUILD_INTERFACE:tres_serols_eigen>)
-target_link_libraries(tres_serols PRIVATE Spglib::symspg fmt::fmt)
+target_link_libraries(tres_serols PRIVATE fmt::fmt)
 if(TRES_SEROLS_WITH_OPENBLAS)
     # public: every translation unit that sees Eigen through our headers must
     # be compiled with the same backend settings (one definition rule)

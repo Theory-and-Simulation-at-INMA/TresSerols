@@ -1,6 +1,6 @@
 # The installed tres_serols: the shared library (target
-# tres_serols::tres_serols, with OpenBLAS, spglib, fmt and the OpenMP
-# runtime inside it; its C++ headers need Eigen on the include path) and,
+# tres_serols::tres_serols, with OpenBLAS, fmt and the OpenMP runtime
+# inside it; its C++ headers need Eigen on the include path) and,
 # if it was built, the Fortran interface (tres_serols::fortran, whose
 # module files only work with the Fortran compiler that built them:
 # tres_serols_Fortran_COMPILER).

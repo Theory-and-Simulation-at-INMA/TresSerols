@@ -1,4 +1,4 @@
-"""Data for the section on the triangle method (chapter 21): the linear
+"""Data for the section on the triangle method (chapter 20): the linear
 triangle method in two dimensions, implemented here from its closed forms.
 
 Writes to math/data/:

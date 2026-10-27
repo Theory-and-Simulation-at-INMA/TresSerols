@@ -33,24 +33,6 @@ FetchContent_MakeAvailable(fmt)
 set(BUILD_SHARED_LIBS ${_tsrls_shared})
 set_target_properties(fmt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# --- spglib (C library for crystal symmetry) --------------------------------
-set(SPGLIB_WITH_Python OFF CACHE BOOL "" FORCE)
-set(SPGLIB_WITH_Fortran OFF CACHE BOOL "" FORCE)
-set(SPGLIB_WITH_TESTS OFF CACHE BOOL "" FORCE)
-set(SPGLIB_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(SPGLIB_INSTALL OFF CACHE BOOL "" FORCE)
-set(SPGLIB_WARNINGS OFF CACHE BOOL "" FORCE)
-set(SPGLIB_INFO OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(
-    spglib
-    URL https://github.com/spglib/spglib/archive/refs/tags/v2.7.0.tar.gz
-    URL_HASH SHA256=b22fc9abae9716c574fbc6d55cfc53ed654a714fccc5657a26ff5d18114bd8bd
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-)
-FetchContent_MakeAvailable(spglib)
-# static, but linked into a shared library and the Python module
-set_target_properties(Spglib_symspg PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
 # --- OpenBLAS (BLAS/LAPACK behind Eigen) ------------------------------------
 # Built as an isolated external project (its own options and test suite stay
 # out of this build), from source without a Fortran compiler (LAPACK from its

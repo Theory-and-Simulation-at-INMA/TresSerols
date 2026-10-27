@@ -9,8 +9,7 @@
 ///   within two steps of \f$\Gamma\f$ plus tricubic patches of the block
 ///   further out (docs/acoustic_gamma_block.md).
 ///
-/// Contacts are found numerically from the bands, or, given the crystal's
-/// symmetry, from the eigenvectors' symmetry (symmetry.hpp).
+/// Contacts are found numerically from the bands (degeneracy.hpp).
 ///
 /// Results are per channel: a band on its own (in the cubes where it was
 /// integrated alone), a pair (in its block's cubes) or the acoustic bands (in
@@ -19,7 +18,6 @@
 
 #include "tres_serols/bands.hpp"
 #include "tres_serols/degeneracy.hpp"
-#include "tres_serols/symmetry.hpp"
 
 #include <Eigen/Core>
 
@@ -39,7 +37,7 @@ namespace tres_serols
 ///   reduced-coordinate gradients, sorted by value at each node
 /// - `eigenvectors` (Na, Nb, Nc, n, n): columns in the order of the bands,
 ///   in a gauge periodic in reduced coordinates (see gauge.hpp); needed for
-///   the pair treatment, the \f$\Gamma\f$ treatment and symmetry
+///   the pair treatment and the \f$\Gamma\f$ treatment
 /// - `velocities` (Na, Nb, Nc, 3, n, n):
 ///   \f$U^\dagger (\partial D/\partial u_a) U\f$ in the same basis and gauge
 ///   (only the blocks' own elements are read); makes the blocks' gradients
@@ -75,11 +73,6 @@ struct PhononOptions
     int fd_order = 4;
     /// restrict the pair treatment to these pairs (default: any)
     std::optional<std::set<BandPair>> allowed_pairs;
-    /// detect contacts from symmetry (not owned; needs the eigenvectors and a
-    /// \f$\Gamma\f$-centred grid)
-    const CrystalSymmetry* symmetry = nullptr;
-    int symmetry_dilate = 0;
-    int dof_per_atom = 3;
     /// the acoustic treatment at \f$\Gamma\f$: tricubic patches of the block
     /// from the grid data up to this many cubes from \f$\Gamma\f$ (values
     /// \f$< 2\f$: the model's box of 64 cubes only); unset: no \f$\Gamma\f$
@@ -138,11 +131,10 @@ struct PhononRun
     ChannelPlan plan;
     std::map<BandPair, BlockStats> pair_stats;
     std::optional<GammaStats> gamma_stats;
-    std::optional<std::string> symmetry_summary;
     std::vector<std::string> warnings;
 
     Index n_bands() const;
-    /// the diagnosis, the plan, the symmetry contacts and any warnings
+    /// the diagnosis, the plan and any warnings
     std::string summary() const;
 };
 

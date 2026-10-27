@@ -82,7 +82,7 @@ module tres_serols
         module procedure phonon_delta_weights_3d, phonon_delta_weights_2d, &
             phonon_delta_weights_1d
     end interface phonon_delta_weights
-    public :: phonon_options_t, crystal_symmetry_t, phonon_channel_t, phonon_run_t, &
+    public :: phonon_options_t, phonon_channel_t, phonon_run_t, &
               phonon_dos_result_t, phonon_greens_result_t, phonon_pdos_result_t, &
               phonon_greens_matrix_result_t, phonon_delta_weights_result_t
     public :: phonon_velocity_dos, phonon_velocity_dos_result_t
@@ -198,8 +198,6 @@ module tres_serols
         !> the pair treatment only for the pairs (p, p + 1) with p in
         !> allowed_pairs; unallocated: any pair
         integer, allocatable :: allowed_pairs(:)
-        integer :: symmetry_dilate = 0
-        integer :: dof_per_atom = 3
         !> the acoustic treatment at Gamma: patches up to this many cubes
         !> from Gamma (< 2: the model's box only); negative: off
         integer :: gamma_acoustic_radius = -1
@@ -214,23 +212,6 @@ module tres_serols
         integer :: n_flexural = 0
     end type phonon_options_t
 
-    !> A crystal's symmetry (from spglib), for detecting where bands touch.
-    !> Set up with init; released by free or when it goes out of scope. It
-    !> cannot be copied (assignment stops the program): pass it by argument.
-    type :: crystal_symmetry_t
-        private
-        ! allocated while set (an allocatable component needs no default
-        ! initialization, which compilers finalize under Fortran 2008)
-        type(c_ptr), allocatable :: handle
-    contains
-        procedure :: init => symmetry_init
-        procedure :: free => symmetry_free
-        procedure :: is_set => symmetry_is_set
-        procedure, private :: symmetry_assign
-        generic :: assignment(=) => symmetry_assign
-        final :: symmetry_final
-    end type crystal_symmetry_t
-
     !> The bands integrated together: one band, a touching pair, or the
     !> acoustic bands at Gamma.
     type :: phonon_channel_t
@@ -241,7 +222,7 @@ module tres_serols
     type :: phonon_run_t
         !> sorted by (lowest band, size)
         type(phonon_channel_t), allocatable :: channels(:)
-        !> the diagnosis, the plan, the symmetry contacts and any warnings
+        !> the diagnosis, the plan and any warnings
         character(:), allocatable :: summary
     end type phonon_run_t
 
@@ -987,14 +968,13 @@ contains
     ! Every path takes the grid as values (W = omega^2), gradients and
     ! optionally eigenvectors, velocities (see the module's description) and
     ! offset (the reduced position of node (1, 1, 1), default 0); options
-    ! (default: phonon_options()); symmetry (default: numerical detection
-    ! only); stat and errmsg.
+    ! (default: phonon_options()); stat and errmsg.
 
     !> The DOS path at frequencies omega (negative for imaginary modes,
     !> W = -omega^2): N(omega) and g(omega) per channel.
     subroutine phonon_dos_3d(values, gradients, omega, result, &
                              eigenvectors, &
-                             velocities, offset, options, symmetry, stat, errmsg)
+                             velocities, offset, options, stat, errmsg)
         real(c_double), intent(in), contiguous, target :: values(:, :, :, :)
         real(c_double), intent(in), contiguous, target :: &
             gradients(:, :, :, :, :)
@@ -1005,7 +985,6 @@ contains
                         velocities(:, :, :, :, :, :)
         real(c_double), intent(in), optional :: offset(3)
         type(phonon_options_t), intent(in), optional :: options
-        type(crystal_symmetry_t), intent(in), optional :: symmetry
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
 
@@ -1014,7 +993,7 @@ contains
         integer :: n_ch
 
         if (phonon_call(path_dos, values, gradients, omega, eigenvectors, &
-                        velocities, offset, options, symmetry, h, stat, &
+                        velocities, offset, options, h, stat, &
                         errmsg) /= tsrls_ok) return
         call read_run(h, result)
         n_ch = size(result%channels)
@@ -1030,7 +1009,7 @@ contains
     !> from the same quadrature points.
     subroutine phonon_velocity_dos_3d(values, gradients, omega, result, &
                                       eigenvectors, velocities, offset, &
-                                      options, symmetry, stat, errmsg)
+                                      options, stat, errmsg)
         real(c_double), intent(in), contiguous, target :: values(:, :, :, :)
         real(c_double), intent(in), contiguous, target :: &
             gradients(:, :, :, :, :)
@@ -1041,7 +1020,6 @@ contains
                         velocities(:, :, :, :, :, :)
         real(c_double), intent(in), optional :: offset(3)
         type(phonon_options_t), intent(in), optional :: options
-        type(crystal_symmetry_t), intent(in), optional :: symmetry
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
 
@@ -1053,7 +1031,7 @@ contains
         integer :: n_ch, q
 
         if (phonon_call(path_velocity_dos, values, gradients, omega, &
-                        eigenvectors, velocities, offset, options, symmetry, &
+                        eigenvectors, velocities, offset, options, &
                         h, stat, errmsg) /= tsrls_ok) return
         call read_run(h, result)
         n_ch = size(result%channels)
@@ -1160,8 +1138,7 @@ contains
     !> The Green's-function path at values W: Re G(W) and Im G(W) per channel.
     subroutine phonon_greens_3d(values, gradients, w, result, &
                                 eigenvectors, &
-                                velocities, offset, options, symmetry, stat, &
-                                errmsg)
+                                velocities, offset, options, stat, errmsg)
         real(c_double), intent(in), contiguous, target :: values(:, :, :, :)
         real(c_double), intent(in), contiguous, target :: &
             gradients(:, :, :, :, :)
@@ -1172,7 +1149,6 @@ contains
                         velocities(:, :, :, :, :, :)
         real(c_double), intent(in), optional :: offset(3)
         type(phonon_options_t), intent(in), optional :: options
-        type(crystal_symmetry_t), intent(in), optional :: symmetry
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
 
@@ -1181,7 +1157,7 @@ contains
         integer :: n_ch
 
         if (phonon_call(path_greens, values, gradients, w, eigenvectors, &
-                        velocities, offset, options, symmetry, h, stat, &
+                        velocities, offset, options, h, stat, &
                         errmsg) /= tsrls_ok) return
         call read_run(h, result)
         n_ch = size(result%channels)
@@ -1333,8 +1309,7 @@ contains
     !> The projected DOS path at frequencies omega: per mode, the DOS
     !> weighted by |U(mode, b)|^2. Needs the eigenvectors.
     subroutine phonon_pdos_3d(values, gradients, omega, result, eigenvectors, &
-                              velocities, offset, options, symmetry, stat, &
-                              errmsg)
+                              velocities, offset, options, stat, errmsg)
         real(c_double), intent(in), contiguous, target :: values(:, :, :, :)
         real(c_double), intent(in), contiguous, target :: &
             gradients(:, :, :, :, :)
@@ -1345,7 +1320,6 @@ contains
                         velocities(:, :, :, :, :, :)
         real(c_double), intent(in), optional :: offset(3)
         type(phonon_options_t), intent(in), optional :: options
-        type(crystal_symmetry_t), intent(in), optional :: symmetry
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
 
@@ -1358,7 +1332,7 @@ contains
             return
         end if
         if (phonon_call(path_pdos, values, gradients, omega, eigenvectors, &
-                        velocities, offset, options, symmetry, h, stat, &
+                        velocities, offset, options, h, stat, &
                         errmsg) /= tsrls_ok) return
         call read_run(h, result)
         ! C's (mode, point) row-major is Fortran's (point, mode)
@@ -1374,7 +1348,7 @@ contains
     !> eigenvectors.
     subroutine phonon_greens_matrix_3d(values, gradients, w, supercell, result, &
                                        eigenvectors, velocities, offset, &
-                                       options, symmetry, stat, errmsg)
+                                       options, stat, errmsg)
         real(c_double), intent(in), contiguous, target :: values(:, :, :, :)
         real(c_double), intent(in), contiguous, target :: &
             gradients(:, :, :, :, :)
@@ -1386,7 +1360,6 @@ contains
                         velocities(:, :, :, :, :, :)
         real(c_double), intent(in), optional :: offset(3)
         type(phonon_options_t), intent(in), optional :: options
-        type(crystal_symmetry_t), intent(in), optional :: symmetry
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
 
@@ -1400,7 +1373,7 @@ contains
             return
         end if
         if (phonon_call(path_greens_matrix, values, gradients, w, &
-                        eigenvectors, velocities, offset, options, symmetry, &
+                        eigenvectors, velocities, offset, options, &
                         h, stat, errmsg, supercell) /= tsrls_ok) return
         call read_run(h, result)
         status = read_greens_matrices(h, size(w), result%gamma_pv, &
@@ -1417,7 +1390,7 @@ contains
     !> eigenvectors.
     subroutine phonon_delta_weights_3d(values, gradients, w, result, &
                                        eigenvectors, velocities, offset, &
-                                       options, symmetry, stat, errmsg)
+                                       options, stat, errmsg)
         real(c_double), intent(in), contiguous, target :: values(:, :, :, :)
         real(c_double), intent(in), contiguous, target :: &
             gradients(:, :, :, :, :)
@@ -1428,7 +1401,6 @@ contains
                         velocities(:, :, :, :, :, :)
         real(c_double), intent(in), optional :: offset(3)
         type(phonon_options_t), intent(in), optional :: options
-        type(crystal_symmetry_t), intent(in), optional :: symmetry
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
 
@@ -1442,7 +1414,7 @@ contains
             return
         end if
         if (phonon_call(path_delta_weights, values, gradients, w, &
-                        eigenvectors, velocities, offset, options, symmetry, &
+                        eigenvectors, velocities, offset, options, &
                         h, stat, errmsg) /= tsrls_ok) return
         call read_delta_weights(h, size(w), shape(values(:, :, :, 1)), &
                                 result, stat, errmsg)
@@ -1728,74 +1700,11 @@ contains
         total = sum(self%im_g, dim=2)
     end function greens_total_im_g
 
-    !> The symmetry of a crystal: lattice(:, i) the i-th lattice vector
-    !> (Cartesian), positions(3, n_atoms) the fractional positions,
-    !> numbers(n_atoms) the species; symprec spglib's tolerance (default
-    !> 1e-5, in the lattice's units). Replaces any previous symmetry.
-    subroutine symmetry_init(self, lattice, positions, numbers, symprec, &
-                             stat, errmsg)
-        class(crystal_symmetry_t), intent(inout) :: self
-        real(c_double), intent(in) :: lattice(3, 3)
-        real(c_double), intent(in), contiguous :: positions(:, :)
-        integer, intent(in) :: numbers(:)
-        real(c_double), intent(in), optional :: symprec
-        integer, intent(out), optional :: stat
-        character(:), allocatable, intent(out), optional :: errmsg
-
-        type(c_ptr) :: h
-        real(c_double) :: eps
-        integer(c_int) :: status
-
-        call self%free()
-        if (size(positions, 1) /= 3 .or. &
-            size(positions, 2) /= size(numbers)) then
-            status = fail(tsrls_invalid_input, "positions must have shape "// &
-                          "(3, n_atoms), numbers (n_atoms)", stat, errmsg)
-            return
-        end if
-        eps = 1e-5_c_double
-        if (present(symprec)) eps = symprec
-        ! C's row-major (atom, axis) is Fortran's (axis, atom)
-        status = tsrls_symmetry_from_cell(lattice, positions, &
-                                          size(numbers, kind=c_int64_t), &
-                                          int(numbers, c_int), eps, h)
-        if (finish(status, stat, errmsg) == tsrls_ok) self%handle = h
-    end subroutine symmetry_init
-
-    !> Release the symmetry (nothing if not set).
-    subroutine symmetry_free(self)
-        class(crystal_symmetry_t), intent(inout) :: self
-        if (allocated(self%handle)) then
-            call tsrls_symmetry_free(self%handle)
-            deallocate (self%handle)
-        end if
-    end subroutine symmetry_free
-
-    logical function symmetry_is_set(self)
-        class(crystal_symmetry_t), intent(in) :: self
-        symmetry_is_set = allocated(self%handle)
-    end function symmetry_is_set
-
-    ! Only an unset symmetry can be assigned (two copies of a set one would
-    ! release it twice).
-    subroutine symmetry_assign(lhs, rhs)
-        class(crystal_symmetry_t), intent(inout) :: lhs
-        type(crystal_symmetry_t), intent(in) :: rhs
-        if (allocated(rhs%handle)) &
-            error stop "tres_serols: a crystal_symmetry cannot be copied"
-        call lhs%free()
-    end subroutine symmetry_assign
-
-    subroutine symmetry_final(self)
-        type(crystal_symmetry_t), intent(inout) :: self
-        call self%free()
-    end subroutine symmetry_final
-
     ! --- internals ----------------------------------------------------------
 
     ! Runs a phonon path: on success, h owns the C result.
     function phonon_call(path, values, gradients, points, eigenvectors, &
-                         velocities, offset, options, symmetry, h, stat, &
+                         velocities, offset, options, h, stat, &
                          errmsg, supercell) result(status)
         integer, intent(in) :: path
         real(c_double), intent(in), contiguous, target :: values(:, :, :, :)
@@ -1807,7 +1716,6 @@ contains
                         velocities(:, :, :, :, :, :)
         real(c_double), intent(in), optional :: offset(3)
         type(phonon_options_t), intent(in), optional :: options
-        type(crystal_symmetry_t), intent(in), optional :: symmetry
         type(c_ptr), intent(out) :: h
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
@@ -1817,7 +1725,6 @@ contains
         type(tsrls_phonon_grid) :: grid
         type(tsrls_phonon_options) :: c_options
         integer(c_int64_t), allocatable, target :: pairs(:), flexural(:)
-        type(c_ptr) :: sym
         integer(c_int64_t) :: n_points
 
         h = c_null_ptr
@@ -1826,30 +1733,24 @@ contains
         if (status /= tsrls_ok) return
 
         call phonon_options_c(options, c_options, pairs, flexural)
-        sym = c_null_ptr
-        if (present(symmetry)) then
-            if (allocated(symmetry%handle)) sym = symmetry%handle
-        end if
         n_points = size(points, kind=c_int64_t)
         select case (path)
         case (path_dos)
-            status = tsrls_phonon_dos(grid, points, n_points, c_options, sym, h)
+            status = tsrls_phonon_dos(grid, points, n_points, c_options, h)
         case (path_greens)
-            status = tsrls_phonon_greens(grid, points, n_points, c_options, &
-                                         sym, h)
+            status = tsrls_phonon_greens(grid, points, n_points, c_options, h)
         case (path_pdos)
-            status = tsrls_phonon_pdos(grid, points, n_points, c_options, sym, &
-                                       h)
+            status = tsrls_phonon_pdos(grid, points, n_points, c_options, h)
         case (path_greens_matrix)
             status = tsrls_phonon_greens_matrix(grid, points, n_points, &
                                                 int(supercell, c_int), &
-                                                c_options, sym, h)
+                                                c_options, h)
         case (path_delta_weights)
             status = tsrls_phonon_delta_weights(grid, points, n_points, &
-                                                c_options, sym, h)
+                                                c_options, h)
         case (path_velocity_dos)
             status = tsrls_phonon_velocity_dos(grid, points, n_points, &
-                                               c_options, sym, h)
+                                               c_options, h)
         end select
         status = finish(status, stat, errmsg)
         if (status /= tsrls_ok) h = c_null_ptr
@@ -2166,8 +2067,6 @@ contains
                 c%n_allowed_pairs = size(pairs, kind=c_int64_t)
                 if (size(pairs) > 0) c%allowed_pairs = c_loc(pairs)
             end if
-            c%symmetry_dilate = o%symmetry_dilate
-            c%dof_per_atom = o%dof_per_atom
             c%gamma_acoustic_radius = o%gamma_acoustic_radius
             c%projected_memory_mb = o%projected_memory_mb
             if (allocated(o%flexural_bands)) then

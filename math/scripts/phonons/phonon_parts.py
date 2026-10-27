@@ -1,10 +1,10 @@
-"""Data for Part V (chapters 14-16): the phonon-specific treatments on Si.
+"""Data for Part V (chapters 14 and 15): the phonon-specific treatments on Si.
 
 Writes to math/data/:
   ph_cone.dat      t; along a line crossing the TA degeneracy line Gamma-L
                    (12^3 grid), the exact lower TA band, its per-band
                    tricubic patch, and the pair block's (S - |v|)/2
-  ph_plans.dat     one row per plan (perband, pairs, symmetry, full): relative
+  ph_plans.dat     one row per plan (perband, pairs, full): relative
                    L2 errors of g and Re G against the 64^3 reference, and the
                    run time; ph_plans_low.dat: W; g / sqrt(W) per plan at low W
   ph_debye.dat     omega; g(omega) / omega^2 near omega = 0 from the DOS path,
@@ -37,7 +37,6 @@ from tres_serols import (  # noqa: E402
     phonon_dos,
 )
 from tres_serols.pairs import PairGridData, pair_patches  # noqa: E402
-from tres_serols.symmetry import CrystalSymmetry  # noqa: E402
 
 N = 12
 
@@ -100,16 +99,9 @@ def plans(ph, W, gW, U, V):
     low = read_table("si_spectra_low")
     Wq = np.concatenate([ref["W"], low["W"]])
     n_full = len(ref["W"])
-    sym = CrystalSymmetry.from_cell(
-        ph.primitive.cell, ph.primitive.scaled_positions, ph.primitive.numbers
-    )
     variants = {
         "perband": (PhononGrid(W, gW), {}),
         "pairs": (PhononGrid(W, gW, eigenvectors=U, velocity_matrices=V), {}),
-        "symmetry": (
-            PhononGrid(W, gW, eigenvectors=U, velocity_matrices=V),
-            {"symmetry": sym},
-        ),
         "full": (
             PhononGrid(W, gW, eigenvectors=U, velocity_matrices=V),
             {"gamma_acoustic_radius": 2},
@@ -135,13 +127,13 @@ def plans(ph, W, gW, U, V):
             f"plan {name}: g {eg:.4f}, Re G {er:.4f}, {dt:.0f} s",
             file=sys.stderr,
         )
-        if name in ("pairs", "symmetry"):
+        if name == "pairs":
             print(r.plan.summary(), file=sys.stderr)
     write_table(
         "ph_plans",
         rows,
         "Si 12^3 Green's path, max_depth 3; plan 0 per-band, 1 pairs (numerical\n"
-        "plan), 2 pairs from symmetry, 3 pairs + Gamma block (radius 2);\n"
+        "plan), 2 pairs + Gamma block (radius 2);\n"
         "relative L2 errors against the 64^3 tetrahedron reference for W > 30",
     )
     write_table("ph_plans_low", lowcols, "Si, g / sqrt(W) at low W per plan")

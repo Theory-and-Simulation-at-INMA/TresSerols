@@ -39,7 +39,6 @@ module tres_serols_c
               tsrls_three_phonon_weights_2d, tsrls_three_phonon_integrator_2d_create, &
               tsrls_three_phonon_integrator_2d_free, &
               tsrls_three_phonon_integrator_2d_weights
-    public :: tsrls_symmetry_from_cell, tsrls_symmetry_free
     public :: tsrls_phonon_options_default, tsrls_phonon_dos, &
               tsrls_phonon_greens, tsrls_phonon_pdos, tsrls_phonon_greens_matrix, &
               tsrls_phonon_delta_weights, tsrls_phonon_dos_1d, tsrls_phonon_greens_1d, &
@@ -159,8 +158,6 @@ module tres_serols_c
         integer(c_int) :: fd_order
         type(c_ptr) :: allowed_pairs
         integer(c_int64_t) :: n_allowed_pairs
-        integer(c_int) :: symmetry_dilate
-        integer(c_int) :: dof_per_atom
         integer(c_int) :: gamma_acoustic_radius
         real(c_double) :: projected_memory_mb
         type(c_ptr) :: flexural_bands
@@ -530,26 +527,6 @@ module tres_serols_c
             integer(c_int) :: tsrls_band_velocity_dos_1d
         end function tsrls_band_velocity_dos_1d
 
-        function tsrls_symmetry_from_cell(lattice, positions, n_atoms, &
-                                          numbers, symprec, out) &
-            bind(c, name="tsrls_symmetry_from_cell")
-            import :: c_int, c_int64_t, c_double, c_ptr
-            implicit none
-            real(c_double), intent(in) :: lattice(*), positions(*)
-            integer(c_int64_t), value, intent(in) :: n_atoms
-            integer(c_int), intent(in) :: numbers(*)
-            real(c_double), value, intent(in) :: symprec
-            type(c_ptr), intent(out) :: out
-            integer(c_int) :: tsrls_symmetry_from_cell
-        end function tsrls_symmetry_from_cell
-
-        subroutine tsrls_symmetry_free(symmetry) &
-            bind(c, name="tsrls_symmetry_free")
-            import :: c_ptr
-            implicit none
-            type(c_ptr), value, intent(in) :: symmetry
-        end subroutine tsrls_symmetry_free
-
         subroutine tsrls_phonon_options_default(options) &
             bind(c, name="tsrls_phonon_options_default")
             import :: tsrls_phonon_options
@@ -557,8 +534,7 @@ module tres_serols_c
             type(tsrls_phonon_options), intent(out) :: options
         end subroutine tsrls_phonon_options_default
 
-        ! symmetry: a handle from tsrls_symmetry_from_cell, or c_null_ptr
-        function tsrls_phonon_dos(grid, omega, n, options, symmetry, out) &
+        function tsrls_phonon_dos(grid, omega, n, options, out) &
             bind(c, name="tsrls_phonon_dos")
             import :: c_int, c_int64_t, c_double, c_ptr, tsrls_phonon_grid, &
                 tsrls_phonon_options
@@ -567,13 +543,11 @@ module tres_serols_c
             real(c_double), intent(in) :: omega(*)
             integer(c_int64_t), value, intent(in) :: n
             type(tsrls_phonon_options), intent(in), optional :: options
-            type(c_ptr), value, intent(in) :: symmetry
             type(c_ptr), intent(out) :: out
             integer(c_int) :: tsrls_phonon_dos
         end function tsrls_phonon_dos
 
-        function tsrls_phonon_velocity_dos(grid, omega, n, options, symmetry, &
-                                           out) &
+        function tsrls_phonon_velocity_dos(grid, omega, n, options, out) &
             bind(c, name="tsrls_phonon_velocity_dos")
             import :: c_int, c_int64_t, c_double, c_ptr, tsrls_phonon_grid, &
                 tsrls_phonon_options
@@ -582,7 +556,6 @@ module tres_serols_c
             real(c_double), intent(in) :: omega(*)
             integer(c_int64_t), value, intent(in) :: n
             type(tsrls_phonon_options), intent(in), optional :: options
-            type(c_ptr), value, intent(in) :: symmetry
             type(c_ptr), intent(out) :: out
             integer(c_int) :: tsrls_phonon_velocity_dos
         end function tsrls_phonon_velocity_dos
@@ -613,7 +586,7 @@ module tres_serols_c
             integer(c_int) :: tsrls_phonon_velocity_dos_2d
         end function tsrls_phonon_velocity_dos_2d
 
-        function tsrls_phonon_greens(grid, w, n, options, symmetry, out) &
+        function tsrls_phonon_greens(grid, w, n, options, out) &
             bind(c, name="tsrls_phonon_greens")
             import :: c_int, c_int64_t, c_double, c_ptr, tsrls_phonon_grid, &
                 tsrls_phonon_options
@@ -622,12 +595,11 @@ module tres_serols_c
             real(c_double), intent(in) :: w(*)
             integer(c_int64_t), value, intent(in) :: n
             type(tsrls_phonon_options), intent(in), optional :: options
-            type(c_ptr), value, intent(in) :: symmetry
             type(c_ptr), intent(out) :: out
             integer(c_int) :: tsrls_phonon_greens
         end function tsrls_phonon_greens
 
-        function tsrls_phonon_pdos(grid, omega, n, options, symmetry, out) &
+        function tsrls_phonon_pdos(grid, omega, n, options, out) &
             bind(c, name="tsrls_phonon_pdos")
             import :: c_int, c_int64_t, c_double, c_ptr, tsrls_phonon_grid, &
                 tsrls_phonon_options
@@ -636,13 +608,12 @@ module tres_serols_c
             real(c_double), intent(in) :: omega(*)
             integer(c_int64_t), value, intent(in) :: n
             type(tsrls_phonon_options), intent(in), optional :: options
-            type(c_ptr), value, intent(in) :: symmetry
             type(c_ptr), intent(out) :: out
             integer(c_int) :: tsrls_phonon_pdos
         end function tsrls_phonon_pdos
 
         function tsrls_phonon_greens_matrix(grid, w, n, supercell, options, &
-                                            symmetry, out) &
+                                            out) &
             bind(c, name="tsrls_phonon_greens_matrix")
             import :: c_int, c_int64_t, c_double, c_ptr, tsrls_phonon_grid, &
                 tsrls_phonon_options
@@ -652,13 +623,11 @@ module tres_serols_c
             integer(c_int64_t), value, intent(in) :: n
             integer(c_int), intent(in) :: supercell(3)
             type(tsrls_phonon_options), intent(in), optional :: options
-            type(c_ptr), value, intent(in) :: symmetry
             type(c_ptr), intent(out) :: out
             integer(c_int) :: tsrls_phonon_greens_matrix
         end function tsrls_phonon_greens_matrix
 
-        function tsrls_phonon_delta_weights(grid, w, n, options, symmetry, &
-                                            out) &
+        function tsrls_phonon_delta_weights(grid, w, n, options, out) &
             bind(c, name="tsrls_phonon_delta_weights")
             import :: c_int, c_int64_t, c_double, c_ptr, tsrls_phonon_grid, &
                 tsrls_phonon_options
@@ -667,7 +636,6 @@ module tres_serols_c
             real(c_double), intent(in) :: w(*)
             integer(c_int64_t), value, intent(in) :: n
             type(tsrls_phonon_options), intent(in), optional :: options
-            type(c_ptr), value, intent(in) :: symmetry
             type(c_ptr), intent(out) :: out
             integer(c_int) :: tsrls_phonon_delta_weights
         end function tsrls_phonon_delta_weights

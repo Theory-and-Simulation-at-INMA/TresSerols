@@ -56,8 +56,6 @@ void check_inputs(const PhononGrid& grid, const PhononOptions& o)
         throw InvalidInput("the subdivision depths must be >= 0");
     if (o.fd_order != 2 && o.fd_order != 4)
         throw InvalidInput("fd_order must be 2 or 4");
-    if (o.symmetry_dilate < 0)
-        throw InvalidInput("symmetry_dilate must be >= 0");
     const GridShape& s = grid.bands.shape();
     const Index n = grid.bands.n_bands();
     if (grid.eigenvectors) {
@@ -94,9 +92,6 @@ void check_inputs(const PhononGrid& grid, const PhononOptions& o)
             throw InvalidInput("the acoustic treatment at Gamma needs "
                                "at least 3 bands");
     }
-    if (o.symmetry && !grid.eigenvectors)
-        throw InvalidInput(
-            "symmetry-based detection needs the eigenvectors");
     if (!o.flexural_bands.empty() || o.n_flexural != 0)
         throw InvalidInput(
             "flexural_bands and n_flexural apply in one and "
@@ -183,8 +178,6 @@ Index PhononRun::n_bands() const
 std::string PhononRun::summary() const
 {
     std::string out = report.summary() + "\n" + plan.summary();
-    if (symmetry_summary)
-        out += "\n" + *symmetry_summary;
     for (const auto& w : warnings)
         out += "\nwarning: " + w;
     return out;
@@ -264,31 +257,7 @@ PhononSetup phonon_setup(const PhononGrid& grid,
         bands, options.alpha, options.max_point_span);
     const std::set<BandPair>* allowed =
         options.allowed_pairs ? &*options.allowed_pairs : nullptr;
-    ChannelPlan plan;
-    std::optional<std::string> symmetry_summary;
-    if (options.symmetry) {
-        const CrystalSymmetry& sym = *options.symmetry;
-        const double mismatch =
-            check_grid_symmetry(sym, bands.values());
-        if (!(mismatch <= 1e-6))
-            throw InvalidInput(fmt::format(
-                "the bands are not invariant under the crystal's "
-                "symmetry "
-                "(relative mismatch {:.2g}): symmetry-based detection "
-                "needs a Gamma-centred grid and data consistent with "
-                "the "
-                "given structure",
-                mismatch));
-        const SymmetryContacts contacts =
-            symmetry_contacts(sym, bands.values(), *grid.eigenvectors,
-                              options.dof_per_atom);
-        symmetry_summary = contacts.summary(sym);
-        plan = plan_channels_from_symmetry(
-            contacts, shape, n_bands, &report, options.symmetry_dilate,
-            allowed);
-    }
-    else
-        plan = plan_channels(report, n_bands, allowed);
+    ChannelPlan plan = plan_channels(report, n_bands, allowed);
 
     // --- Gamma: the acoustic block takes over its cubes -------------------
     std::optional<gamma::Model> model;
@@ -400,7 +369,6 @@ PhononSetup phonon_setup(const PhononGrid& grid,
                                 std::move(plan),
                                 {},
                                 std::nullopt,
-                                std::move(symmetry_summary),
                                 std::move(warnings)}};
     setup.zeroed = std::move(zeroed);
     setup.bands = setup.zeroed ? &setup.zeroed->grid() : &grid.bands;

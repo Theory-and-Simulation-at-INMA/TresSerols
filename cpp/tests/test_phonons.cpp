@@ -113,26 +113,6 @@ TEST(Phonons, PairsAndTheAcousticBlockAtGamma)
                                  r.channels[k].size()));
 }
 
-TEST(Phonons, SymmetryBasedDetection)
-{
-    const auto& c = crystal();
-    Eigen::MatrixX3d positions(1, 3);
-    positions << 0.0, 0.0, 0.0;
-    const CrystalSymmetry sym = CrystalSymmetry::from_cell(
-        Eigen::Matrix3d::Identity(), positions, {1});
-    PhononOptions o;
-    o.max_depth = 3;
-    o.symmetry = &sym;
-    o.gamma_acoustic_radius = 0;
-    const PhononDos r = phonon_dos(c.grid(), c.omegas(20), o);
-    ASSERT_TRUE(r.symmetry_summary.has_value());
-    // symmetry finds the TA pair's contacts (on this coarse grid the pair
-    // is then too close to the third band for its block anywhere)
-    EXPECT_EQ(r.plan.rejected_cubes.count({0, 1}), 1u) << r.summary();
-    expect_exact_coverage(r, 3, c.N * c.N * c.N);
-    EXPECT_NEAR(r.total_N()(19), 3.0, 1e-6);
-}
-
 TEST(Phonons, RejectsInconsistentInput)
 {
     const auto& c = crystal();
@@ -183,7 +163,7 @@ TEST(Phonons, CInterfaceMatchesCpp)
     opts.gamma_acoustic_radius = 1;
     tsrls_phonon_result* res = nullptr;
     ASSERT_EQ(tsrls_phonon_greens(&g, e.data(), e.size(), &opts,
-                                  nullptr, &res),
+                                  &res),
               TSRLS_OK)
         << tsrls_last_error();
     const int64_t n_ch = tsrls_phonon_result_n_channels(res);
@@ -211,7 +191,7 @@ TEST(Phonons, CInterfaceMatchesCpp)
     // the DOS path in omega
     const Eigen::VectorXd omega = c.omegas(15);
     ASSERT_EQ(tsrls_phonon_dos(&g, omega.data(), omega.size(), &opts,
-                               nullptr, &res),
+                               &res),
               TSRLS_OK)
         << tsrls_last_error();
     BandArray N_(n_ch, omega.size()), dos(n_ch, omega.size());
@@ -225,30 +205,11 @@ TEST(Phonons, CInterfaceMatchesCpp)
     g.velocities = nullptr;
     res = nullptr;
     EXPECT_EQ(tsrls_phonon_greens(&g, e.data(), e.size(), &opts,
-                                  nullptr, &res),
+                                  &res),
               TSRLS_INVALID_INPUT);
     EXPECT_EQ(res, nullptr);
     EXPECT_NE(std::string(tsrls_last_error()).find("velocity"),
               std::string::npos);
-
-    // symmetry through the C interface
-    const double lattice[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    const double positions[3] = {0, 0, 0};
-    const int numbers[1] = {1};
-    tsrls_symmetry* sym = nullptr;
-    ASSERT_EQ(tsrls_symmetry_from_cell(lattice, positions, 1, numbers,
-                                       1e-5, &sym),
-              TSRLS_OK);
-    g.velocities = reinterpret_cast<const double*>(c.V.data());
-    ASSERT_EQ(
-        tsrls_phonon_greens(&g, e.data(), e.size(), &opts, sym, &res),
-        TSRLS_OK)
-        << tsrls_last_error();
-    EXPECT_NE(
-        std::string(tsrls_phonon_result_summary(res)).find("Pm-3m"),
-        std::string::npos);
-    tsrls_phonon_result_free(res);
-    tsrls_symmetry_free(sym);
 }
 
 TEST(Phonons, ProjectedPathsAddUpToTheScalarOnes)
@@ -403,7 +364,7 @@ TEST(Phonons, CInterfaceProjectedPaths)
 
     tsrls_phonon_result* res = nullptr;
     ASSERT_EQ(tsrls_phonon_pdos(&g, omega.data(), omega.size(), &opts,
-                                nullptr, &res),
+                                &res),
               TSRLS_OK)
         << tsrls_last_error();
     std::vector<double> pdos(3 * omega.size());
@@ -416,8 +377,7 @@ TEST(Phonons, CInterfaceProjectedPaths)
 
     const int supercell[3] = {1, 2, 1};
     ASSERT_EQ(tsrls_phonon_greens_matrix(&g, W.data(), W.size(),
-                                         supercell, &opts, nullptr,
-                                         &res),
+                                         supercell, &opts, &res),
               TSRLS_OK)
         << tsrls_last_error();
     const int64_t dim = tsrls_phonon_result_matrix_dim(res);
@@ -444,7 +404,7 @@ TEST(Phonons, CInterfaceProjectedPaths)
     const PhononDeltaWeights want_d =
         phonon_delta_weights(c.grid(), W, o);
     ASSERT_EQ(tsrls_phonon_delta_weights(&g, W.data(), W.size(), &opts,
-                                         nullptr, &res),
+                                         &res),
               TSRLS_OK)
         << tsrls_last_error();
     ASSERT_EQ(tsrls_phonon_result_matrix_dim(res), 3);
@@ -527,7 +487,7 @@ TEST(Phonons, VelocityDos)
     opts.gamma_acoustic_radius = 1;
     tsrls_phonon_result* res = nullptr;
     ASSERT_EQ(tsrls_phonon_velocity_dos(&g, omega.data(), omega.size(),
-                                        &opts, nullptr, &res),
+                                        &opts, &res),
               TSRLS_OK)
         << tsrls_last_error();
     const int64_t n_ch = tsrls_phonon_result_n_channels(res);
@@ -549,7 +509,7 @@ TEST(Phonons, VelocityDos)
               TSRLS_INVALID_INPUT);
     tsrls_phonon_result_free(res);
     ASSERT_EQ(tsrls_phonon_dos(&g, omega.data(), omega.size(), &opts,
-                               nullptr, &res),
+                               &res),
               TSRLS_OK);
     EXPECT_EQ(
         tsrls_phonon_result_velocity_dos(res, tensor.data(), nullptr),

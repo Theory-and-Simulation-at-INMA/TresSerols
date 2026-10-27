@@ -113,7 +113,7 @@ class PhononGrid(BandGrid):
         order of ``values`` (``numpy.linalg.eigh`` convention), in a gauge
         periodic in reduced coordinates (see
         :func:`tres_serols.pairs.remove_position_phases`). Needed for the
-        pair treatment, the :math:`\Gamma` treatment and symmetry.
+        pair treatment and the :math:`\Gamma` treatment.
     velocity_matrices : array_like, shape (Na, Nb, Nc, 3, n, n), optional
         :math:`U^\dagger (\partial D/\partial u_a) U` at the nodes: the
         dynamical matrix's derivatives

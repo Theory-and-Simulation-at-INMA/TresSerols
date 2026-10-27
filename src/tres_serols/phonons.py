@@ -74,7 +74,6 @@ class PhononRun:
     report: DegeneracyReport | None
     plan: ChannelPlan | None
     stats: dict = field(repr=False)
-    symmetry_summary: str | None = field(default=None, repr=False)
     warnings: tuple[str, ...] = ()
     summary_text: str = field(default="", repr=False)
     #: one and two dimensions: the acoustic models at Gamma, dicts with the
@@ -103,8 +102,8 @@ class PhononRun:
         return sum(1 for c in self.channels if len(c) == 1)
 
     def summary(self) -> str:
-        """What was detected and done: the diagnosis, the plan, the
-        symmetry contacts and any warnings."""
+        """What was detected and done: the diagnosis, the plan and any
+        warnings."""
         return self.summary_text
 
 
@@ -275,11 +274,6 @@ _OPTIONS_DOC = r"""
         calculation stops (:class:`~tres_serols.GammaIsolationError`) if
         they are not isolated from the other bands at every node the
         treatment reads.
-    symmetry : tres_serols.symmetry.CrystalSymmetry, optional
-        Detect the contacts enforced by symmetry exactly, pairs identified
-        by symmetry rather than by position; the numerical diagnosis is kept
-        for accidental contacts. Requires the eigenvectors and a
-        :math:`\Gamma`-centred grid (checked).
     volume_prefactor : float
         Multiplies every result (1: one state per band over the zone).
     max_depth, pair_max_depth, acoustic_max_depth : int
@@ -304,10 +298,6 @@ _OPTIONS_DOC = r"""
         corner within ``alpha`` cells of a contact (a Dirac cone or a line)
         go through the pair's 2×2 block when the eigenvectors are given
         (docs/guide/low_dimensional.md).
-    symmetry_dilate : int
-        Widen the symmetry contact cubes by this many cubes.
-    dof_per_atom : int
-        Eigenvector components per atom (for the symmetry representation).
     num_threads : int
         OpenMP threads; 0 means OpenMP's default.
 """
@@ -434,7 +424,6 @@ def _run(
     flexural_bands=(),
     n_flexural=0,
     gamma_acoustic_radius,
-    symmetry,
     volume_prefactor,
     max_depth,
     pair_max_depth,
@@ -444,8 +433,6 @@ def _run(
     min_overlap,
     fd_order,
     allowed_pairs,
-    symmetry_dilate,
-    dof_per_atom,
     num_threads,
 ):
     """The driver's path ("dos", "greens", "pdos", "greens_matrix",
@@ -502,9 +489,6 @@ def _run(
             if allowed_pairs is None
             else [tuple(p) for p in allowed_pairs]
         ),
-        symmetry=symmetry,
-        symmetry_dilate=symmetry_dilate,
-        dof_per_atom=dof_per_atom,
         gamma_acoustic_radius=gamma_acoustic_radius,
         supercell=tuple(int(s) for s in supercell),
         projected_memory_mb=projected_memory_mb,
@@ -526,7 +510,6 @@ def _run(
         ),
         plan=ChannelPlan._from_core(r["plan"]),
         stats=stats,
-        symmetry_summary=r["symmetry_summary"],
         warnings=tuple(r["warnings"]),
         summary_text=r["summary"],
     )
@@ -605,7 +588,6 @@ def phonon_dos(
     gamma_acoustic_radius: int | None = None,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
-    symmetry=None,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
     pair_max_depth: int = 1,
@@ -615,8 +597,6 @@ def phonon_dos(
     min_overlap: float = 0.5,
     fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
-    symmetry_dilate: int = 0,
-    dof_per_atom: int = 3,
     num_threads: int = 0,
 ) -> PhononDos:
     r"""The DOS path: :math:`N(\omega)` and :math:`g(\omega)` of phonon
@@ -639,7 +619,6 @@ def phonon_dos(
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
-        symmetry=symmetry,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
         pair_max_depth=pair_max_depth,
@@ -649,8 +628,6 @@ def phonon_dos(
         min_overlap=min_overlap,
         fd_order=fd_order,
         allowed_pairs=allowed_pairs,
-        symmetry_dilate=symmetry_dilate,
-        dof_per_atom=dof_per_atom,
         num_threads=num_threads,
     )
 
@@ -663,7 +640,6 @@ def phonon_velocity_dos(
     gamma_acoustic_radius: int | None = None,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
-    symmetry=None,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
     pair_max_depth: int = 1,
@@ -673,8 +649,6 @@ def phonon_velocity_dos(
     min_overlap: float = 0.5,
     fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
-    symmetry_dilate: int = 0,
-    dof_per_atom: int = 3,
     num_threads: int = 0,
 ) -> PhononVelocityDos:
     r"""The velocity-weighted DOS of phonon bands at the frequencies
@@ -713,7 +687,6 @@ def phonon_velocity_dos(
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
-        symmetry=symmetry,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
         pair_max_depth=pair_max_depth,
@@ -723,8 +696,6 @@ def phonon_velocity_dos(
         min_overlap=min_overlap,
         fd_order=fd_order,
         allowed_pairs=allowed_pairs,
-        symmetry_dilate=symmetry_dilate,
-        dof_per_atom=dof_per_atom,
         num_threads=num_threads,
     )
     if lattice is None:
@@ -749,7 +720,6 @@ def phonon_greens(
     gamma_acoustic_radius: int | None = None,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
-    symmetry=None,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
     pair_max_depth: int = 1,
@@ -759,8 +729,6 @@ def phonon_greens(
     min_overlap: float = 0.5,
     fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
-    symmetry_dilate: int = 0,
-    dof_per_atom: int = 3,
     num_threads: int = 0,
 ) -> PhononGreens:
     r"""The Green's-function path: :math:`G(W) = \re G(W) + i \im G(W)` of
@@ -775,7 +743,6 @@ def phonon_greens(
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
-        symmetry=symmetry,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
         pair_max_depth=pair_max_depth,
@@ -785,8 +752,6 @@ def phonon_greens(
         min_overlap=min_overlap,
         fd_order=fd_order,
         allowed_pairs=allowed_pairs,
-        symmetry_dilate=symmetry_dilate,
-        dof_per_atom=dof_per_atom,
         num_threads=num_threads,
     )
 
@@ -798,7 +763,6 @@ def phonon_pdos(
     gamma_acoustic_radius: int | None = None,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
-    symmetry=None,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
     pair_max_depth: int = 1,
@@ -808,8 +772,6 @@ def phonon_pdos(
     min_overlap: float = 0.5,
     fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
-    symmetry_dilate: int = 0,
-    dof_per_atom: int = 3,
     num_threads: int = 0,
     projected_memory_mb: float = 512.0,
 ) -> PhononPdos:
@@ -831,7 +793,6 @@ def phonon_pdos(
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
-        symmetry=symmetry,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
         pair_max_depth=pair_max_depth,
@@ -841,8 +802,6 @@ def phonon_pdos(
         min_overlap=min_overlap,
         fd_order=fd_order,
         allowed_pairs=allowed_pairs,
-        symmetry_dilate=symmetry_dilate,
-        dof_per_atom=dof_per_atom,
         num_threads=num_threads,
     )
 
@@ -855,7 +814,6 @@ def phonon_greens_matrix(
     gamma_acoustic_radius: int | None = None,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
-    symmetry=None,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
     pair_max_depth: int = 1,
@@ -865,8 +823,6 @@ def phonon_greens_matrix(
     min_overlap: float = 0.5,
     fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
-    symmetry_dilate: int = 0,
-    dof_per_atom: int = 3,
     num_threads: int = 0,
     projected_memory_mb: float = 512.0,
 ) -> PhononGreensMatrix:
@@ -897,7 +853,6 @@ def phonon_greens_matrix(
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
-        symmetry=symmetry,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
         pair_max_depth=pair_max_depth,
@@ -907,8 +862,6 @@ def phonon_greens_matrix(
         min_overlap=min_overlap,
         fd_order=fd_order,
         allowed_pairs=allowed_pairs,
-        symmetry_dilate=symmetry_dilate,
-        dof_per_atom=dof_per_atom,
         num_threads=num_threads,
     )
 
@@ -920,7 +873,6 @@ def phonon_delta_weights(
     gamma_acoustic_radius: int | None = None,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
-    symmetry=None,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
     pair_max_depth: int = 1,
@@ -930,8 +882,6 @@ def phonon_delta_weights(
     min_overlap: float = 0.5,
     fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
-    symmetry_dilate: int = 0,
-    dof_per_atom: int = 3,
     num_threads: int = 0,
     projected_memory_mb: float = 512.0,
 ) -> PhononDeltaWeights:
@@ -954,7 +904,6 @@ def phonon_delta_weights(
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
-        symmetry=symmetry,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
         pair_max_depth=pair_max_depth,
@@ -964,8 +913,6 @@ def phonon_delta_weights(
         min_overlap=min_overlap,
         fd_order=fd_order,
         allowed_pairs=allowed_pairs,
-        symmetry_dilate=symmetry_dilate,
-        dof_per_atom=dof_per_atom,
         num_threads=num_threads,
     )
 

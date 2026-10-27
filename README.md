@@ -93,8 +93,6 @@ installed system-wide:
   locking, since the library's threads call it concurrently
   ([docs/guide/parallelization.md](docs/guide/parallelization.md);
   `-DTRES_SEROLS_WITH_OPENBLAS=OFF` leaves Eigen on its own kernels);
-- [spglib](https://spglib.readthedocs.io) 2.7.0 (crystal symmetry, through
-  its C API);
 - [fmt](https://fmt.dev) 12.2.0 (string formatting);
 - [GoogleTest](https://github.com/google/googletest) 1.18.0 (C++ tests
   only).
@@ -298,14 +296,6 @@ over the grid. Only each block's own elements are read (the 2×2 block of a
 pair, the 3×3 block of the acoustic bands), never those between a block and
 the other bands.
 
-With the crystal structure and a Γ-centred grid, symmetry (via spglib) can
-be used to detect the contacts exactly (which bands are degenerate by
-symmetry, and where three bands meet):
-`phonon_dos(grid, omega, symmetry=CrystalSymmetry.from_cell(lattice, positions, numbers))`,
-and likewise for `phonon_greens` (`tres_serols.symmetry`, opt-in; see
-[docs/symmetry.md](docs/symmetry.md) for what it does and its accuracy
-trade-off).
-
 Only the treated pairs' totals are available (per-channel rows are
 partial). See [docs/change_of_basis.md](docs/change_of_basis.md) for the
 derivation, exactly what is interpolated, the detection rules, and results
@@ -340,9 +330,8 @@ The phonon driver is in the C++ library (`tres_serols/phonons.hpp`:
 `PhononGrid`, `PhononOptions`, `phonon_dos`, `phonon_greens`, and the
 functions of the next sections) and in its C interface (`tsrls_phonon_dos`,
 `tsrls_phonon_greens`, `tsrls_phonon_pdos`, `tsrls_phonon_greens_matrix`,
-`tsrls_phonon_delta_weights`, with `tsrls_symmetry_from_cell` for
-symmetry; results through an opaque `tsrls_phonon_result` handle, read with
-`tsrls_phonon_result_dos`, `tsrls_phonon_result_greens` and the like). The
+`tsrls_phonon_delta_weights`; results through an opaque
+`tsrls_phonon_result` handle, read with `tsrls_phonon_result_dos`, `tsrls_phonon_result_greens` and the like). The
 per-band engine is `band_dos` / `band_greens` in C++ and `tsrls_band_dos` /
 `tsrls_band_greens` in C; the one- and two-dimensional versions carry the
 suffixes `_1d` and `_2d` in C.
@@ -420,7 +409,7 @@ monolayer and a WS₂ nanotube) are in [lowdim_data/](lowdim_data); see
 CMakeLists.txt          top-level build: libtres_serols, its tests, the Python
                         module, the Fortran interface
 cmake/Dependencies.cmake  pinned third-party C/C++ dependencies (Eigen, OpenBLAS,
-                        spglib, fmt, GoogleTest)
+                        fmt, GoogleTest)
 cpp/
     include/tres_serols/  public C++ headers and the C API (tres_serols.h)
         bands.hpp           BandGrid, band_dos, band_greens: the per-band engine (3D)
@@ -431,7 +420,6 @@ cpp/
         three_phonon.hpp    three-phonon delta-function weights
         subperiodic.hpp     layers, wires, sections of a 3D zone
         degeneracy.hpp      contact detection and the per-cube plan
-        symmetry.hpp        crystal symmetry (spglib), symmetry-enforced contacts
         gauge.hpp           eigenvectors / velocity matrices to the periodic gauge
         grid.hpp, strided_view.hpp, errors.hpp
         tres_serols.h       C interface (explicit strides; C and Fortran order)
@@ -465,7 +453,6 @@ cpp/
                             the two- and one-dimensional phonon paths
         subperiodic.cpp     sections of a zone, reduced derivatives, mirrors
         degeneracy.cpp      contact detection, per-cube plan
-        symmetry.cpp        spglib wrapper, little groups, symmetry contacts
         gauge.cpp           periodic gauge of eigenvectors / velocity matrices
         phonon_setup.hpp, phonons.cpp   the phonon driver
         grid.cpp            grid validation
@@ -490,8 +477,6 @@ src/tres_serols/
     pairs.py            touching band pairs via their effective 2x2 block
                         (docs/change_of_basis.md)
     degeneracy.py       detects touching pairs, per-cube plan (diagnostics)
-    symmetry.py         spglib symmetry: little groups, representations,
-                        symmetry-enforced contacts (docs/symmetry.md)
     acoustic.py         the three acoustic bands around Gamma via their 3x3
                         block (docs/acoustic_gamma_block.md)
     validation.py       Hilbert-transform cross-check
@@ -505,7 +490,6 @@ tests/
     test_integration.py   end-to-end sum-rule / Hilbert-transform cross-checks
     test_pairs.py         effective-block pair integration (synthetic touching pair)
     test_degeneracy.py    contact detection, per-cube plan, phonon driver
-    test_symmetry.py      symmetry operations, irreducibility, symmetry contacts
     test_acoustic.py      acoustic 3x3 block at Gamma (quadrature, patches,
                           model, radial quadrature, rules, driver)
     test_noncubic.py      end to end on a non-cubic grid (tetragonal crystal)
@@ -592,7 +576,7 @@ defined by multivariate polynomials," *Journal of Computational Physics*
 TresSerols is licensed under the [Apache License, Version 2.0](LICENSE).
 Third-party components keep their own licenses, listed in [NOTICE](NOTICE)
 with their full texts under `licenses/`: Eigen (MPL-2.0), fmt (MIT),
-OpenBLAS and spglib (BSD 3-Clause), all fetched at build time and compiled
+OpenBLAS (BSD 3-Clause), all fetched at build time and compiled
 into the library; phonopy's silicon example dataset in
 `examples/si_phonopy_data/` (BSD 3-Clause); and the WS₂ nanotube data in
 `lowdim_data/WS2_nanotube_6_6/`, from the PULGON project's `transmission`

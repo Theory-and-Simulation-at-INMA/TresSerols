@@ -578,4 +578,4 @@ reference self-checks, run
 ```sh
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python examples/phonopy_silicon_low_frequency_demo.py --grid 24 --omega-points 31
 ```
-The math book (`math/`, chapter 22) discusses these results.
+The math book (`math/`, chapter 21) discusses these results.

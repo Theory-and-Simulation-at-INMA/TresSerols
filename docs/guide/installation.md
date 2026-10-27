@@ -22,7 +22,6 @@ system-wide:
 |---|---|---|
 | [Eigen](https://eigen.tuxfamily.org) | 5.0.1 | linear algebra |
 | [OpenBLAS](https://www.openblas.net) | 0.3.34 | behind Eigen; built from source without Fortran, single-threaded, with locking |
-| [spglib](https://spglib.readthedocs.io) | 2.7.0 | crystal symmetry, through its C API |
 | [fmt](https://fmt.dev) | 12.2.0 | string formatting |
 | [GoogleTest](https://github.com/google/googletest) | 1.18.0 | C++ tests only |
 
@@ -69,8 +68,8 @@ Another CMake project then finds it with `find_package(tres_serols CONFIG)`
 (with the prefix in `CMAKE_PREFIX_PATH`) and links against
 `tres_serols::tres_serols` or, for Fortran, `tres_serols::fortran`
 (`find_package(tres_serols CONFIG COMPONENTS fortran)` requires it). The
-installed library carries OpenBLAS, spglib, fmt and the OpenMP runtime
-inside it; C++ users of its headers need Eigen 5.0.1 on their include path.
+installed library carries OpenBLAS, fmt and the OpenMP runtime inside
+it; C++ users of its headers need Eigen 5.0.1 on their include path.
 
 See {doc}`c_cpp` to use it from C or C++. With
 `-DTRES_SEROLS_BUILD_FORTRAN=ON` (needs a Fortran 2018 compiler, e.g.

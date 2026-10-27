@@ -24,7 +24,7 @@ class ZeroedAtGamma; // the bands with the acoustic ones 0 at Gamma
 
 struct PhononSetup
 {
-    // the diagnosis, the plan, the symmetry summary and the warnings (the
+    // the diagnosis, the plan and the warnings (the
     // channels and the statistics are the integration's)
     PhononRun run;
     std::shared_ptr<const ZeroedAtGamma> zeroed;

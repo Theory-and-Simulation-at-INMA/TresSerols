@@ -19,7 +19,7 @@ types and their components.
 | Entity | Rule | Examples |
 |---|---|---|
 | Module | `tres_serols` prefix; the file has its name | `tres_serols_c` in `tres_serols_c.f90` |
-| Derived type | `_t` suffix | `phonon_options_t`, `crystal_symmetry_t` |
+| Derived type | `_t` suffix | `phonon_options_t`, `phonon_dos_result_t` |
 | Number of things | `n_` prefix and a descriptive noun | `n_bands`, `n_nodes` |
 | Logical | Reads as a statement when possible | `is_set` |
 | Named constant | Lowercase, `parameter` | `tsrls_ok`, `tsrls_invalid_input` |

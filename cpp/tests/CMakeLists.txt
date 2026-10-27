@@ -13,7 +13,6 @@ add_executable(tres_serols_tests
     test_blocks.cpp
     test_degeneracy.cpp
     test_gamma.cpp
-    test_symmetry.cpp
     test_phonons.cpp
     test_three_phonon.cpp
     test_three_phonon_2d.cpp

@@ -75,11 +75,6 @@ Included by `phonons.hpp`: the same functions, overloaded on the grid type.
 ```{doxygenfile} degeneracy.hpp
 ```
 
-## Crystal symmetry: `symmetry.hpp`
-
-```{doxygenfile} symmetry.hpp
-```
-
 ## Periodic gauge: `gauge.hpp`
 
 ```{doxygenfile} gauge.hpp

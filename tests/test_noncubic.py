@@ -1,7 +1,6 @@
 """
 End-to-end tests on non-cubic (Na, Nb, Nc) grids: the automatic driver
-with pair blocks, the acoustic block at Gamma and symmetry-based detection,
-on a tetragonal spring crystal (c/a = 1.6) where a grid with fewer points
+with pair blocks and the acoustic block at Gamma, on a tetragonal spring crystal (c/a = 1.6) where a grid with fewer points
 along c* is the natural choice.
 """
 
@@ -10,7 +9,6 @@ import pytest
 from fixtures import per_band, phonon_both, tetragonal_crystal
 
 from tres_serols import BandGrid, PhononGrid
-from tres_serols.symmetry import CrystalSymmetry, check_grid_symmetry
 
 SHAPE = (
     8,
@@ -41,29 +39,12 @@ def tetragonal():
     return crystal, data, U, V, Wq
 
 
-def test_grid_symmetry_needs_a_compatible_grid(tetragonal):
-    crystal, data, *_ = tetragonal
-    sym = CrystalSymmetry.from_cell(
-        crystal.lattice, crystal.positions, crystal.numbers
-    )
-    assert check_grid_symmetry(sym, data.values) < 1e-9
-    W, *_ = crystal.grid_data(
-        (8, 6, 6)
-    )  # a != b: the four-fold axis does not map the grid
-    assert check_grid_symmetry(sym, W) == np.inf
-
-
-@pytest.mark.parametrize("use_symmetry", [False, True])
-def test_auto_on_a_non_cubic_grid(tetragonal, use_symmetry):
+def test_auto_on_a_non_cubic_grid(tetragonal):
     crystal, data, U, V, Wq = tetragonal
     # radius 0: the Gamma treatment reads the nodes within 2 steps of Gamma
     # (with radius 2, 4 steps: along c that is past the zone boundary, where
     # an acoustic band meets an optical one on this coarse grid -- rejected)
     kw = dict(max_depth=3, gamma_acoustic_radius=0)
-    if use_symmetry:
-        kw["symmetry"] = CrystalSymmetry.from_cell(
-            crystal.lattice, crystal.positions, crystal.numbers
-        )
     r = phonon_both(
         PhononGrid(
             data.values, data.gradients, eigenvectors=U, velocity_matrices=V

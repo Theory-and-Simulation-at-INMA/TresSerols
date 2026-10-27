@@ -1,7 +1,7 @@
 ! The phonon paths of the module tres_serols: a simple cubic crystal (one
 ! atom, nearest- and next-nearest-neighbour springs) on a 6^3 grid, against
-! the C interface on the same data in C order; symmetry, options, results
-! and errors.
+! the C interface on the same data in C order; options, results and
+! errors.
 program test_phonons
     use, intrinsic :: iso_c_binding, only: c_double, c_double_complex, &
                                                                               c_int, c_int64_t, c_loc, c_ptr, c_null_ptr
@@ -11,7 +11,6 @@ program test_phonons
                              tsrls_phonon_pdos, tsrls_phonon_greens_matrix, tsrls_phonon_result_free, &
                              tsrls_phonon_result_dos, tsrls_phonon_result_greens, &
                              tsrls_phonon_result_pdos, tsrls_phonon_result_greens_matrix, &
-                             tsrls_symmetry_from_cell, tsrls_symmetry_free, &
                              tsrls_three_phonon_options, tsrls_three_phonon_options_default, &
                              tsrls_three_phonon_weights, tsrls_three_phonon_result_count, &
                              tsrls_three_phonon_result_get, tsrls_three_phonon_result_free
@@ -27,13 +26,11 @@ program test_phonons
     complex(c_double_complex), allocatable, target :: u_c(:, :, :, :, :), &
                                                       v_c(:, :, :, :, :, :), gm_c(:, :, :)
     real(c_double), allocatable :: c_a(:, :), c_b(:, :)
-    real(c_double) :: pi, omega(n_w), w(n_w), wm(n_m), lattice(3, 3), &
-                      positions(3, 1), w_max
+    real(c_double) :: pi, omega(n_w), w(n_w), wm(n_m), w_max
     type(phonon_options_t) :: options, projected
     type(tsrls_phonon_options) :: c_options
     type(tsrls_phonon_grid) :: grid
-    type(crystal_symmetry_t) :: symmetry
-    type(c_ptr) :: c_symmetry, h
+    type(c_ptr) :: h
     type(phonon_dos_result_t) :: d, d2
     type(phonon_velocity_dos_result_t) :: vd
     type(phonon_greens_result_t) :: g
@@ -76,39 +73,25 @@ program test_phonons
                options%fd_order == c_options%fd_order .and. &
                .not. allocated(options%allowed_pairs) .and. &
                c_options%n_allowed_pairs < 0 .and. &
-               options%symmetry_dilate == c_options%symmetry_dilate .and. &
-               options%dof_per_atom == c_options%dof_per_atom .and. &
                options%gamma_acoustic_radius == &
                c_options%gamma_acoustic_radius .and. &
                options%projected_memory_mb == c_options%projected_memory_mb, &
                "default options")
 
-    ! the symmetry: errors, then the crystal's
-    lattice = 0
-    do i = 1, 3
-        lattice(i, i) = 1
-    end do
-    positions = 0
-    call symmetry%init(lattice, positions, [1, 1], stat=stat, errmsg=msg)
-    call check(stat == tsrls_invalid_input .and. index(msg, "positions") > 0 &
-               .and. .not. symmetry%is_set(), "symmetry shapes")
-    call symmetry%init(lattice, positions, [1])
-    call check(symmetry%is_set(), "symmetry set")
-
     options%gamma_acoustic_radius = 1
     options%max_depth = 3
     call phonon_dos(values, gradients, omega, d, eigenvectors=u, &
-                    velocities=v, options=options, symmetry=symmetry)
+                    velocities=v, options=options)
     call phonon_greens(values, gradients, w, g, eigenvectors=u, &
-                       velocities=v, options=options, symmetry=symmetry)
+                       velocities=v, options=options)
     ! the projected paths without the (costly) Gamma treatment
     projected = options
     projected%gamma_acoustic_radius = -1
     call phonon_pdos(values, gradients, omega, pd, eigenvectors=u, &
-                     velocities=v, options=projected, symmetry=symmetry)
+                     velocities=v, options=projected)
     call phonon_greens_matrix(values, gradients, wm, [1, 1, 2], gm, &
                               eigenvectors=u, velocities=v, &
-                              options=projected, symmetry=symmetry)
+                              options=projected)
 
     ! channels (each a treatment of some cubes): every band in one, the
     ! acoustic block (1, 2, 3) and the pair (1, 2) among them
@@ -134,7 +117,7 @@ program test_phonons
     ! the modes' DOS adds up to the DOS with the same options (to the
     ! projected path's accuracy)
     call phonon_dos(values, gradients, omega, d2, eigenvectors=u, &
-                    velocities=v, options=projected, symmetry=symmetry)
+                    velocities=v, options=projected)
     associate (dos_tot => d2%total_dos())
         call check(maxval(abs(sum(pd%pdos, dim=2) - dos_tot)) &
                    < 1e-3_c_double * maxval(dos_tot), "sum of the pdos")
@@ -142,8 +125,7 @@ program test_phonons
     ! the velocity-weighted DOS: the DOS path's channels and g, and a
     ! symmetric tensor with a nonnegative diagonal
     call phonon_velocity_dos(values, gradients, omega, vd, eigenvectors=u, &
-                             velocities=v, options=projected, &
-                             symmetry=symmetry)
+                             velocities=v, options=projected)
     call check(size(vd%channels) == size(d2%channels) .and. &
                all(shape(vd%tensor) == [3, 3, n_w, size(vd%channels)]), &
                "velocity DOS shapes")
@@ -164,8 +146,7 @@ program test_phonons
     ! the delta weights: their one-cell matrices are the supercell's
     ! diagonal blocks, and they contract to gamma_delta
     call phonon_delta_weights(values, gradients, wm, dw, eigenvectors=u, &
-                              velocities=v, options=projected, &
-                              symmetry=symmetry)
+                              velocities=v, options=projected)
     call check(size(dw%first) == n_m + 1 .and. &
                dw%first(n_m + 1) == size(dw%weights) + 1, "weights' layout")
     do p = 1, n_m
@@ -206,19 +187,15 @@ program test_phonons
     grid%velocities_strides = strides([ng, ng, ng, 3, n, n])
     c_options%gamma_acoustic_radius = 1
     c_options%max_depth = 3
-    call check(tsrls_symmetry_from_cell(lattice, positions, 1_c_int64_t, &
-                                        [1_c_int], 1e-5_c_double, &
-                                        c_symmetry) == tsrls_ok, "C symmetry")
 
     allocate (c_a(n_w, size(d%channels)), c_b(n_w, size(d%channels)))
     call check(tsrls_phonon_dos(grid, omega, int(n_w, c_int64_t), &
-                                c_options, c_symmetry, h) == tsrls_ok, "C dos")
+                                c_options, h) == tsrls_ok, "C dos")
     call check(tsrls_phonon_result_dos(h, c_a, c_b) == tsrls_ok, "C dos values")
     call tsrls_phonon_result_free(h)
     call check(same(d%n, c_a) .and. same(d%dos, c_b), "dos: Fortran = C")
 
-    call check(tsrls_phonon_greens(grid, w, int(n_w, c_int64_t), c_options, &
-                                   c_symmetry, h) == tsrls_ok, "C greens")
+    call check(tsrls_phonon_greens(grid, w, int(n_w, c_int64_t), c_options, h) == tsrls_ok, "C greens")
     call check(tsrls_phonon_result_greens(h, c_a, c_b) == tsrls_ok, &
                "C greens values")
     call tsrls_phonon_result_free(h)
@@ -229,7 +206,7 @@ program test_phonons
     allocate (c_a(n_w, n))
     c_options%gamma_acoustic_radius = -1
     call check(tsrls_phonon_pdos(grid, omega, int(n_w, c_int64_t), &
-                                 c_options, c_symmetry, h) == tsrls_ok, "C pdos")
+                                 c_options, h) == tsrls_ok, "C pdos")
     call check(tsrls_phonon_result_pdos(h, c_a) == tsrls_ok, "C pdos values")
     call tsrls_phonon_result_free(h)
     call check(same(pd%pdos, c_a), "pdos: Fortran = C")
@@ -237,7 +214,7 @@ program test_phonons
     allocate (gm_c(2 * n, 2 * n, n_m))
     call check(tsrls_phonon_greens_matrix(grid, wm, int(n_m, c_int64_t), &
                                           [1_c_int, 1_c_int, 2_c_int], &
-                                          c_options, c_symmetry, h) == tsrls_ok, &
+                                          c_options, h) == tsrls_ok, &
                "C Green's-function matrix")
     call check(tsrls_phonon_result_greens_matrix(h, c_loc(gm_c), c_null_ptr) &
                == tsrls_ok, "C Green's-function matrix values")
@@ -247,7 +224,6 @@ program test_phonons
         call check(same_c(gm%gamma_pv(:, :, p), &
                           transpose(gm_c(:, :, p))), "Green's-function matrix: Fortran = C")
     end do
-    call tsrls_symmetry_free(c_symmetry)
 
     ! three-phonon processes: the same weights as through the C interface,
     ! in 1-based nodes and bands
@@ -327,9 +303,6 @@ program test_phonons
                     stat=stat, errmsg=msg)
     call check(stat == tsrls_invalid_input .and. index(msg, "fd_order") > 0 &
                .and. .not. allocated(d%n), "error from the library")
-
-    call symmetry%free()
-    call check(.not. symmetry%is_set(), "symmetry freed")
 
 contains
 

@@ -208,15 +208,6 @@ tsrls_status tsrls_band_velocity_dos_1d(
 
 /* --- phonons (see phonons.hpp) ------------------------------------------ */
 
-/** The crystal's symmetry, from spglib: lattice vectors as rows (row-major
- * 3x3), fractional positions (n_atoms, 3) row-major, species numbers.
- * Release with tsrls_symmetry_free. */
-typedef struct tsrls_symmetry tsrls_symmetry;
-tsrls_status tsrls_symmetry_from_cell(
-    const double* lattice, const double* positions, int64_t n_atoms,
-    const int* numbers, double symprec, tsrls_symmetry** out);
-void tsrls_symmetry_free(tsrls_symmetry* symmetry);
-
 /** The phonon bands: \f$W = \omega^2\f$ and its gradients as `bands` (sorted
  * by value at each node), plus optionally
  * - `eigenvectors[i, j, k, r, n]` (Na, Nb, Nc, n_bands, n_bands)
@@ -251,8 +242,6 @@ typedef struct
      * n_allowed_pairs < 0 (default) means any pair */
     const int64_t* allowed_pairs;
     int64_t n_allowed_pairs;
-    int symmetry_dilate; /**< default 0 */
-    int dof_per_atom;    /**< default 3 */
     /** the acoustic treatment at \f$\Gamma\f$: patches up to this many cubes
      * from \f$\Gamma\f$ (\f$< 2\f$: the model's box only); negative
      * (default): off */
@@ -280,12 +269,11 @@ typedef struct tsrls_phonon_result tsrls_phonon_result;
 /** The DOS path at n frequencies \f$\omega\f$ (\f$W = \omega^2\f$; negative
  * \f$\omega\f$ for imaginary modes, \f$W = -\omega^2\f$): \f$N(\omega)\f$ and
  * \f$g(\omega)\f$ per channel.
- * `options` may be NULL for the defaults, `symmetry` NULL for numerical
- * detection only. On success *out owns a new result. */
+ * `options` may be NULL for the defaults. On success *out owns a new
+ * result. */
 tsrls_status tsrls_phonon_dos(const tsrls_phonon_grid* grid,
                               const double* omega, int64_t n,
                               const tsrls_phonon_options* options,
-                              const tsrls_symmetry* symmetry,
                               tsrls_phonon_result** out);
 /** The velocity-weighted DOS at n frequencies \f$\omega\f$, per channel:
  * the six components (00, 11, 22, 12, 02, 01) of \f$\sum_\lambda \int
@@ -299,45 +287,41 @@ tsrls_status tsrls_phonon_dos(const tsrls_phonon_grid* grid,
  * with the direct lattice vectors as the rows of \f$A\f$. */
 tsrls_status tsrls_phonon_velocity_dos(
     const tsrls_phonon_grid* grid, const double* omega, int64_t n,
-    const tsrls_phonon_options* options, const tsrls_symmetry* symmetry,
-    tsrls_phonon_result** out);
+    const tsrls_phonon_options* options, tsrls_phonon_result** out);
 /** The Green's-function path at n values of \f$W\f$: \f$\re G(W)\f$ and
  * \f$\im G(W)\f$ per channel;
- * `options`, `symmetry` and `out` as for tsrls_phonon_dos. */
+ * `options` and `out` as for tsrls_phonon_dos. */
 tsrls_status tsrls_phonon_greens(const tsrls_phonon_grid* grid,
                                  const double* W, int64_t n,
                                  const tsrls_phonon_options* options,
-                                 const tsrls_symmetry* symmetry,
                                  tsrls_phonon_result** out);
 /** The projected DOS path at n frequencies \f$\omega\f$: per mode (a row of
  * the eigenvectors) the DOS weighted by \f$\lvert U_{an} \rvert^2\f$ (see
- * phonons.hpp, PhononPdos); needs the eigenvectors. `options`, `symmetry`
- * and `out` as for tsrls_phonon_dos. */
+ * phonons.hpp, PhononPdos); needs the eigenvectors. `options` and
+ * `out` as for tsrls_phonon_dos. */
 tsrls_status tsrls_phonon_pdos(const tsrls_phonon_grid* grid,
                                const double* omega, int64_t n,
                                const tsrls_phonon_options* options,
-                               const tsrls_symmetry* symmetry,
                                tsrls_phonon_result** out);
 /** The supercell Green's matrix path at n values of \f$W\f$: for a supercell
  * of supercell[0] x supercell[1] x supercell[2] unit cells, the Hermitian
  * \f$\Gamma^{PV}\f$ and \f$\Gamma^\delta\f$ of \f$G = (W - D)^{-1} =
  * \Gamma^{PV} - i \pi \Gamma^\delta\f$ (see phonons.hpp,
- * PhononGreensMatrix); needs the eigenvectors. `options`, `symmetry` and
- * `out` as for tsrls_phonon_dos. */
+ * PhononGreensMatrix); needs the eigenvectors. `options` and `out`
+ * as for tsrls_phonon_dos. */
 tsrls_status tsrls_phonon_greens_matrix(
     const tsrls_phonon_grid* grid, const double* W, int64_t n,
     const int* supercell, const tsrls_phonon_options* options,
-    const tsrls_symmetry* symmetry, tsrls_phonon_result** out);
+    tsrls_phonon_result** out);
 /** The delta-function weights path at n values of \f$W\f$ (see phonons.hpp,
  * PhononDeltaWeights): the one-cell \f$\Gamma^{PV}\f$ and
  * \f$\Gamma^\delta\f$ (read with tsrls_phonon_result_greens_matrix, dim =
  * n_bands) and the sparse quadrature weights of \f$\delta(W - D)\f$ at the
  * nodes (tsrls_phonon_result_delta_weights); needs the eigenvectors.
- * `options`, `symmetry` and `out` as for tsrls_phonon_dos. */
+ * `options` and `out` as for tsrls_phonon_dos. */
 tsrls_status tsrls_phonon_delta_weights(
     const tsrls_phonon_grid* grid, const double* W, int64_t n,
-    const tsrls_phonon_options* options, const tsrls_symmetry* symmetry,
-    tsrls_phonon_result** out);
+    const tsrls_phonon_options* options, tsrls_phonon_result** out);
 
 /* --- three-phonon processes (see three_phonon.hpp) ---------------------- */
 
@@ -608,7 +592,7 @@ int64_t tsrls_phonon_result_n_delta_weights(
 tsrls_status tsrls_phonon_result_delta_weights(
     const tsrls_phonon_result* result, int64_t* start, int64_t* node,
     int64_t* row, int64_t* col, double* value);
-/** The diagnosis, the plan, the symmetry contacts and any warnings (valid
+/** The diagnosis, the plan and any warnings (valid
  * while the result lives). */
 const char* tsrls_phonon_result_summary(
     const tsrls_phonon_result* result);

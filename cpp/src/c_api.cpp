@@ -74,11 +74,6 @@ tres_serols::BandGrid band_grid(const tsrls_band_grid& b)
 
 } // namespace
 
-struct tsrls_symmetry
-{
-    tres_serols::CrystalSymmetry sym;
-};
-
 struct tsrls_band_weights
 {
     tres_serols::BandDeltaWeights weights;
@@ -695,34 +690,6 @@ tsrls_status tsrls_band_weights_get(const tsrls_band_weights* weights,
     });
 }
 
-void tsrls_symmetry_free(tsrls_symmetry* symmetry)
-{
-    delete symmetry;
-}
-
-tsrls_status tsrls_symmetry_from_cell(
-    const double* lattice, const double* positions, int64_t n_atoms,
-    const int* numbers, double symprec, tsrls_symmetry** out)
-{
-    using namespace tres_serols;
-    return guarded([&] {
-        if (!lattice || !positions || !numbers || !out)
-            throw InvalidInput("null pointer argument");
-        if (n_atoms < 1)
-            throw InvalidInput("n_atoms must be >= 1");
-        const Eigen::Matrix3d L = Eigen::Map<
-            const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(
-            lattice);
-        const Eigen::MatrixX3d P =
-            Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, 3,
-                                           Eigen::RowMajor>>(
-                positions, n_atoms, 3);
-        *out = new tsrls_symmetry{CrystalSymmetry::from_cell(
-            L, P, std::vector<int>(numbers, numbers + n_atoms),
-            symprec)};
-    });
-}
-
 void tsrls_phonon_options_default(tsrls_phonon_options* options)
 {
     const tres_serols::PhononOptions d;
@@ -737,8 +704,6 @@ void tsrls_phonon_options_default(tsrls_phonon_options* options)
     options->fd_order = d.fd_order;
     options->allowed_pairs = nullptr;
     options->n_allowed_pairs = -1;
-    options->symmetry_dilate = d.symmetry_dilate;
-    options->dof_per_atom = d.dof_per_atom;
     options->gamma_acoustic_radius = -1;
     options->projected_memory_mb = d.projected_memory_mb;
     options->flexural_bands = nullptr;
@@ -815,7 +780,7 @@ static tres_serols::PhononGrid phonon_grid(
 static tsrls_status phonon_path(
     const tsrls_phonon_grid* grid, const double* energies,
     int64_t n_energies, const tsrls_phonon_options* options,
-    const tsrls_symmetry* symmetry, tsrls_phonon_result** out,
+    tsrls_phonon_result** out,
     PhononPath path, const int* supercell = nullptr)
 {
     using namespace tres_serols;
@@ -841,9 +806,6 @@ static tsrls_status phonon_path(
         po.num_threads = o.num_threads;
         po.fd_order = o.fd_order;
         po.allowed_pairs = allowed_pairs(o);
-        po.symmetry = symmetry ? &symmetry->sym : nullptr;
-        po.symmetry_dilate = o.symmetry_dilate;
-        po.dof_per_atom = o.dof_per_atom;
         if (o.gamma_acoustic_radius >= 0)
             po.gamma_acoustic_radius = o.gamma_acoustic_radius;
         po.projected_memory_mb = o.projected_memory_mb;
@@ -1073,57 +1035,52 @@ static tsrls_status phonon_path_2d(const tsrls_phonon_grid_2d* grid,
 tsrls_status tsrls_phonon_dos(const tsrls_phonon_grid* grid,
                               const double* omega, int64_t n,
                               const tsrls_phonon_options* options,
-                              const tsrls_symmetry* symmetry,
                               tsrls_phonon_result** out)
 {
-    return phonon_path(grid, omega, n, options, symmetry, out,
+    return phonon_path(grid, omega, n, options, out,
                        PhononPath::dos);
 }
 
 tsrls_status tsrls_phonon_velocity_dos(
     const tsrls_phonon_grid* grid, const double* omega, int64_t n,
-    const tsrls_phonon_options* options, const tsrls_symmetry* symmetry,
-    tsrls_phonon_result** out)
+    const tsrls_phonon_options* options, tsrls_phonon_result** out)
 {
-    return phonon_path(grid, omega, n, options, symmetry, out,
+    return phonon_path(grid, omega, n, options, out,
                        PhononPath::velocity_dos);
 }
 
 tsrls_status tsrls_phonon_greens(const tsrls_phonon_grid* grid,
                                  const double* W, int64_t n,
                                  const tsrls_phonon_options* options,
-                                 const tsrls_symmetry* symmetry,
                                  tsrls_phonon_result** out)
 {
-    return phonon_path(grid, W, n, options, symmetry, out,
+    return phonon_path(grid, W, n, options, out,
                        PhononPath::greens);
 }
 
 tsrls_status tsrls_phonon_pdos(const tsrls_phonon_grid* grid,
                                const double* omega, int64_t n,
                                const tsrls_phonon_options* options,
-                               const tsrls_symmetry* symmetry,
                                tsrls_phonon_result** out)
 {
-    return phonon_path(grid, omega, n, options, symmetry, out,
+    return phonon_path(grid, omega, n, options, out,
                        PhononPath::pdos);
 }
 
 tsrls_status tsrls_phonon_greens_matrix(
     const tsrls_phonon_grid* grid, const double* W, int64_t n,
     const int* supercell, const tsrls_phonon_options* options,
-    const tsrls_symmetry* symmetry, tsrls_phonon_result** out)
+    tsrls_phonon_result** out)
 {
-    return phonon_path(grid, W, n, options, symmetry, out,
+    return phonon_path(grid, W, n, options, out,
                        PhononPath::greens_matrix, supercell);
 }
 
 tsrls_status tsrls_phonon_delta_weights(
     const tsrls_phonon_grid* grid, const double* W, int64_t n,
-    const tsrls_phonon_options* options, const tsrls_symmetry* symmetry,
-    tsrls_phonon_result** out)
+    const tsrls_phonon_options* options, tsrls_phonon_result** out)
 {
-    return phonon_path(grid, W, n, options, symmetry, out,
+    return phonon_path(grid, W, n, options, out,
                        PhononPath::delta_weights);
 }
 

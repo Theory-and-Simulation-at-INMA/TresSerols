@@ -302,22 +302,6 @@ with {py:class}`~tres_serols.GammaIsolationError` if an acoustic band meets
 another one within the nodes read: the grid must then be refined. See
 {doc}`../acoustic_gamma_block`.
 
-## Symmetry
-
-With the crystal structure and a $\Gamma$-centred grid, symmetry (through
-spglib) detects the contacts exactly: which bands are degenerate by
-symmetry, and where three bands meet.
-
-```python
-from tres_serols.symmetry import CrystalSymmetry
-
-sym = CrystalSymmetry.from_cell(lattice, positions, numbers)
-d = phonon_dos(grid, omega, symmetry=sym)
-```
-
-See {doc}`../symmetry` for what it does and its accuracy
-trade-off.
-
 ## Example: silicon from phonopy
 
 `examples/phonopy_silicon_demo.py` builds all of the above from phonopy's

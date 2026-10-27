@@ -106,7 +106,7 @@ path and then released:
 
 ```c
 tsrls_phonon_result* result = NULL;
-if (tsrls_phonon_dos(&phonon_grid, omega, n, NULL, NULL, &result) == TSRLS_OK) {
+if (tsrls_phonon_dos(&phonon_grid, omega, n, NULL, &result) == TSRLS_OK) {
     const int64_t n_channels = tsrls_phonon_result_n_channels(result);
     /* N and dos: n_channels * n each, caller-allocated */
     tsrls_phonon_result_dos(result, N, dos);
