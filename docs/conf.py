@@ -151,9 +151,9 @@ html_show_sourcelink = False
 pygments_style = "friendly"
 pygments_dark_style = "monokai"
 
-# Cerulean for structure and links (the logo's bars), slate neutrals tinted
-# towards it, and broom yellow (the logo's ridge line) for rules and
-# highlights only: broom is too light for text on white.
+# Cerulean for structure and links (the logo's blue), slate neutrals tinted
+# towards it, and broom yellow (the logo's yellow) for rules and highlights
+# only: broom is too light for text on white.
 html_theme_options = {
     "light_css_variables": {
         "font-stack": '"Source Sans 3", -apple-system, BlinkMacSystemFont, '
@@ -193,7 +193,7 @@ html_theme_options = {
         "color-inline-code-background": "#1c2831",
     },
     "light_logo": "logo.svg",
-    "dark_logo": "logo-dark.svg",
+    "dark_logo": "logo.svg",
     "sidebar_hide_name": False,
     "navigation_with_keys": True,
 }

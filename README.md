@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/_static/logo-dark.svg">
-    <img src="docs/_static/logo.svg" alt="TresSerols logo" width="360">
-  </picture>
+  <img src="docs/_static/logo.svg" alt="TresSerols logo" width="360">
 </p>
 
 # TresSerols

@@ -17,8 +17,13 @@ latexmk tres_serols_paths.tex   # one-page chart of the code paths (A3)
 dimensions, the per-cube plan of the phonon driver, and what comes out of
 each entry point.
 
-The logo on the title page, `logo.pdf`, is the documentation's
-`docs/_static/logo.svg` converted with
+The logo's editable Inkscape original is `docs/logo_source.svg`. The
+documentation's `docs/_static/logo.svg` is that file with its text converted
+to outlines, with Source Sans 3 installed (`fetch_fonts.sh`):
+`inkscape docs/logo_source.svg --export-text-to-path --export-plain-svg
+--export-filename=docs/_static/logo.svg`, plus `role="img"` and
+`aria-label="TresSerols"` on the root element. The logo on the title page,
+`logo.pdf`, is `docs/_static/logo.svg` converted with
 `rsvg-convert -f pdf -o math/logo.pdf docs/_static/logo.svg` (from the
 repository root).
 
