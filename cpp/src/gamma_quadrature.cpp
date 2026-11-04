@@ -2260,38 +2260,55 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
     std::vector<GammaScanStats> t_stats(nthreads);
     long long rays = 0;
 
-    // 1. per energy, the pyramids with breakpoints (each energy owns its
-    //    slice of the output); the plain ones are left to 2.
+    // per-thread outputs (both steps)
+    std::vector<std::vector<C>> t_pv(nthreads), t_delta(nthreads);
+    auto outputs = [&](int tid) {
+        if (t_pv[tid].empty()) {
+            t_pv[tid].assign(size, 0.0);
+            t_delta[tid].assign(size, 0.0);
+        }
+    };
+
+    // 1. per energy and pyramid, the pyramids with breakpoints (one task
+    //    each: a single energy inside the model's range keeps every thread
+    //    busy); the plain ones are left to 2.
     std::vector<unsigned char> plain(nW * n_pyr);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
     reduction(+ : rays)
 #endif
-    for (int w = 0; w < n_W; ++w) {
-        GammaScanStats& st = t_stats[thread()];
+    for (int task = 0; task < n_W * n_pyr; ++task) {
+        const int w = task / n_pyr, p = task % n_pyr;
+        const int tid = thread();
+        GammaScanStats& st = t_stats[tid];
         std::vector<C> md(n_R * K), mp(n_R * K);
-        for (int p = 0; p < n_pyr; ++p) {
-            std::vector<Ray> list;
-            plain[w * n_pyr + p] = pyramid_rays(
-                model, cube_signs + 3 * (p / 3), p % 3, turning[p],
-                folds[p].get(), W_query[w], st, true, list);
-            for (const Ray& r : list) {
-                line::Lap lap(true);
-                MomentRay mr(model, r, edges, degree, theta, false);
-                lap.to(&st.seconds_ray_setup);
-                std::fill(md.begin(), md.end(), C(0.0));
-                std::fill(mp.begin(), mp.end(), C(0.0));
-                mr.add(W_query[w], want_re_g, st, md.data(), mp.data());
-                spread_ray(r, mons, degree, n_R, md, nW, w,
-                           delta.data());
-                spread_ray(r, mons, degree, n_R, mp, nW, w, pv.data());
-                ++rays;
-            }
+        std::vector<Ray> list;
+        plain[task] = pyramid_rays(model, cube_signs + 3 * (p / 3),
+                                   p % 3, turning[p], folds[p].get(),
+                                   W_query[w], st, true, list);
+        if (!list.empty())
+            outputs(tid);
+        // the panels' roots warm-started from the previous (neighbouring)
+        // ray of the pyramid, as in scan_gamma_cubes
+        std::vector<RootCache> caches(edges.size());
+        for (const Ray& r : list) {
+            line::Lap lap(true);
+            MomentRay mr(model, r, edges, degree, theta, false);
+            lap.to(&st.seconds_ray_setup);
+            std::fill(md.begin(), md.end(), C(0.0));
+            std::fill(mp.begin(), mp.end(), C(0.0));
+            std::swap(mr.caches, caches);
+            mr.add(W_query[w], want_re_g, st, md.data(), mp.data());
+            std::swap(mr.caches, caches);
+            spread_ray(r, mons, degree, n_R, md, nW, w,
+                       t_delta[tid].data());
+            spread_ray(r, mons, degree, n_R, mp, nW, w,
+                       t_pv[tid].data());
+            ++rays;
         }
     }
 
-    // 2. the plain energies ray by ray, into per-thread outputs
-    std::vector<std::vector<C>> t_pv(nthreads), t_delta(nthreads);
+    // 2. the plain energies ray by ray
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
     reduction(+ : rays)
@@ -2300,10 +2317,7 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
         const int p = task / 36;
         const int tid = thread();
         GammaScanStats& st = t_stats[tid];
-        if (t_pv[tid].empty()) {
-            t_pv[tid].assign(size, 0.0);
-            t_delta[tid].assign(size, 0.0);
-        }
+        outputs(tid);
         line::Lap lap(true);
         const Ray r =
             fixed_ray_dir(cube_signs + 3 * (p / 3), p % 3, task % 36);
