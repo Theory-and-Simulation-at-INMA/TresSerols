@@ -5,6 +5,8 @@
 #include "tres_serols/bands.hpp"
 
 #include <array>
+#include <complex>
+#include <functional>
 #include <vector>
 
 namespace tres_serols
@@ -72,5 +74,23 @@ std::vector<BandNodePhaseWeights> band_node_phase_weights(
     const std::vector<std::array<int, 3>>& lattice_vectors,
     const SpectraOptions& options, const BandCubeMask* mask,
     bool want_re_g, detail::ProgressTracker* progress = nullptr);
+
+// The same cube by cube, for callers that keep only part of the nodes: the
+// cubes of `subset` (flat indices; every cube when null) whose band the
+// mask allows, each (band, cube) handed to add with its corner weights
+// pv and delta, [(r 8 + c) n_e + w] as cube_scan_phase_corners' (not yet
+// scaled by the cube's volume). The calls run in parallel, a colour class
+// at a time: calls running together touch no common node.
+using BandCubeSink = std::function<void(
+    Index band, Index cube, const std::vector<std::complex<double>>& pv,
+    const std::vector<std::complex<double>>& delta)>;
+class BandPatches;
+void band_cube_phase_corners(
+    const BandGrid& bands, const BandPatches& patches,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    const std::vector<std::array<int, 3>>& lattice_vectors,
+    const SpectraOptions& options, const BandCubeMask* mask,
+    const std::vector<Index>* subset, bool want_re_g,
+    detail::ProgressTracker* progress, const BandCubeSink& add);
 
 } // namespace tres_serols

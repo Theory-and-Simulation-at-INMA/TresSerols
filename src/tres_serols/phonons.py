@@ -260,8 +260,9 @@ class PhononProgress:
     their ``progress`` callable.
 
     ``stage`` is ``"setup"``; then, per chunk of energies, in three
-    dimensions ``"single bands"``, ``"pairs"``, ``"acoustic patches"`` and
-    ``"Gamma model"``, in one and two ``"weights"``, followed by
+    dimensions ``"Gamma model"`` (with the acoustic model at Γ) and
+    ``"cubes"`` (every channel's cubes, slab by slab, each plane of nodes
+    contracted once complete), in one and two ``"weights"`` and
     ``"contraction"``; and at the end ``"done"``. The energies are
     processed in ``n_chunks`` chunks (0 during the setup), of which
     ``chunk`` (0-based) is under way, after ``energies_done`` of the

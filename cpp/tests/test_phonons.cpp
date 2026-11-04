@@ -347,7 +347,7 @@ TEST(Phonons, ProjectedProgress)
     PhononOptions o;
     o.max_depth = 3;
     o.gamma_acoustic_radius = 1;
-    o.projected_memory_mb = 0.1; // one energy per chunk
+    o.projected_memory_mb = 1e-4; // one energy per chunk
     const Eigen::VectorXd W = c.omegas(2).cwiseAbs2();
     const PhononGreensMatrix want =
         phonon_greens_matrix(c.grid(), W, {1, 1, 1}, o);
@@ -376,9 +376,7 @@ TEST(Phonons, ProjectedProgress)
         if (stages.empty() || fmt_stage(seen[k]) != stages.back())
             stages.push_back(fmt_stage(seen[k]));
     }
-    const std::vector<std::string> per_chunk{
-        "single bands", "pairs", "acoustic patches", "Gamma model",
-        "contraction"};
+    const std::vector<std::string> per_chunk{"Gamma model", "cubes"};
     std::vector<std::string> want_stages{"setup 0/0 0"};
     for (int k = 0; k < 2; ++k)
         for (const std::string& s : per_chunk)
@@ -387,19 +385,20 @@ TEST(Phonons, ProjectedProgress)
     want_stages.push_back("done 2/2 2");
     EXPECT_EQ(stages, want_stages);
     EXPECT_EQ(seen.back().fraction, 1.0);
-    // reports within the single bands' stage, not only at its start
+    // reports within the cubes' stage, not only at its start
     EXPECT_GT(seen.size(), want_stages.size());
 
     // an exception from the callback stops the computation: at a stage's
-    // start, or within one (from inside a parallel region)
+    // start (the second chunk's model), or within one (the first chunk's
+    // cubes, from inside a parallel region)
     struct Stop
     {
     };
-    for (const std::string at : {"pairs", "single bands"}) {
-        int calls = 0;
+    for (const std::string at : {"Gamma model", "cubes"}) {
+        int calls = 0, at_stage = 0;
         o.progress = [&](const PhononProgress& p) {
             ++calls;
-            if (p.stage == at && p.fraction > 0.0)
+            if (p.stage == at && ++at_stage == 2)
                 throw Stop{};
         };
         EXPECT_THROW(phonon_greens_matrix(c.grid(), W, {1, 1, 1}, o),
@@ -535,16 +534,16 @@ TEST(Phonons, CInterfaceProjectedPaths)
     ASSERT_GE(log.stages.size(), 2u);
     EXPECT_EQ(log.stages.front(), "setup");
     EXPECT_EQ(log.stages.back(), "done");
-    log = {{}, "pairs"};
+    log = {{}, "cubes"};
     res = nullptr;
     EXPECT_EQ(
         tsrls_phonon_pdos(&g, omega.data(), omega.size(), &opts, &res),
         TSRLS_STOPPED);
     EXPECT_EQ(res, nullptr);
-    EXPECT_EQ(log.stages.back(), "pairs");
+    EXPECT_EQ(log.stages.back(), "cubes");
     EXPECT_NE(std::string(tsrls_last_error()).find("progress"),
               std::string::npos);
-    const tsrls_phonon_progress p{"pairs", 1, 4, 2, 5, 0.25, 3725.0};
+    const tsrls_phonon_progress p{"cubes", 1, 4, 2, 5, 0.25, 3725.0};
     EXPECT_EQ(tsrls_progress_stderr(&p, nullptr), 0);
 }
 

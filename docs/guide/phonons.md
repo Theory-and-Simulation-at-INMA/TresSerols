@@ -107,15 +107,19 @@ integrated exactly. The traces are the scalar paths' results to rounding;
 the off-diagonal elements converge at second order in the grid spacing.
 The grid resolves $|R_i| < N_i/2$ only (beyond, $\mathbf R$ aliases with
 $\mathbf R - \mathbf N$); a warning flags supercells reaching past
-$N_i/4$. Energies are processed in chunks so that the per-node weights stay
-within `projected_memory_mb`.
+$N_i/4$. In three dimensions the cubes are integrated slab by slab (the
+cubes $(i, \cdot, \cdot)$ for one $i$): a plane of nodes is complete once
+the slabs on both sides of it are done, and is then contracted into
+$\Gamma(\mathbf R)$ and released, so that only three planes of per-node
+weights are held at a time. Energies are processed in chunks so that
+these weights stay within `projected_memory_mb`.
 
 These paths can take hours on fine grids with large supercells, so they
 report their progress on request: the stage, the chunk, the fraction of
 the work done and the time elapsed. The stages are `setup`, then per
-chunk of energies `single bands`, `pairs`, `acoustic patches` and
-`Gamma model` (in one and two dimensions a single `weights` stage) and
-`contraction`, and finally `done`. A report is made at the start of each
+chunk of energies `Gamma model` (with the acoustic model at Γ) and
+`cubes` (in one and two dimensions `weights` and `contraction`), and
+finally `done`. A report is made at the start of each
 stage of each chunk and, within a stage, every `progress_interval`
 seconds (default 10). The fraction counts the cubes integrated (in one and
 two dimensions, the energies). It is an estimate, because cubes differ in
@@ -123,7 +127,7 @@ cost, so the time left derived from it is approximate. In Python, `progress=True
 line per report to stderr:
 
 ```text
-tres_serols: single bands, chunk 2/4 (energies 1/4), 31.2 %, 9 h 41 min elapsed, about 21 h 22 min left
+tres_serols: cubes, chunk 2/4 (energies 1/4), 31.2 %, 9 h 41 min elapsed, about 21 h 22 min left
 ```
 
 A callable instead receives a `PhononProgress`. In C++ the callback is

@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
+#include <cstdint>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -284,39 +286,38 @@ BandNodeWeights band_node_weights(
     return out;
 }
 
-std::vector<BandNodePhaseWeights> band_node_phase_weights(
-    const BandGrid& bands,
+void band_cube_phase_corners(
+    const BandGrid& bands, const BandPatches& patches,
     const Eigen::Ref<const Eigen::VectorXd>& energies,
     const std::vector<std::array<int, 3>>& lattice_vectors,
     const SpectraOptions& options, const BandCubeMask* mask,
-    bool want_re_g, detail::ProgressTracker* progress)
+    const std::vector<Index>* subset, bool want_re_g,
+    detail::ProgressTracker* progress, const BandCubeSink& add)
 {
     if (options.max_depth < 0)
         throw InvalidInput("max_depth must be >= 0");
     const GridShape& shape = bands.shape();
     const Index n_bands = bands.n_bands();
-    const Index n_nodes = shape.n_nodes();
     const Index n_e = energies.size();
     const std::size_t n_r = lattice_vectors.size();
     check_mask(mask, n_bands, shape);
-    const BandPatches patches(bands, options.num_threads);
     const std::vector<double> e(energies.data(), energies.data() + n_e);
     const std::vector<double> sorted_e = sorted_copy(e);
-    const double scale = shape.cube_volume() *
-                         options.volume_prefactor * options.degeneracy;
     std::vector<std::array<double, 3>> theta(n_r);
     for (std::size_t r = 0; r < n_r; ++r)
         for (int a = 0; a < 3; ++a)
             theta[r][a] = 2.0 * M_PI * lattice_vectors[r][a] /
                           static_cast<double>(shape[a]);
-    std::vector<BandNodePhaseWeights> out(n_r);
-    for (auto& o : out) {
-        o.delta = Eigen::MatrixXcd::Zero(n_bands * n_nodes, n_e);
-        if (want_re_g)
-            o.pv = Eigen::MatrixXcd::Zero(n_bands * n_nodes, n_e);
+    std::vector<std::vector<Index>> by_colour = colour_classes(shape);
+    if (subset) {
+        std::vector<std::uint8_t> in(shape.n_cubes(), 0);
+        for (Index p : *subset)
+            in[p] = 1;
+        for (std::vector<Index>& cls : by_colour)
+            cls.erase(std::remove_if(cls.begin(), cls.end(),
+                                     [&](Index p) { return !in[p]; }),
+                      cls.end());
     }
-    const std::vector<std::vector<Index>> by_colour =
-        colour_classes(shape);
 #ifdef _OPENMP
     const int nthreads = options.num_threads > 0
                              ? options.num_threads
@@ -326,6 +327,8 @@ std::vector<BandNodePhaseWeights> band_node_phase_weights(
 #endif
     using Cx = std::complex<double>;
     for (const std::vector<Index>& cubes : by_colour) {
+        if (cubes.empty())
+            continue;
         const Index total = n_bands * static_cast<Index>(cubes.size());
 #ifdef _OPENMP
 #pragma omp parallel num_threads(nthreads)
@@ -354,22 +357,7 @@ std::vector<BandNodePhaseWeights> band_node_phase_weights(
                 std::fill(delta.begin(), delta.end(), Cx(0.0));
                 cube_phase_corners(c.data(), options.max_depth, e,
                                    theta, pv, delta, want_re_g);
-                for (std::size_t r = 0; r < n_r; ++r)
-                    for (int cc = 0; cc < 8; ++cc) {
-                        const Index row =
-                            band * n_nodes +
-                            shape.flat(i + (cc >> 2),
-                                       j + ((cc >> 1) & 1),
-                                       k + (cc & 1));
-                        const std::size_t base = (r * 8 + cc) * n_e;
-                        for (Index w = 0; w < n_e; ++w) {
-                            out[r].delta(row, w) +=
-                                scale * delta[base + w];
-                            if (want_re_g)
-                                out[r].pv(row, w) +=
-                                    scale * pv[base + w];
-                        }
-                    }
+                add(band, cube, pv, delta);
                 if (progress)
                     progress->advance();
             }
@@ -377,6 +365,50 @@ std::vector<BandNodePhaseWeights> band_node_phase_weights(
         if (progress)
             progress->check();
     }
+}
+
+std::vector<BandNodePhaseWeights> band_node_phase_weights(
+    const BandGrid& bands,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    const std::vector<std::array<int, 3>>& lattice_vectors,
+    const SpectraOptions& options, const BandCubeMask* mask,
+    bool want_re_g, detail::ProgressTracker* progress)
+{
+    const GridShape& shape = bands.shape();
+    const Index n_bands = bands.n_bands();
+    const Index n_nodes = shape.n_nodes();
+    const Index n_e = energies.size();
+    const std::size_t n_r = lattice_vectors.size();
+    const BandPatches patches(bands, options.num_threads);
+    const double scale = shape.cube_volume() *
+                         options.volume_prefactor * options.degeneracy;
+    std::vector<BandNodePhaseWeights> out(n_r);
+    for (auto& o : out) {
+        o.delta = Eigen::MatrixXcd::Zero(n_bands * n_nodes, n_e);
+        if (want_re_g)
+            o.pv = Eigen::MatrixXcd::Zero(n_bands * n_nodes, n_e);
+    }
+    band_cube_phase_corners(
+        bands, patches, energies, lattice_vectors, options, mask,
+        nullptr, want_re_g, progress,
+        [&](Index band, Index cube,
+            const std::vector<std::complex<double>>& pv,
+            const std::vector<std::complex<double>>& delta) {
+            const auto [i, j, k] = shape.unflat(cube);
+            for (std::size_t r = 0; r < n_r; ++r)
+                for (int cc = 0; cc < 8; ++cc) {
+                    const Index row =
+                        band * n_nodes + shape.flat(i + (cc >> 2),
+                                                    j + ((cc >> 1) & 1),
+                                                    k + (cc & 1));
+                    const std::size_t base = (r * 8 + cc) * n_e;
+                    for (Index w = 0; w < n_e; ++w) {
+                        out[r].delta(row, w) += scale * delta[base + w];
+                        if (want_re_g)
+                            out[r].pv(row, w) += scale * pv[base + w];
+                    }
+                }
+        });
     return out;
 }
 

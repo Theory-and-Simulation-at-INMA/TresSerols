@@ -60,9 +60,11 @@ struct PhononGrid
 /// PhononOptions::progress.
 struct PhononProgress
 {
-    /// "setup"; then per chunk of energies, in three dimensions "single
-    /// bands", "pairs", "acoustic patches", "Gamma model", in one and two
-    /// "weights"; then "contraction"; at the end "done"
+    /// "setup"; then per chunk of energies, in three dimensions "Gamma
+    /// model" (with the acoustic model at Gamma) and "cubes" (every
+    /// channel's cubes, slab by slab, each node plane contracted once
+    /// complete), in one and two "weights" and "contraction"; at the end
+    /// "done"
     const char* stage = "";
     /// the chunk of energies (0-based) and their number
     Index chunk = 0, n_chunks = 0;

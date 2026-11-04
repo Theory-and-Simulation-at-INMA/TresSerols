@@ -233,9 +233,8 @@ typedef struct
  * _2d forms); see phonons.hpp, PhononProgress. */
 typedef struct
 {
-    /** "setup"; per chunk of energies "single bands", "pairs",
-     * "acoustic patches", "Gamma model" (three dimensions) or "weights"
-     * (one and two), then "contraction"; "done" */
+    /** "setup"; per chunk of energies "Gamma model" and "cubes" (three
+     * dimensions) or "weights" and "contraction" (one and two); "done" */
     const char* stage;
     int64_t chunk;         /**< the chunk of energies, 0-based */
     int64_t n_chunks;      /**< 0 during the setup */

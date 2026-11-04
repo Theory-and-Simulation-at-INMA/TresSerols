@@ -237,7 +237,7 @@ def test_progress(cscl, capsys):
     # from the callable stops the computation and propagates
     _, grid = cscl
     W = np.array([0.4, 11.0, 20.0])
-    kw = dict(gamma_acoustic_radius=2, projected_memory_mb=0.05)
+    kw = dict(gamma_acoustic_radius=2, projected_memory_mb=1e-4)
     want = phonon_greens_matrix(grid, W, **kw)
     seen = []
     got = phonon_greens_matrix(
@@ -254,13 +254,7 @@ def test_progress(cscl, capsys):
         key = (p.stage, p.chunk, p.n_chunks, p.energies_done)
         if not stages or stages[-1] != key:
             stages.append(key)
-    per_chunk = (
-        "single bands",
-        "pairs",
-        "acoustic patches",
-        "Gamma model",
-        "contraction",
-    )
+    per_chunk = ("Gamma model", "cubes")
     n = seen[-1].n_chunks
     assert n == 3
     assert stages == [("setup", 0, 0, 0)] + [
@@ -274,7 +268,7 @@ def test_progress(cscl, capsys):
         pass
 
     def stop(p):
-        if p.stage == "single bands" and p.fraction > 0.0:
+        if p.stage == "cubes" and p.fraction > 0.1:
             raise Stop
 
     with pytest.raises(Stop):
@@ -288,8 +282,8 @@ def test_progress(cscl, capsys):
     assert err[-1].startswith(
         "tres_serols: done, chunk 1/1 (energies 1/1), 100.0 %"
     )
-    assert str(PhononProgress("pairs", 1, 4, 2, 5, 0.25, 3725.0)) == (
-        "tres_serols: pairs, chunk 2/4 (energies 2/5), 25.0 %, "
+    assert str(PhononProgress("cubes", 1, 4, 2, 5, 0.25, 3725.0)) == (
+        "tres_serols: cubes, chunk 2/4 (energies 2/5), 25.0 %, "
         "1 h 02 min elapsed, about 3 h 06 min left"
     )
     with pytest.raises(InvalidInput, match="progress"):
