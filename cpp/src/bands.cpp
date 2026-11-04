@@ -4,6 +4,7 @@
 #include "band_patches.hpp"
 #include "bernstein_bridge.hpp"
 #include "line_tools.hpp"
+#include "progress.hpp"
 #include "quadrature.hpp"
 #include "tres_serols/errors.hpp"
 
@@ -288,7 +289,7 @@ std::vector<BandNodePhaseWeights> band_node_phase_weights(
     const Eigen::Ref<const Eigen::VectorXd>& energies,
     const std::vector<std::array<int, 3>>& lattice_vectors,
     const SpectraOptions& options, const BandCubeMask* mask,
-    bool want_re_g)
+    bool want_re_g, detail::ProgressTracker* progress)
 {
     if (options.max_depth < 0)
         throw InvalidInput("max_depth must be >= 0");
@@ -338,13 +339,17 @@ std::vector<BandNodePhaseWeights> band_node_phase_weights(
                 const Index band = flat / Index(cubes.size());
                 const Index cube = cubes[flat % Index(cubes.size())];
                 const auto [i, j, k] = shape.unflat(cube);
-                if (mask && !(*mask)(band, i, j, k))
+                if ((mask && !(*mask)(band, i, j, k)) ||
+                    (progress && progress->stopped()))
                     continue;
                 const hermite::Coefficients c =
                     patches.patch(band, cube);
                 if (!want_re_g &&
-                    !reaches_any(sorted_e, patch_range(c.data())))
+                    !reaches_any(sorted_e, patch_range(c.data()))) {
+                    if (progress)
+                        progress->advance();
                     continue;
+                }
                 const std::vector<Leaf> leaves =
                     build_leaf_decomposition(c.data(),
                                              options.max_depth);
@@ -368,8 +373,12 @@ std::vector<BandNodePhaseWeights> band_node_phase_weights(
                                     scale * pv[base + w];
                         }
                     }
+                if (progress)
+                    progress->advance();
             }
         }
+        if (progress)
+            progress->check();
     }
     return out;
 }

@@ -10,6 +10,11 @@
 namespace tres_serols
 {
 
+namespace detail
+{
+class ProgressTracker;
+}
+
 // N, g and (with want_re_g) Re G per band, scaled by the options; re_g is
 // zero without want_re_g (the DOS path). On the DOS path, the cubes whose
 // band no energy reaches (PatchRange in quadrature.hpp) skip the leaf
@@ -66,6 +71,6 @@ std::vector<BandNodePhaseWeights> band_node_phase_weights(
     const Eigen::Ref<const Eigen::VectorXd>& energies,
     const std::vector<std::array<int, 3>>& lattice_vectors,
     const SpectraOptions& options, const BandCubeMask* mask,
-    bool want_re_g);
+    bool want_re_g, detail::ProgressTracker* progress = nullptr);
 
 } // namespace tres_serols

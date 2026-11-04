@@ -110,6 +110,32 @@ $\mathbf R - \mathbf N$); a warning flags supercells reaching past
 $N_i/4$. Energies are processed in chunks so that the per-node weights stay
 within `projected_memory_mb`.
 
+These paths can take hours on fine grids with large supercells, so they
+report their progress on request: the stage, the chunk, the fraction of
+the work done and the time elapsed. The stages are `setup`, then per
+chunk of energies `single bands`, `pairs`, `acoustic patches` and
+`Gamma model` (in one and two dimensions a single `weights` stage) and
+`contraction`, and finally `done`. A report is made at the start of each
+stage of each chunk and, within a stage, every `progress_interval`
+seconds (default 10). The fraction counts the cubes integrated (in one and
+two dimensions, the energies). It is an estimate, because cubes differ in
+cost, so the time left derived from it is approximate. In Python, `progress=True` prints a
+line per report to stderr:
+
+```text
+tres_serols: single bands, chunk 2/4 (energies 1/4), 31.2 %, 9 h 41 min elapsed, about 21 h 22 min left
+```
+
+A callable instead receives a `PhononProgress`. In C++ the callback is
+`PhononOptions::progress`. In C it is `tsrls_phonon_options.progress` with
+`progress_data`, and `tsrls_progress_stderr` is the printer above. In
+Fortran, `phonon_options_t` has `progress = .true.` or a `progress_callback`
+of your own. Reports are always made on the calling thread, so the callback
+needs no locking. Raising an exception from it (C++, Python) or returning
+nonzero (C, Fortran: status `tsrls_stopped`) stops the computation. In
+Python, Ctrl-C stops it at the same moments, whether or not `progress` is
+given.
+
 Around $\Gamma$ (with `gamma_acoustic_radius`) the acoustic bands' products
 are not interpolated trilinearly. Projected onto the acoustic block's frame,
 they are fitted by a polynomial over the model's box, and the fit takes its

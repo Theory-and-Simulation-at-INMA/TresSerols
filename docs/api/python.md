@@ -81,6 +81,9 @@ blocks, for diagnostics and for custom workflows.
 .. autoclass:: PhononDeltaWeights
    :members:
 
+.. autoclass:: PhononProgress
+   :members:
+
 .. autoclass:: PhononRun
    :members:
 
@@ -156,4 +159,3 @@ blocks, for diagnostics and for custom workflows.
 .. automodule:: tres_serols.acoustic
    :members:
 ```
-

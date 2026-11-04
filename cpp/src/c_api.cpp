@@ -6,19 +6,32 @@
 #include "tres_serols/subperiodic.hpp"
 #include "tres_serols/three_phonon.hpp"
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <complex>
+#include <cstdio>
 #include <memory>
 #include <new>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 
 namespace
 {
 
 thread_local std::string last_error;
+
+// A progress callback's nonzero return.
+struct Stopped : std::runtime_error
+{
+    Stopped() : std::runtime_error("stopped by the progress callback")
+    {
+    }
+};
 
 // Run `f`, turning exceptions into a status and the thread's last error.
 template<typename F> tsrls_status guarded(F&& f)
@@ -31,6 +44,10 @@ template<typename F> tsrls_status guarded(F&& f)
     catch (const tres_serols::InvalidInput& e) {
         last_error = e.what();
         return TSRLS_INVALID_INPUT;
+    }
+    catch (const Stopped& e) {
+        last_error = e.what();
+        return TSRLS_STOPPED;
     }
     catch (const std::bad_alloc&) {
         last_error = "out of memory";
@@ -709,6 +726,44 @@ void tsrls_phonon_options_default(tsrls_phonon_options* options)
     options->flexural_bands = nullptr;
     options->n_flexural_bands = 0;
     options->n_flexural = 0;
+    options->progress = nullptr;
+    options->progress_data = nullptr;
+    options->progress_interval = d.progress_interval;
+}
+
+namespace
+{
+
+// "2 h 05 min", "4 min 10 s", "12 s"
+std::string duration(double s)
+{
+    const long t = std::lround(std::max(s, 0.0));
+    if (t >= 3600)
+        return fmt::format("{} h {:02} min", t / 3600, t % 3600 / 60);
+    if (t >= 60)
+        return fmt::format("{} min {:02} s", t / 60, t % 60);
+    return fmt::format("{} s", t);
+}
+
+} // namespace
+
+int tsrls_progress_stderr(const tsrls_phonon_progress* p, void*)
+{
+    std::string line = fmt::format("tres_serols: {}", p->stage);
+    if (p->n_chunks > 0)
+        line +=
+            fmt::format(", chunk {}/{} (energies {}/{})",
+                        std::min(p->chunk + 1, p->n_chunks),
+                        p->n_chunks, p->energies_done, p->n_energies);
+    line += fmt::format(", {:.1f} %, {} elapsed", 100.0 * p->fraction,
+                        duration(p->elapsed));
+    if (p->fraction > 0.0 && p->fraction < 1.0)
+        line += fmt::format(
+            ", about {} left",
+            duration(p->elapsed * (1.0 - p->fraction) / p->fraction));
+    std::fprintf(stderr, "%s\n", line.c_str());
+    std::fflush(stderr);
+    return 0;
 }
 
 enum class PhononPath
@@ -749,6 +804,22 @@ static std::optional<std::set<tres_serols::BandPair>> allowed_pairs(
     return out;
 }
 
+// The progress callback of the C options, into po.
+static void set_progress(const tsrls_phonon_options& o,
+                         tres_serols::PhononOptions& po)
+{
+    if (o.progress)
+        po.progress = [cb = o.progress, data = o.progress_data](
+                          const tres_serols::PhononProgress& p) {
+            const tsrls_phonon_progress c{
+                p.stage,      p.chunk,    p.n_chunks, p.energies_done,
+                p.n_energies, p.fraction, p.elapsed};
+            if (cb(&c, data) != 0)
+                throw Stopped();
+        };
+    po.progress_interval = o.progress_interval;
+}
+
 // The C description of the phonon grid as views (the caller's arrays).
 static tres_serols::PhononGrid phonon_grid(
     const tsrls_phonon_grid& grid)
@@ -777,11 +848,13 @@ static tres_serols::PhononGrid phonon_grid(
 
 // The body of tsrls_phonon_dos and tsrls_phonon_pdos (omega),
 // tsrls_phonon_greens and tsrls_phonon_greens_matrix (W).
-static tsrls_status phonon_path(
-    const tsrls_phonon_grid* grid, const double* energies,
-    int64_t n_energies, const tsrls_phonon_options* options,
-    tsrls_phonon_result** out,
-    PhononPath path, const int* supercell = nullptr)
+static tsrls_status phonon_path(const tsrls_phonon_grid* grid,
+                                const double* energies,
+                                int64_t n_energies,
+                                const tsrls_phonon_options* options,
+                                tsrls_phonon_result** out,
+                                PhononPath path,
+                                const int* supercell = nullptr)
 {
     using namespace tres_serols;
     return guarded([&] {
@@ -811,6 +884,7 @@ static tsrls_status phonon_path(
         po.projected_memory_mb = o.projected_memory_mb;
         po.flexural_bands = flexural_bands(o);
         po.n_flexural = o.n_flexural;
+        set_progress(o, po);
 
         const Eigen::Map<const Eigen::VectorXd> points(energies,
                                                        n_energies);
@@ -891,6 +965,7 @@ static tsrls_status phonon_path_1d(const tsrls_phonon_grid_1d* grid,
         po.flexural_bands = flexural_bands(o);
         po.n_flexural = o.n_flexural;
         po.projected_memory_mb = o.projected_memory_mb;
+        set_progress(o, po);
         const Eigen::Map<const Eigen::VectorXd> p(points, n);
         auto result = std::make_unique<tsrls_phonon_result>();
         auto keep = [&](auto& slot, auto&& value) {
@@ -996,6 +1071,7 @@ static tsrls_status phonon_path_2d(const tsrls_phonon_grid_2d* grid,
         po.min_overlap = o.min_overlap;
         po.fd_order = o.fd_order;
         po.allowed_pairs = allowed_pairs(o);
+        set_progress(o, po);
         const Eigen::Map<const Eigen::VectorXd> p(points, n);
         auto result = std::make_unique<tsrls_phonon_result>();
         auto keep = [&](auto& slot, auto&& value) {
@@ -1037,8 +1113,7 @@ tsrls_status tsrls_phonon_dos(const tsrls_phonon_grid* grid,
                               const tsrls_phonon_options* options,
                               tsrls_phonon_result** out)
 {
-    return phonon_path(grid, omega, n, options, out,
-                       PhononPath::dos);
+    return phonon_path(grid, omega, n, options, out, PhononPath::dos);
 }
 
 tsrls_status tsrls_phonon_velocity_dos(
@@ -1054,8 +1129,7 @@ tsrls_status tsrls_phonon_greens(const tsrls_phonon_grid* grid,
                                  const tsrls_phonon_options* options,
                                  tsrls_phonon_result** out)
 {
-    return phonon_path(grid, W, n, options, out,
-                       PhononPath::greens);
+    return phonon_path(grid, W, n, options, out, PhononPath::greens);
 }
 
 tsrls_status tsrls_phonon_pdos(const tsrls_phonon_grid* grid,
@@ -1063,8 +1137,7 @@ tsrls_status tsrls_phonon_pdos(const tsrls_phonon_grid* grid,
                                const tsrls_phonon_options* options,
                                tsrls_phonon_result** out)
 {
-    return phonon_path(grid, omega, n, options, out,
-                       PhononPath::pdos);
+    return phonon_path(grid, omega, n, options, out, PhononPath::pdos);
 }
 
 tsrls_status tsrls_phonon_greens_matrix(

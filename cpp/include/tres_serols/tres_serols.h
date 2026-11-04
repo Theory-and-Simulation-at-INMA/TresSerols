@@ -23,7 +23,8 @@ typedef enum
     TSRLS_INVALID_INPUT =
         1,           /**< inconsistent shapes, sizes, values, options */
     TSRLS_ERROR = 2, /**< any other failure of the computation */
-    TSRLS_OUT_OF_MEMORY = 3
+    TSRLS_OUT_OF_MEMORY = 3,
+    TSRLS_STOPPED = 4 /**< by the progress callback (nonzero return) */
 } tsrls_status;
 
 /** Description of the last error on this thread ("" if none). */
@@ -227,6 +228,36 @@ typedef struct
     double offset[3];
 } tsrls_phonon_grid;
 
+/** The progress of a projected path (tsrls_phonon_pdos,
+ * tsrls_phonon_greens_matrix, tsrls_phonon_delta_weights, and their _1d and
+ * _2d forms); see phonons.hpp, PhononProgress. */
+typedef struct
+{
+    /** "setup"; per chunk of energies "single bands", "pairs",
+     * "acoustic patches", "Gamma model" (three dimensions) or "weights"
+     * (one and two), then "contraction"; "done" */
+    const char* stage;
+    int64_t chunk;         /**< the chunk of energies, 0-based */
+    int64_t n_chunks;      /**< 0 during the setup */
+    int64_t energies_done; /**< the energies of the chunks finished */
+    int64_t n_energies;
+    double
+        fraction; /**< of the work (an estimate): cubes, or energies in
+                        one and two dimensions */
+    double elapsed; /**< seconds since the call started */
+} tsrls_phonon_progress;
+
+/** Called with the progress and the options' progress_data; a nonzero
+ * return stops the computation (status TSRLS_STOPPED). */
+typedef int (*tsrls_progress_callback)(
+    const tsrls_phonon_progress* progress, void* user_data);
+
+/** A progress callback that prints a line to stderr per call (stage,
+ * chunk, percentage done, elapsed time and an estimate of the time left);
+ * returns 0. */
+int tsrls_progress_stderr(const tsrls_phonon_progress* progress,
+                          void* user_data);
+
 typedef struct
 {
     int max_depth;          /**< per-band cubes, default 6 */
@@ -258,6 +289,13 @@ typedef struct
      * acoustic bands are flexural, those growing fastest next to
      * \f$\Gamma\f$; default 0 */
     int n_flexural;
+    /** projected paths (one, two and three dimensions): called at the start of each
+     * stage of each chunk of energies and, within a stage, at most every
+     * progress_interval seconds (default 10), always on the calling thread;
+     * default NULL (none) */
+    tsrls_progress_callback progress;
+    void* progress_data;
+    double progress_interval;
 } tsrls_phonon_options;
 
 void tsrls_phonon_options_default(tsrls_phonon_options* options);

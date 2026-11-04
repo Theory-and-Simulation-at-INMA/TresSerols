@@ -23,6 +23,7 @@
 
 #include <array>
 #include <complex>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -52,6 +53,26 @@ struct PhononGrid
     std::optional<StridedView<const std::complex<double>, 6>>
         velocities;
     std::array<double, 3> offset{0.0, 0.0, 0.0};
+};
+
+/// The progress of a projected path (phonon_pdos, phonon_greens_matrix,
+/// phonon_delta_weights, in one, two or three dimensions), reported through
+/// PhononOptions::progress.
+struct PhononProgress
+{
+    /// "setup"; then per chunk of energies, in three dimensions "single
+    /// bands", "pairs", "acoustic patches", "Gamma model", in one and two
+    /// "weights"; then "contraction"; at the end "done"
+    const char* stage = "";
+    /// the chunk of energies (0-based) and their number
+    Index chunk = 0, n_chunks = 0;
+    /// the energies of the chunks finished, and of the call
+    Index energies_done = 0, n_energies = 0;
+    /// the fraction of the work done (an estimate), counted in cubes
+    /// integrated in three dimensions, in energies in one and two
+    double fraction = 0.0;
+    /// seconds since the call started
+    double elapsed = 0.0;
 };
 
 struct PhononOptions
@@ -92,6 +113,13 @@ struct PhononOptions
     /// per-node weights are computed for as many energies at a time as fit
     /// in about this much memory
     double projected_memory_mb = 512.0;
+    /// projected quantities (phonon_pdos, phonon_greens_matrix,
+    /// phonon_delta_weights, in one, two or three dimensions): called at the start of
+    /// each stage of each chunk of energies and, within a stage, at most
+    /// every `progress_interval` seconds, always on the calling thread. An
+    /// exception from it stops the computation and propagates.
+    std::function<void(const PhononProgress&)> progress;
+    double progress_interval = 10.0;
 };
 
 /// Integration statistics of a block channel.

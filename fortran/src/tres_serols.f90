@@ -17,18 +17,21 @@
 !>
 !> Errors: every procedure that can fail takes optional stat and errmsg,
 !> as the intrinsic allocate does. With stat present, a failure sets it to
-!> a nonzero code (tsrls_invalid_input, tsrls_error, tsrls_out_of_memory) and
+!> a nonzero code (tsrls_invalid_input, tsrls_error, tsrls_out_of_memory,
+!> tsrls_stopped by a progress callback) and
 !> errmsg to its description, and the outputs are left unallocated; with
 !> stat absent, a failure stops the program (error stop) with the
 !> description. On success stat = 0 and errmsg = "".
 module tres_serols
     use, intrinsic :: iso_c_binding, only: c_double, c_double_complex, c_int, c_int8_t, c_int64_t, c_loc, c_ptr, &
                                                                               c_null_ptr, c_associated
+    use, intrinsic :: iso_c_binding, only: c_funptr, c_funloc, c_null_funptr
     use tres_serols_c
     implicit none
     private
 
-    public :: tsrls_ok, tsrls_invalid_input, tsrls_error, tsrls_out_of_memory
+    public :: tsrls_ok, tsrls_invalid_input, tsrls_error, tsrls_out_of_memory, &
+              tsrls_stopped
     public :: version
     public :: spectra_options_t, band_dos, band_greens, band_delta_weights, &
               band_delta_weights_result_t, band_velocity_dos
@@ -210,6 +213,16 @@ module tres_serols
         !> instead of flexural_bands: this many acoustic bands are flexural,
         !> those growing fastest next to Gamma (1 for a layer, 2 for a tube)
         integer :: n_flexural = 0
+        !> projected paths (1D, 2D, 3D): a line to stderr at the start
+        !> of each stage of each chunk of energies and, within a stage, every
+        !> progress_interval seconds (stage, chunk, percentage done, elapsed
+        !> time, an estimate of the time left)
+        logical :: progress = .false.
+        real(c_double) :: progress_interval = 10
+        !> instead of progress: a callback of your own, with its user data
+        !> (see tsrls_phonon_progress in the module tres_serols_c)
+        type(c_funptr) :: progress_callback = c_null_funptr
+        type(c_ptr) :: progress_data = c_null_ptr
     end type phonon_options_t
 
     !> The bands integrated together: one band, a touching pair, or the
@@ -2076,6 +2089,13 @@ contains
                 if (size(flexural) > 0) c%flexural_bands = c_loc(flexural)
             end if
             c%n_flexural = o%n_flexural
+            if (c_associated(o%progress_callback)) then
+                c%progress = o%progress_callback
+                c%progress_data = o%progress_data
+            else if (o%progress) then
+                c%progress = c_funloc(tsrls_progress_stderr)
+            end if
+            c%progress_interval = o%progress_interval
         end subroutine convert
 
     end subroutine phonon_options_c

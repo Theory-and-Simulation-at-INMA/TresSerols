@@ -301,3 +301,35 @@ def test_operators_without_translations_vanish_as_they_should(radius):
         )
         f = np.array([np.vdot(b, d @ b).real for d in m.gamma_delta])
         np.testing.assert_allclose(f, exact, rtol=tol)
+
+
+def test_progress():
+    # one energy per chunk: setup, then weights and contraction per chunk,
+    # then done; the results unchanged
+    grid = diatomic_grid(32)
+    W = np.array([0.5, 1.5, 2.5])
+    want = phonon_greens_matrix(grid, W, 2, projected_memory_mb=1e-3)
+    seen = []
+    got = phonon_greens_matrix(
+        grid,
+        W,
+        2,
+        projected_memory_mb=1e-3,
+        progress=seen.append,
+        progress_interval=0.0,
+    )
+    np.testing.assert_allclose(
+        got.gamma_pv,
+        want.gamma_pv,
+        rtol=0,
+        atol=1e-12 * np.abs(want.gamma_pv).max(),
+    )
+    stages = []
+    for p in seen:
+        key = (p.stage, p.chunk, p.energies_done)
+        if not stages or stages[-1] != key:
+            stages.append(key)
+    assert stages == [("setup", 0, 0)] + [
+        (s, c, c) for c in range(3) for s in ("weights", "contraction")
+    ] + [("done", 3, 3)]
+    assert seen[-1].fraction == 1.0

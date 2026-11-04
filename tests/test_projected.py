@@ -16,6 +16,7 @@ from fixtures import DELTA, CosineBranch, TouchingPairModel, cscl_crystal
 from tres_serols import (
     InvalidInput,
     PhononGrid,
+    PhononProgress,
     phonon_delta_weights,
     phonon_dos,
     phonon_greens,
@@ -228,3 +229,68 @@ def test_delta_weights_contract_to_gamma_delta(cscl, which):
     plain = PhononGrid(grid.values, grid.gradients)
     with pytest.raises(InvalidInput, match="eigenvectors"):
         phonon_delta_weights(plain, W)
+
+
+def test_progress(cscl, capsys):
+    # every stage of every chunk is reported, in order; the results do not
+    # change (up to rounding: the threads' order of summation); an exception
+    # from the callable stops the computation and propagates
+    _, grid = cscl
+    W = np.array([0.4, 11.0, 20.0])
+    kw = dict(gamma_acoustic_radius=2, projected_memory_mb=0.05)
+    want = phonon_greens_matrix(grid, W, **kw)
+    seen = []
+    got = phonon_greens_matrix(
+        grid, W, progress=seen.append, progress_interval=0.0, **kw
+    )
+    for a, b in (
+        (got.gamma_pv, want.gamma_pv),
+        (got.gamma_delta, want.gamma_delta),
+    ):
+        assert np.abs(a - b).max() <= 1e-12 * np.abs(b).max()
+    assert all(isinstance(p, PhononProgress) for p in seen)
+    stages = []
+    for p in seen:
+        key = (p.stage, p.chunk, p.n_chunks, p.energies_done)
+        if not stages or stages[-1] != key:
+            stages.append(key)
+    per_chunk = (
+        "single bands",
+        "pairs",
+        "acoustic patches",
+        "Gamma model",
+        "contraction",
+    )
+    n = seen[-1].n_chunks
+    assert n == 3
+    assert stages == [("setup", 0, 0, 0)] + [
+        (s, c, n, c) for c in range(n) for s in per_chunk
+    ] + [("done", n, n, 3)]
+    fractions = [p.fraction for p in seen]
+    assert fractions == sorted(fractions) and fractions[-1] == 1.0
+    assert seen[-1].remaining == 0.0 and seen[0].remaining is None
+
+    class Stop(Exception):
+        pass
+
+    def stop(p):
+        if p.stage == "single bands" and p.fraction > 0.0:
+            raise Stop
+
+    with pytest.raises(Stop):
+        phonon_greens_matrix(
+            grid, W, progress=stop, progress_interval=0.0, **kw
+        )
+
+    phonon_pdos(grid, np.sqrt(W[:1]), progress=True, progress_interval=1e9)
+    err = capsys.readouterr().err.splitlines()
+    assert err[0] == "tres_serols: setup, 0.0 %, 0 s elapsed"
+    assert err[-1].startswith(
+        "tres_serols: done, chunk 1/1 (energies 1/1), 100.0 %"
+    )
+    assert str(PhononProgress("pairs", 1, 4, 2, 5, 0.25, 3725.0)) == (
+        "tres_serols: pairs, chunk 2/4 (energies 2/5), 25.0 %, "
+        "1 h 02 min elapsed, about 3 h 06 min left"
+    )
+    with pytest.raises(InvalidInput, match="progress"):
+        phonon_pdos(grid, np.sqrt(W[:1]), progress="yes")

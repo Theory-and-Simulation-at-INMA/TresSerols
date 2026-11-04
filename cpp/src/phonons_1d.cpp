@@ -666,6 +666,9 @@ lowdim::Fill<1> weights_1d(const PhononGrid1D& grid, const Plan1D& p,
     num_threads(lowdim::thread_count(options.num_threads))
 #endif
         for (Index e = 0; e < W.size(); ++e) {
+            if (nw.progress && nw.progress->stopped())
+                continue;
+            const detail::ProgressStep step{nw.progress};
             const bool anchored = window > 0 && W[e] != 0.0;
             for (Index b = 0; b < nb; ++b)
                 for (Index i = 0; i < n; ++i) {
@@ -875,6 +878,8 @@ PhononPdos1D phonon_pdos(const PhononGrid1D& grid,
                          const Eigen::Ref<const Eigen::VectorXd>& omega,
                          const PhononOptions& options)
 {
+    detail::ProgressTracker progress(options, omega.size());
+    progress.stage("setup", 0, 0, 0);
     check_grid(grid);
     const lowdim::Stacked U = stacked_eigenvectors(grid);
     Plan1D p = plan(grid, options);
@@ -882,7 +887,7 @@ PhononPdos1D phonon_pdos(const PhononGrid1D& grid,
     PhononPdos1D out;
     out.omega = omega;
     out.pdos = lowdim::pdos<1>(U, grid.bands.n_nodes(), omega, options,
-                               weights_1d(grid, p, options));
+                               weights_1d(grid, p, options), progress);
     fill_run(out, p, grid.bands.n_bands());
     return out;
 }
@@ -892,6 +897,8 @@ PhononGreensMatrix1D phonon_greens_matrix(
     const Eigen::Ref<const Eigen::VectorXd>& W, int supercell,
     const PhononOptions& options)
 {
+    detail::ProgressTracker progress(options, W.size());
+    progress.stage("setup", 0, 0, 0);
     check_grid(grid);
     const lowdim::Stacked U = stacked_eigenvectors(grid);
     Plan1D p = plan(grid, options);
@@ -901,7 +908,8 @@ PhononGreensMatrix1D phonon_greens_matrix(
     const auto Rs = lowdim::half_differences<1>({supercell});
     std::vector<std::vector<Eigen::MatrixXcd>> per_R[2];
     lowdim::greens_per_R<1>(U, grid.bands.n_nodes(), W, Rs, options,
-                            weights_1d(grid, p, options), per_R);
+                            weights_1d(grid, p, options), per_R,
+                            progress);
     PhononGreensMatrix1D out;
     out.W = W;
     out.supercell = supercell;
@@ -917,13 +925,16 @@ PhononDeltaWeights1D phonon_delta_weights(
     const Eigen::Ref<const Eigen::VectorXd>& W,
     const PhononOptions& options)
 {
+    detail::ProgressTracker progress(options, W.size());
+    progress.stage("setup", 0, 0, 0);
     check_grid(grid);
     const lowdim::Stacked U = stacked_eigenvectors(grid);
     Plan1D p = plan(grid, options);
     anchor_1d(grid, p);
     PhononDeltaWeights1D out;
     lowdim::delta_weights<1>(U, grid.bands.n_nodes(), W, options,
-                             weights_1d(grid, p, options), out);
+                             weights_1d(grid, p, options), out,
+                             progress);
     fill_run(out, p, grid.bands.n_bands());
     return out;
 }

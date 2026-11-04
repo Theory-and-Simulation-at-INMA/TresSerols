@@ -5,6 +5,7 @@
 // supercell's Gamma^PV (in the gap, below and above the bands) and
 // Gamma^delta (in the optical band) agree with the integrals of the exact
 // D(u).
+#include "progress_log.hpp"
 #include "tres_serols/errors.hpp"
 #include "tres_serols/phonons.hpp"
 #include "tres_serols/tres_serols.h"
@@ -15,6 +16,8 @@
 
 #include <cmath>
 #include <complex>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace tres_serols;
@@ -368,4 +371,41 @@ TEST(Projected1D, Errors)
     const PhononGreensMatrix1D gm =
         phonon_greens_matrix(chain.grid(), W, 6);
     EXPECT_FALSE(gm.warnings.empty()); // beyond N / 4
+}
+
+TEST(Projected1D, Progress)
+{
+    // the stages of every chunk in order, the fraction never decreasing,
+    // the results unchanged (up to rounding); an exception from the
+    // callback stops the computation
+    const Chain chain(16);
+    Eigen::VectorXd W(3);
+    W << 0.5, 1.5, 2.5;
+    PhononOptions o;
+    o.projected_memory_mb = 1e-3; // one energy per chunk
+    const auto want = phonon_greens_matrix(chain.grid(), W, 2, o);
+    test_fixtures::ProgressLog log;
+    o.progress = log.callback();
+    o.progress_interval = 0.0;
+    const auto got = phonon_greens_matrix(chain.grid(), W, 2, o);
+    for (Index w = 0; w < W.size(); ++w)
+        for (const auto& [a, b] :
+             {std::pair(&got.gamma_pv[w], &want.gamma_pv[w]),
+              std::pair(&got.gamma_delta[w], &want.gamma_delta[w])})
+            EXPECT_LE((*a - *b).cwiseAbs().maxCoeff(),
+                      1e-12 * b->cwiseAbs().maxCoeff());
+    EXPECT_EQ(log.stages, test_fixtures::ProgressLog::low_dim(3));
+    EXPECT_TRUE(log.monotone);
+    EXPECT_EQ(log.last, 1.0);
+    struct Stop
+    {
+    };
+    // (one energy per chunk: at the latest, at the start of the second
+    // chunk's weights, whichever threads got the first)
+    o.projected_memory_mb = 1e-4;
+    o.progress = [](const PhononProgress& p) {
+        if (std::string(p.stage) == "weights" && p.fraction > 0.0)
+            throw Stop{};
+    };
+    EXPECT_THROW(phonon_pdos(chain.grid(), W, o), Stop);
 }

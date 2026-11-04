@@ -9,6 +9,7 @@
 // The dimension-specific part (the weights) is a callback.
 #pragma once
 
+#include "progress.hpp"
 #include "tres_serols/errors.hpp"
 #include "tres_serols/phonons.hpp"
 
@@ -53,6 +54,9 @@ struct NodeWeights
     std::vector<Cx> part[2];
     std::vector<Index> block_bands;
     std::vector<Cx> block[2];
+    // the call's progress: a fill advances it by one per energy done, and
+    // skips its remaining energies once it has stopped
+    detail::ProgressTracker* progress = nullptr;
 
     NodeWeights(Index n_e_, Index n_R_, Index n_nodes_, Index n_bands_,
                 bool want_re_g)
@@ -132,13 +136,16 @@ using Fill = std::function<void(const Eigen::VectorXd&,
 // The eigenvectors stacked: column m n + b is band b's at node m.
 using Stacked = Eigen::MatrixXcd;
 
-// Calls fill on chunks of energies within about `memory_mb` of weights.
+// Calls fill on chunks of energies within about `memory_mb` of weights
+// (the progress: stages "weights" and "contraction" per chunk, the work
+// counted in energies).
 template<int D>
 void chunks(const Eigen::VectorXd& W,
             const std::vector<std::array<int, D>>& Rs, Index n_nodes,
             Index n_bands, bool want_re_g, double memory_mb,
             const Fill<D>& fill,
-            const std::function<void(const NodeWeights&, Index)>& use)
+            const std::function<void(const NodeWeights&, Index)>& use,
+            detail::ProgressTracker& progress)
 {
     const double per_energy = double(Rs.size()) * double(n_nodes) *
                               double(n_bands) * sizeof(Cx) *
@@ -146,13 +153,19 @@ void chunks(const Eigen::VectorXd& W,
     const Index chunk = std::clamp<Index>(
         Index(memory_mb * 1024.0 * 1024.0 / std::max(per_energy, 1.0)),
         1, std::max<Index>(W.size(), 1));
-    for (Index w0 = 0; w0 < W.size(); w0 += chunk) {
+    const Index n_chunks = (W.size() + chunk - 1) / chunk;
+    progress.set_total(double(W.size()));
+    for (Index w0 = 0, c = 0; w0 < W.size(); w0 += chunk, ++c) {
         const Index n_e = std::min(chunk, W.size() - w0);
         NodeWeights nw(n_e, Index(Rs.size()), n_nodes, n_bands,
                        want_re_g);
+        nw.progress = &progress;
+        progress.stage("weights", c, n_chunks, w0);
         fill(W.segment(w0, n_e), Rs, nw);
+        progress.stage("contraction", c, n_chunks, w0);
         use(nw, w0);
     }
+    progress.finish(n_chunks);
 }
 
 // sum_m U_m diag(w_m) U_m^H for the chunk's energies, one part and one
@@ -359,17 +372,20 @@ void supercell_matrices(
 template<int D>
 Eigen::MatrixXd pdos(const Stacked& U, Index n_nodes,
                      const Eigen::VectorXd& omega,
-                     const PhononOptions& options, const Fill<D>& fill)
+                     const PhononOptions& options, const Fill<D>& fill,
+                     detail::ProgressTracker& progress)
 {
     const Index n = U.rows();
     const Eigen::VectorXd W = omega.cwiseProduct(omega.cwiseAbs());
     const std::vector<std::array<int, D>> R0(1, std::array<int, D>{});
     Eigen::MatrixXd out(n, W.size());
-    chunks<D>(W, R0, n_nodes, n, false, options.projected_memory_mb,
-              fill, [&](const NodeWeights& nw, Index w0) {
-                  contract_diagonal(U, nw, w0, out,
-                                    thread_count(options.num_threads));
-              });
+    chunks<D>(
+        W, R0, n_nodes, n, false, options.projected_memory_mb, fill,
+        [&](const NodeWeights& nw, Index w0) {
+            contract_diagonal(U, nw, w0, out,
+                              thread_count(options.num_threads));
+        },
+        progress);
     // g(omega) = 2 |omega| g_W(omega^2)
     for (Index e = 0; e < omega.size(); ++e)
         out.col(e) *=
@@ -384,23 +400,26 @@ void greens_per_R(
     const std::vector<std::array<int, D>>& Rs,
     const PhononOptions& options, const Fill<D>& fill,
     std::vector<std::vector<Eigen::MatrixXcd>> (&per_R)[2],
+    detail::ProgressTracker& progress,
     const std::function<void(const NodeWeights&, Index)>& extra =
         nullptr)
 {
     const Index n = U.rows(), n_e = W.size();
     for (auto& p : per_R)
         p.assign(Rs.size(), std::vector<Eigen::MatrixXcd>(n_e));
-    chunks<D>(W, Rs, n_nodes, n, true, options.projected_memory_mb,
-              fill, [&](const NodeWeights& nw, Index w0) {
-                  const int threads = thread_count(options.num_threads);
-                  for (Index r = 0; r < nw.n_R; ++r)
-                      for (int part = 0; part < 2; ++part)
-                          contract(U, nw, part, r, w0,
-                                   options.volume_prefactor,
-                                   per_R[part][r], threads);
-                  if (extra)
-                      extra(nw, w0);
-              });
+    chunks<D>(
+        W, Rs, n_nodes, n, true, options.projected_memory_mb, fill,
+        [&](const NodeWeights& nw, Index w0) {
+            const int threads = thread_count(options.num_threads);
+            for (Index r = 0; r < nw.n_R; ++r)
+                for (int part = 0; part < 2; ++part)
+                    contract(U, nw, part, r, w0,
+                             options.volume_prefactor, per_R[part][r],
+                             threads);
+            if (extra)
+                extra(nw, w0);
+        },
+        progress);
 }
 
 // The delta weights (per band: diagonal entries) and the one-cell
@@ -409,14 +428,14 @@ template<int D, class Out>
 void delta_weights(const Stacked& U, Index n_nodes,
                    const Eigen::VectorXd& W,
                    const PhononOptions& options, const Fill<D>& fill,
-                   Out& out)
+                   Out& out, detail::ProgressTracker& progress)
 {
     const Index n = U.rows();
     const std::vector<std::array<int, D>> R0(1, std::array<int, D>{});
     std::vector<std::vector<Eigen::MatrixXcd>> per_R[2];
     out.start.assign(1, 0);
     greens_per_R<D>(
-        U, n_nodes, W, R0, options, fill, per_R,
+        U, n_nodes, W, R0, options, fill, per_R, progress,
         [&](const NodeWeights& nw, Index) {
             const Index K = nw.K();
             for (Index e = 0; e < nw.n_e; ++e) {

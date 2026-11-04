@@ -11,6 +11,7 @@
 module tres_serols_c
     use, intrinsic :: iso_c_binding, only: c_char, c_double, c_double_complex, c_int, c_int8_t, c_int64_t, &
                                                                               c_null_ptr, c_ptr, c_size_t, c_associated, c_f_pointer
+    use, intrinsic :: iso_c_binding, only: c_funptr
     implicit none
     private
 
@@ -19,11 +20,12 @@ module tres_serols_c
     integer(c_int), parameter, public :: tsrls_invalid_input = 1
     integer(c_int), parameter, public :: tsrls_error = 2
     integer(c_int), parameter, public :: tsrls_out_of_memory = 3
+    integer(c_int), parameter, public :: tsrls_stopped = 4
 
     public :: tsrls_band_grid, tsrls_band_grid_1d, tsrls_band_grid_2d, tsrls_spectra_options, &
               tsrls_phonon_grid, tsrls_phonon_grid_1d, tsrls_phonon_grid_2d, &
-              tsrls_phonon_options
-    public :: tsrls_last_error, tsrls_version
+              tsrls_phonon_options, tsrls_phonon_progress
+    public :: tsrls_last_error, tsrls_version, tsrls_progress_stderr
     public :: tsrls_spectra_options_default, tsrls_band_dos, tsrls_band_greens, &
               tsrls_band_dos_1d, tsrls_band_greens_1d, tsrls_band_dos_2d, tsrls_band_greens_2d
     public :: tsrls_band_velocity_dos, tsrls_band_velocity_dos_2d, &
@@ -163,7 +165,25 @@ module tres_serols_c
         type(c_ptr) :: flexural_bands
         integer(c_int64_t) :: n_flexural_bands
         integer(c_int) :: n_flexural
+        type(c_funptr) :: progress
+        type(c_ptr) :: progress_data
+        real(c_double) :: progress_interval
     end type tsrls_phonon_options
+
+    !> The progress of a projected path, passed to the
+    !> options' progress callback, an integer(c_int) function of (progress,
+    !> user_data) with bind(c) and both arguments by value, type(c_ptr)
+    !> (c_f_pointer gives this type), whose nonzero return stops the
+    !> computation (status tsrls_stopped).
+    type, bind(c) :: tsrls_phonon_progress
+        type(c_ptr) :: stage !< a C string
+        integer(c_int64_t) :: chunk
+        integer(c_int64_t) :: n_chunks
+        integer(c_int64_t) :: energies_done
+        integer(c_int64_t) :: n_energies
+        real(c_double) :: fraction
+        real(c_double) :: elapsed
+    end type tsrls_phonon_progress
 
     interface
         function tsrls_last_error() bind(c, name="tsrls_last_error")
@@ -171,6 +191,17 @@ module tres_serols_c
             implicit none
             type(c_ptr) :: tsrls_last_error
         end function tsrls_last_error
+
+        !> A progress callback printing a line to stderr per call; pass
+        !> c_funloc(tsrls_progress_stderr) as the options' progress.
+        function tsrls_progress_stderr(progress, user_data) &
+            bind(c, name="tsrls_progress_stderr")
+            import :: c_int, c_ptr
+            implicit none
+            type(c_ptr), value :: progress
+            type(c_ptr), value :: user_data
+            integer(c_int) :: tsrls_progress_stderr
+        end function tsrls_progress_stderr
 
         function tsrls_version() bind(c, name="tsrls_version")
             import :: c_ptr

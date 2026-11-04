@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <complex>
+#include <string>
 #include <vector>
 
 using namespace tres_serols;
@@ -39,6 +40,14 @@ void expect_exact_coverage(const PhononRun& r, Index n_bands,
                 n += (*r.plan.acoustic_cubes)[p] != 0;
             ASSERT_EQ(n, 1) << "band " << b << ", cube " << p;
         }
+}
+
+// "stage chunk/n_chunks energies_done"
+std::string fmt_stage(const PhononProgress& p)
+{
+    return std::string(p.stage) + " " + std::to_string(p.chunk) + "/" +
+           std::to_string(p.n_chunks) + " " +
+           std::to_string(p.energies_done);
 }
 
 } // namespace
@@ -162,8 +171,7 @@ TEST(Phonons, CInterfaceMatchesCpp)
     opts.max_depth = 3;
     opts.gamma_acoustic_radius = 1;
     tsrls_phonon_result* res = nullptr;
-    ASSERT_EQ(tsrls_phonon_greens(&g, e.data(), e.size(), &opts,
-                                  &res),
+    ASSERT_EQ(tsrls_phonon_greens(&g, e.data(), e.size(), &opts, &res),
               TSRLS_OK)
         << tsrls_last_error();
     const int64_t n_ch = tsrls_phonon_result_n_channels(res);
@@ -190,9 +198,9 @@ TEST(Phonons, CInterfaceMatchesCpp)
 
     // the DOS path in omega
     const Eigen::VectorXd omega = c.omegas(15);
-    ASSERT_EQ(tsrls_phonon_dos(&g, omega.data(), omega.size(), &opts,
-                               &res),
-              TSRLS_OK)
+    ASSERT_EQ(
+        tsrls_phonon_dos(&g, omega.data(), omega.size(), &opts, &res),
+        TSRLS_OK)
         << tsrls_last_error();
     BandArray N_(n_ch, omega.size()), dos(n_ch, omega.size());
     ASSERT_EQ(tsrls_phonon_result_dos(res, N_.data(), dos.data()),
@@ -204,8 +212,7 @@ TEST(Phonons, CInterfaceMatchesCpp)
     // errors come back as a status and a message
     g.velocities = nullptr;
     res = nullptr;
-    EXPECT_EQ(tsrls_phonon_greens(&g, e.data(), e.size(), &opts,
-                                  &res),
+    EXPECT_EQ(tsrls_phonon_greens(&g, e.data(), e.size(), &opts, &res),
               TSRLS_INVALID_INPUT);
     EXPECT_EQ(res, nullptr);
     EXPECT_NE(std::string(tsrls_last_error()).find("velocity"),
@@ -331,6 +338,77 @@ TEST(Phonons, DeltaWeights)
                  InvalidInput);
 }
 
+TEST(Phonons, ProjectedProgress)
+{
+    // every stage of every chunk is reported, in order, the fraction never
+    // decreases, and the results do not change (up to rounding: the
+    // threads' order of summation)
+    const auto& c = crystal();
+    PhononOptions o;
+    o.max_depth = 3;
+    o.gamma_acoustic_radius = 1;
+    o.projected_memory_mb = 0.1; // one energy per chunk
+    const Eigen::VectorXd W = c.omegas(2).cwiseAbs2();
+    const PhononGreensMatrix want =
+        phonon_greens_matrix(c.grid(), W, {1, 1, 1}, o);
+
+    std::vector<PhononProgress> seen;
+    o.progress = [&](const PhononProgress& p) { seen.push_back(p); };
+    o.progress_interval = 0.0;
+    const PhononGreensMatrix got =
+        phonon_greens_matrix(c.grid(), W, {1, 1, 1}, o);
+    for (Index w = 0; w < W.size(); ++w) {
+        EXPECT_LE(
+            (got.gamma_pv[w] - want.gamma_pv[w]).cwiseAbs().maxCoeff(),
+            1e-12 * want.gamma_pv[w].cwiseAbs().maxCoeff());
+        EXPECT_LE((got.gamma_delta[w] - want.gamma_delta[w])
+                      .cwiseAbs()
+                      .maxCoeff(),
+                  1e-12 * want.gamma_delta[w].cwiseAbs().maxCoeff());
+    }
+    std::vector<std::string> stages;
+    for (std::size_t k = 0; k < seen.size(); ++k) {
+        EXPECT_EQ(seen[k].n_energies, W.size());
+        if (k > 0) {
+            EXPECT_GE(seen[k].fraction, seen[k - 1].fraction);
+            EXPECT_GE(seen[k].elapsed, seen[k - 1].elapsed);
+        }
+        if (stages.empty() || fmt_stage(seen[k]) != stages.back())
+            stages.push_back(fmt_stage(seen[k]));
+    }
+    const std::vector<std::string> per_chunk{
+        "single bands", "pairs", "acoustic patches", "Gamma model",
+        "contraction"};
+    std::vector<std::string> want_stages{"setup 0/0 0"};
+    for (int k = 0; k < 2; ++k)
+        for (const std::string& s : per_chunk)
+            want_stages.push_back(s + " " + std::to_string(k) + "/2 " +
+                                  std::to_string(k));
+    want_stages.push_back("done 2/2 2");
+    EXPECT_EQ(stages, want_stages);
+    EXPECT_EQ(seen.back().fraction, 1.0);
+    // reports within the single bands' stage, not only at its start
+    EXPECT_GT(seen.size(), want_stages.size());
+
+    // an exception from the callback stops the computation: at a stage's
+    // start, or within one (from inside a parallel region)
+    struct Stop
+    {
+    };
+    for (const std::string at : {"pairs", "single bands"}) {
+        int calls = 0;
+        o.progress = [&](const PhononProgress& p) {
+            ++calls;
+            if (p.stage == at && p.fraction > 0.0)
+                throw Stop{};
+        };
+        EXPECT_THROW(phonon_greens_matrix(c.grid(), W, {1, 1, 1}, o),
+                     Stop)
+            << at;
+        EXPECT_GT(calls, 1);
+    }
+}
+
 TEST(Phonons, CInterfaceProjectedPaths)
 {
     const auto& c = crystal();
@@ -363,9 +441,9 @@ TEST(Phonons, CInterfaceProjectedPaths)
     opts.max_depth = 3;
 
     tsrls_phonon_result* res = nullptr;
-    ASSERT_EQ(tsrls_phonon_pdos(&g, omega.data(), omega.size(), &opts,
-                                &res),
-              TSRLS_OK)
+    ASSERT_EQ(
+        tsrls_phonon_pdos(&g, omega.data(), omega.size(), &opts, &res),
+        TSRLS_OK)
         << tsrls_last_error();
     std::vector<double> pdos(3 * omega.size());
     ASSERT_EQ(tsrls_phonon_result_pdos(res, pdos.data()), TSRLS_OK);
@@ -403,9 +481,9 @@ TEST(Phonons, CInterfaceProjectedPaths)
 
     const PhononDeltaWeights want_d =
         phonon_delta_weights(c.grid(), W, o);
-    ASSERT_EQ(tsrls_phonon_delta_weights(&g, W.data(), W.size(), &opts,
-                                         &res),
-              TSRLS_OK)
+    ASSERT_EQ(
+        tsrls_phonon_delta_weights(&g, W.data(), W.size(), &opts, &res),
+        TSRLS_OK)
         << tsrls_last_error();
     ASSERT_EQ(tsrls_phonon_result_matrix_dim(res), 3);
     std::vector<Complex> pv1(W.size() * 9);
@@ -435,6 +513,39 @@ TEST(Phonons, CInterfaceProjectedPaths)
         EXPECT_EQ(value[e], want_d.value[e]);
     }
     tsrls_phonon_result_free(res);
+
+    // the progress: reported through to "done", or stopped by a nonzero
+    // return
+    struct Log
+    {
+        std::vector<std::string> stages;
+        std::string stop_at;
+    } log;
+    opts.progress = [](const tsrls_phonon_progress* p, void* data) {
+        auto& l = *static_cast<Log*>(data);
+        l.stages.push_back(p->stage);
+        return int(l.stages.back() == l.stop_at);
+    };
+    opts.progress_data = &log;
+    ASSERT_EQ(
+        tsrls_phonon_pdos(&g, omega.data(), omega.size(), &opts, &res),
+        TSRLS_OK)
+        << tsrls_last_error();
+    tsrls_phonon_result_free(res);
+    ASSERT_GE(log.stages.size(), 2u);
+    EXPECT_EQ(log.stages.front(), "setup");
+    EXPECT_EQ(log.stages.back(), "done");
+    log = {{}, "pairs"};
+    res = nullptr;
+    EXPECT_EQ(
+        tsrls_phonon_pdos(&g, omega.data(), omega.size(), &opts, &res),
+        TSRLS_STOPPED);
+    EXPECT_EQ(res, nullptr);
+    EXPECT_EQ(log.stages.back(), "pairs");
+    EXPECT_NE(std::string(tsrls_last_error()).find("progress"),
+              std::string::npos);
+    const tsrls_phonon_progress p{"pairs", 1, 4, 2, 5, 0.25, 3725.0};
+    EXPECT_EQ(tsrls_progress_stderr(&p, nullptr), 0);
 }
 
 TEST(Phonons, VelocityDos)
@@ -508,9 +619,9 @@ TEST(Phonons, VelocityDos)
     EXPECT_EQ(tsrls_phonon_result_dos(res, nullptr, dos.data()),
               TSRLS_INVALID_INPUT);
     tsrls_phonon_result_free(res);
-    ASSERT_EQ(tsrls_phonon_dos(&g, omega.data(), omega.size(), &opts,
-                               &res),
-              TSRLS_OK);
+    ASSERT_EQ(
+        tsrls_phonon_dos(&g, omega.data(), omega.size(), &opts, &res),
+        TSRLS_OK);
     EXPECT_EQ(
         tsrls_phonon_result_velocity_dos(res, tensor.data(), nullptr),
         TSRLS_INVALID_INPUT);

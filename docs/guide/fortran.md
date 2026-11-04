@@ -200,8 +200,9 @@ if (stat /= 0) print "(a)", errmsg
 ```
 
 - With `stat` present, a failure sets it to a nonzero code
-  (`tsrls_invalid_input`, `tsrls_error` or `tsrls_out_of_memory`), `errmsg` (if
-  present) to its description, and leaves the outputs unallocated. On
+  (`tsrls_invalid_input`, `tsrls_error`, `tsrls_out_of_memory`, or
+  `tsrls_stopped` when a progress callback stopped the computation; see
+  {doc}`phonons`), `errmsg` (if present) to its description, and leaves the outputs unallocated. On
   success, `stat = 0` and `errmsg = ""`.
 - With `stat` absent, a failure stops the program (`error stop`) with
   its description.

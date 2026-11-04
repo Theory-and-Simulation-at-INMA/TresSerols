@@ -26,6 +26,7 @@ Two paths, each costing only what it returns:
 from __future__ import annotations
 
 import dataclasses
+import sys
 import warnings
 from dataclasses import dataclass, field
 from typing import Sequence
@@ -252,6 +253,99 @@ class PhononDeltaWeights(PhononGreensMatrix):
     value: np.ndarray
 
 
+@dataclass(frozen=True)
+class PhononProgress:
+    """The progress of a projected path (:func:`phonon_pdos`,
+    :func:`phonon_greens_matrix`, :func:`phonon_delta_weights`), passed to
+    their ``progress`` callable.
+
+    ``stage`` is ``"setup"``; then, per chunk of energies, in three
+    dimensions ``"single bands"``, ``"pairs"``, ``"acoustic patches"`` and
+    ``"Gamma model"``, in one and two ``"weights"``, followed by
+    ``"contraction"``; and at the end ``"done"``. The energies are
+    processed in ``n_chunks`` chunks (0 during the setup), of which
+    ``chunk`` (0-based) is under way, after ``energies_done`` of the
+    ``n_energies`` energies. ``fraction`` is the fraction of the work done,
+    counted in cubes integrated in three dimensions and in energies in one
+    and two (an estimate: cubes and energies differ in cost), and
+    ``elapsed`` the seconds since the call started. ``str()`` gives a line
+    such as ``tres_serols: pairs, chunk 2/4 (energies 2/5), 25.0 %, 1 h 02
+    min elapsed, about 3 h 06 min left``."""
+
+    stage: str
+    chunk: int
+    n_chunks: int
+    energies_done: int
+    n_energies: int
+    fraction: float
+    elapsed: float
+
+    @property
+    def remaining(self) -> float | None:
+        """An estimate of the seconds left (elapsed time times the work
+        left over the work done), or None before any work is done."""
+        if self.fraction <= 0.0:
+            return None
+        return self.elapsed * (1.0 - self.fraction) / self.fraction
+
+    def __str__(self) -> str:
+        line = f"tres_serols: {self.stage}"
+        if self.n_chunks > 0:
+            line += (
+                f", chunk {min(self.chunk + 1, self.n_chunks)}/"
+                f"{self.n_chunks} (energies {self.energies_done}/"
+                f"{self.n_energies})"
+            )
+        line += (
+            f", {100.0 * self.fraction:.1f} %, "
+            f"{_duration(self.elapsed)} elapsed"
+        )
+        if 0.0 < self.fraction < 1.0:
+            line += f", about {_duration(self.remaining)} left"
+        return line
+
+
+def _duration(seconds: float) -> str:
+    """'2 h 05 min', '4 min 10 s', '12 s' (as the C API's printer)."""
+    t = round(max(seconds, 0.0))
+    if t >= 3600:
+        return f"{t // 3600} h {t % 3600 // 60:02} min"
+    if t >= 60:
+        return f"{t // 60} min {t % 60:02} s"
+    return f"{t} s"
+
+
+def _progress_callback(progress):
+    """The core's progress callable (a dict per call) for ``progress``:
+    None, True (a line to stderr per call) or a callable taking a
+    :class:`PhononProgress`."""
+    if progress is None or progress is False:
+        return None
+    if progress is True:
+
+        def report(p):
+            print(p, file=sys.stderr, flush=True)
+
+    elif callable(progress):
+        report = progress
+    else:
+        raise InvalidInput("progress must be None, a bool or a callable")
+    return lambda d: report(PhononProgress(**d))
+
+
+_PROGRESS_DOC = r"""    progress : bool or callable, optional
+        True prints a line to stderr at the
+        start of each stage of each chunk of energies and, within a stage,
+        every ``progress_interval`` seconds; a callable is called then with
+        a :class:`PhononProgress` instead, on the calling thread. An
+        exception it raises stops the computation and propagates. Ctrl-C
+        stops it as well, at the same moments, with or without
+        ``progress``.
+    progress_interval : float
+        Seconds between reports within a stage (default 10).
+"""
+
+
 _OPTIONS_DOC = r"""
     Parameters
     ----------
@@ -334,6 +428,8 @@ def _run_low(
     min_overlap,
     fd_order,
     allowed_pairs,
+    progress,
+    progress_interval,
 ):
     """The one- and two-dimensional paths (phonons_1d.hpp,
     phonons_2d.hpp): the core's dict and the shared parts of the result."""
@@ -345,6 +441,8 @@ def _run_low(
         flexural_bands={int(b) for b in flexural_bands},
         n_flexural=int(n_flexural),
         projected_memory_mb=projected_memory_mb,
+        progress=_progress_callback(progress),
+        progress_interval=float(progress_interval),
     )
     if grid.dim == 1:
         r = getattr(_core, f"phonon_{path}_1d")(
@@ -421,6 +519,8 @@ def _run(
     *,
     supercell=(1, 1, 1),
     projected_memory_mb=512.0,
+    progress=None,
+    progress_interval=10.0,
     flexural_bands=(),
     n_flexural=0,
     gamma_acoustic_radius,
@@ -459,6 +559,8 @@ def _run(
             min_overlap,
             fd_order,
             allowed_pairs,
+            progress,
+            progress_interval,
         )
         for w in r["warnings"]:
             warnings.warn(w, stacklevel=3)
@@ -492,6 +594,8 @@ def _run(
         gamma_acoustic_radius=gamma_acoustic_radius,
         supercell=tuple(int(s) for s in supercell),
         projected_memory_mb=projected_memory_mb,
+        progress=_progress_callback(progress),
+        progress_interval=float(progress_interval),
     )
     for w in r["warnings"]:
         warnings.warn(w, stacklevel=3)
@@ -774,6 +878,8 @@ def phonon_pdos(
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
     num_threads: int = 0,
     projected_memory_mb: float = 512.0,
+    progress=None,
+    progress_interval: float = 10.0,
 ) -> PhononPdos:
     r"""The projected DOS path: per mode :math:`a` (a row of the
     eigenvectors: an atom's Cartesian component), the density of states
@@ -790,6 +896,8 @@ def phonon_pdos(
         grid,
         omega,
         projected_memory_mb=projected_memory_mb,
+        progress=progress,
+        progress_interval=progress_interval,
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
@@ -825,6 +933,8 @@ def phonon_greens_matrix(
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
     num_threads: int = 0,
     projected_memory_mb: float = 512.0,
+    progress=None,
+    progress_interval: float = 10.0,
 ) -> PhononGreensMatrix:
     r"""The supercell Green's matrix path: :math:`G = (W - D)^{-1}` of the
     mass-weighted dynamical matrix between the modes of a supercell of
@@ -850,6 +960,8 @@ def phonon_greens_matrix(
         W,
         supercell=supercell,
         projected_memory_mb=projected_memory_mb,
+        progress=progress,
+        progress_interval=progress_interval,
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
@@ -884,6 +996,8 @@ def phonon_delta_weights(
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
     num_threads: int = 0,
     projected_memory_mb: float = 512.0,
+    progress=None,
+    progress_interval: float = 10.0,
 ) -> PhononDeltaWeights:
     r"""The delta-function weights path at the values ``W`` (1-D) of
     :math:`\omega^2`: the one-cell :math:`\Gamma^{PV}` and
@@ -901,6 +1015,8 @@ def phonon_delta_weights(
         W,
         supercell=(1, 1, 1),
         projected_memory_mb=projected_memory_mb,
+        progress=progress,
+        progress_interval=progress_interval,
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
@@ -932,7 +1048,7 @@ _FLEXURAL_DOC = r"""    flexural_bands : sequence of int
 """
 phonon_dos.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
 phonon_greens.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
-phonon_pdos.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
-phonon_greens_matrix.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
-phonon_delta_weights.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
+phonon_pdos.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC + _PROGRESS_DOC
+phonon_greens_matrix.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC + _PROGRESS_DOC
+phonon_delta_weights.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC + _PROGRESS_DOC
 phonon_velocity_dos.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC

@@ -12,6 +12,7 @@
 #include "gamma.hpp"
 #include "pair_quadrature.hpp"
 #include "phonon_setup.hpp"
+#include "progress.hpp"
 #include "tres_serols/errors.hpp"
 
 #include <Eigen/Dense>
@@ -194,6 +195,7 @@ struct Context
     std::vector<std::array<int, 3>> Rs;
     std::vector<std::array<double, 3>> theta;
     bool want_re_g;
+    detail::ProgressTracker& progress;
 };
 
 // --- the channels' weights ----------------------------------------------
@@ -212,7 +214,7 @@ void add_single_bands(const Context& ctx, const Eigen::VectorXd& E,
     so.volume_prefactor = ctx.options.volume_prefactor;
     so.num_threads = ctx.options.num_threads;
     const std::vector<BandNodePhaseWeights> w = band_node_phase_weights(
-        bands, E, ctx.Rs, so, &single, ctx.want_re_g);
+        bands, E, ctx.Rs, so, &single, ctx.want_re_g, &ctx.progress);
     for (std::size_t r = 0; r < ctx.Rs.size(); ++r)
         for (int part = 0; part < 2; ++part) {
             if (!nw.has(part))
@@ -246,6 +248,8 @@ void add_block_cubes(const Context& ctx, Index b0,
     num_threads(thread_count(ctx.options.num_threads))
 #endif
         for (Index idx = 0; idx < Index(cls.size()); ++idx) {
+            if (ctx.progress.stopped())
+                continue;
             const Index p = cls[idx];
             const auto [i, j, k] = shape.unflat(p);
             std::vector<Cx> pv, delta, X;
@@ -274,7 +278,9 @@ void add_block_cubes(const Context& ctx, Index b0,
                     nw.add_block<M>(part, node, b0, X.data());
                 }
             }
+            ctx.progress.advance();
         }
+        ctx.progress.check();
     }
 }
 
@@ -359,6 +365,9 @@ void add_acoustic_patches(const Context& ctx, const Eigen::VectorXd& E,
                        moments);
 }
 
+// the model's box, in cubes (for the progress)
+constexpr double GAMMA_BOX_CUBES = 64.0;
+
 // The model's box: its node weights are in the frame at Gamma (closest
 // frames Q_m) and carry the whole phase e^{2 pi i q.R} (the node phase at
 // Gamma is 1), so the contraction's node phase is taken out here.
@@ -371,6 +380,7 @@ void add_gamma_model(const Context& ctx, const Eigen::VectorXd& E,
     const gamma::ModelNodeWeights mw = gamma::model_node_weights(
         *s.model, shape, E, ctx.theta, 4, ctx.options.volume_prefactor,
         gamma::BOX, 24, ctx.options.num_threads, ctx.want_re_g);
+    ctx.progress.advance(GAMMA_BOX_CUBES);
     const blocks::BlockSource<3> block(*s.block_in, gamma::FIRST_BAND);
     const auto& g = *s.gamma_node;
     const blocks::Vectors<3> T0 = block.vectors(g[0], g[1], g[2]);
@@ -575,6 +585,28 @@ std::vector<Channel> channels_of(const detail::PhononSetup& s,
     return out;
 }
 
+// The cubes integrated per chunk of energies (the progress's unit of work).
+double cubes_per_chunk(const Context& ctx)
+{
+    const auto& plan = ctx.setup.run.plan;
+    double n = std::count_if(plan.single_cubes.begin(),
+                             plan.single_cubes.end(),
+                             [](std::uint8_t f) { return f != 0; });
+    for (const auto& [pair, pp] : ctx.setup.pair_patches) {
+        const GridMask& mask = plan.pair_cubes.at(pair);
+        n += std::count_if(mask.begin(), mask.end(),
+                           [](std::uint8_t f) { return f != 0; });
+    }
+    if (ctx.setup.gamma_node) {
+        const GridShape& shape = ctx.grid.bands.shape();
+        for (const auto& q : ctx.setup.acoustic_list)
+            n += (*plan.acoustic_cubes)[shape.flat(q[0], q[1], q[2])] !=
+                 0;
+        n += GAMMA_BOX_CUBES;
+    }
+    return n;
+}
+
 // The weights of every channel for the energies, chunked, each chunk
 // contracted by `contract(nw, w0)`.
 template<class Contract>
@@ -590,19 +622,30 @@ void projected(const Context& ctx, const Eigen::VectorXd& energies,
     const Index chunk = std::clamp<Index>(
         Index(ctx.options.projected_memory_mb * (1 << 20) / per_energy),
         1, std::max<Index>(n_e, 1));
-    for (Index w0 = 0; w0 < n_e; w0 += chunk) {
+    const Index n_chunks = (n_e + chunk - 1) / chunk;
+    ctx.progress.set_total(n_chunks * cubes_per_chunk(ctx));
+    for (Index w0 = 0, c = 0; w0 < n_e; w0 += chunk, ++c) {
         const Index nc = std::min(chunk, n_e - w0);
         const Eigen::VectorXd E = energies.segment(w0, nc);
         NodeWeights nw(n_R, shape.n_nodes(), n_bands, nc,
                        ctx.want_re_g);
+        auto stage = [&](const char* name) {
+            ctx.progress.stage(name, c, n_chunks, w0);
+        };
+        stage("single bands");
         add_single_bands(ctx, E, nw);
+        stage("pairs");
         add_pairs(ctx, E, nw);
         if (ctx.setup.gamma_node) {
+            stage("acoustic patches");
             add_acoustic_patches(ctx, E, nw);
+            stage("Gamma model");
             add_gamma_model(ctx, E, nw);
         }
+        stage("contraction");
         contract(nw, w0);
     }
+    ctx.progress.finish(n_chunks);
 }
 
 void check_projected_input(const PhononGrid& grid)
@@ -619,14 +662,16 @@ PhononPdos phonon_pdos(const PhononGrid& grid,
                        const PhononOptions& options)
 {
     check_projected_input(grid);
+    detail::ProgressTracker progress(options, omega.size());
+    progress.stage("setup", 0, 0, 0);
     detail::PhononSetup setup = detail::phonon_setup(grid, options);
     const Index n = grid.bands.n_bands();
     // W = omega^2 (-omega^2 for imaginary modes, as negative frequencies)
     const Eigen::VectorXd W = omega.cwiseProduct(omega.cwiseAbs());
     const std::vector<std::array<int, 3>> R0(1, {0, 0, 0});
     const Context ctx{
-        setup, grid, options, R0, phases_of(R0, grid.bands.shape()),
-        false};
+        setup, grid,    options, R0, phases_of(R0, grid.bands.shape()),
+        false, progress};
     const Eigen::MatrixXcd U = stacked_eigenvectors(grid);
     Eigen::MatrixXd pdos(n, W.size());
     projected(ctx, W, [&](const NodeWeights& nw, Index w0) {
@@ -649,6 +694,8 @@ PhononGreensMatrix phonon_greens_matrix(
     for (int a = 0; a < 3; ++a)
         if (supercell[a] < 1)
             throw InvalidInput("the supercell's sizes must be >= 1");
+    detail::ProgressTracker progress(options, W.size());
+    progress.stage("setup", 0, 0, 0);
     detail::PhononSetup setup = detail::phonon_setup(grid, options);
     const GridShape& shape = grid.bands.shape();
     const Index n = grid.bands.n_bands(), n_e = W.size();
@@ -685,8 +732,8 @@ PhononGreensMatrix phonon_greens_matrix(
                     Rs.push_back(d);
                 }
             }
-    const Context ctx{setup, grid, options, Rs, phases_of(Rs, shape),
-                      true};
+    const Context ctx{setup, grid,    options, Rs, phases_of(Rs, shape),
+                      true,  progress};
     const Eigen::MatrixXcd U = stacked_eigenvectors(grid);
     std::vector<std::vector<Eigen::MatrixXcd>> per_R[2];
     for (auto& p : per_R)
@@ -738,13 +785,15 @@ PhononDeltaWeights phonon_delta_weights(
     const PhononOptions& options)
 {
     check_projected_input(grid);
+    detail::ProgressTracker progress(options, W.size());
+    progress.stage("setup", 0, 0, 0);
     detail::PhononSetup setup = detail::phonon_setup(grid, options);
     const GridShape& shape = grid.bands.shape();
     const Index n = grid.bands.n_bands(), n_e = W.size(),
                 n_nodes = shape.n_nodes();
     const std::vector<std::array<int, 3>> R0(1, {0, 0, 0});
-    const Context ctx{setup, grid, options, R0, phases_of(R0, shape),
-                      true};
+    const Context ctx{setup, grid,    options, R0, phases_of(R0, shape),
+                      true,  progress};
     const Eigen::MatrixXcd U = stacked_eigenvectors(grid);
     std::vector<std::vector<Eigen::MatrixXcd>> per_R[2];
     for (auto& p : per_R)

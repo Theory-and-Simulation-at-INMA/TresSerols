@@ -5,8 +5,9 @@
 program test_phonons
     use, intrinsic :: iso_c_binding, only: c_double, c_double_complex, &
                                                                               c_int, c_int64_t, c_loc, c_ptr, c_null_ptr
+    use, intrinsic :: iso_c_binding, only: c_associated, c_funloc, c_f_pointer
     use tres_serols
-    use tres_serols_c, only: tsrls_phonon_grid, tsrls_phonon_options, &
+    use tres_serols_c, only: tsrls_phonon_grid, tsrls_phonon_options, tsrls_phonon_progress, &
                              tsrls_phonon_options_default, tsrls_phonon_dos, tsrls_phonon_greens, &
                              tsrls_phonon_pdos, tsrls_phonon_greens_matrix, tsrls_phonon_result_free, &
                              tsrls_phonon_result_dos, tsrls_phonon_result_greens, &
@@ -49,6 +50,7 @@ program test_phonons
     complex(c_double_complex) :: contracted(n, n)
     character(:), allocatable :: msg
     integer :: stat, i, p
+    integer, target :: calls
     logical :: seen(n)
 
     pi = acos(-1.0_c_double)
@@ -75,7 +77,10 @@ program test_phonons
                c_options%n_allowed_pairs < 0 .and. &
                options%gamma_acoustic_radius == &
                c_options%gamma_acoustic_radius .and. &
-               options%projected_memory_mb == c_options%projected_memory_mb, &
+               options%projected_memory_mb == c_options%projected_memory_mb &
+               .and. options%progress_interval == c_options%progress_interval &
+               .and. .not. options%progress .and. &
+               .not. c_associated(c_options%progress), &
                "default options")
 
     options%gamma_acoustic_radius = 1
@@ -304,7 +309,35 @@ program test_phonons
     call check(stat == tsrls_invalid_input .and. index(msg, "fd_order") > 0 &
                .and. .not. allocated(d%n), "error from the library")
 
+    ! the progress: a line per report to stderr, or a callback of one's own
+    ! (here stopping the computation after the setup)
+    projected%progress = .true.
+    call phonon_pdos(values, gradients, omega(2:3), pd, eigenvectors=u, &
+                     velocities=v, options=projected, stat=stat, errmsg=msg)
+    call check(stat == 0 .and. allocated(pd%pdos), "progress to stderr")
+    projected%progress_callback = c_funloc(stop_after_setup)
+    projected%progress_data = c_loc(calls)
+    calls = 0
+    call phonon_pdos(values, gradients, omega(2:3), pd, eigenvectors=u, &
+                     velocities=v, options=projected, stat=stat, errmsg=msg)
+    call check(stat == tsrls_stopped .and. index(msg, "progress") > 0 &
+               .and. .not. allocated(pd%pdos) .and. calls == 2, &
+               "progress callback")
+
 contains
+
+    ! A progress callback counting its calls (in user_data) and stopping at
+    ! the first stage after the setup.
+    integer(c_int) function stop_after_setup(progress, user_data) bind(c)
+        type(c_ptr), value :: progress, user_data
+        type(tsrls_phonon_progress), pointer :: p
+        integer, pointer :: calls
+
+        call c_f_pointer(progress, p)
+        call c_f_pointer(user_data, calls)
+        calls = calls + 1
+        stop_after_setup = merge(1_c_int, 0_c_int, p%n_chunks > 0)
+    end function stop_after_setup
 
     ! The grid data: W, its gradients, the eigenvectors U and velocity
     ! matrices U^T dD/dx_a U of D(x) = sum_R k_R (1 - cos 2 pi x.R) R^ R^T.
