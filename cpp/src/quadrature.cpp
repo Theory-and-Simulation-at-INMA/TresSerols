@@ -388,40 +388,71 @@ struct PhaseCornerSink
     const std::vector<int>& kappa_of;  // per R
     std::vector<PhaseLine> lines;      // per kappa
     const std::vector<std::array<C, 8>>& back; // e^{-i theta.b_c} per R
+    const PhaseTables& tables;
+    // per line: the moments per kappa; the transverse phase per distinct
+    // theta[oa] and theta[ob], and per R (buffers reused by the lines)
+    std::vector<C> m0, m1, m2, m3, ea, eb, tau;
 
     PhaseCornerSink(int axis_, int oa_, int ob_, std::size_t n_e_,
-                    const PhaseTables& tables, std::vector<C>& pv_,
+                    const PhaseTables& tables_, std::vector<C>& pv_,
                     std::vector<C>& delta_, bool want_re_g_,
                     double lo_k, double hi_k)
         : axis(axis_),
           oa(oa_),
           ob(ob_),
           n_e(n_e_),
-          theta(tables.theta),
+          theta(tables_.theta),
           pv(pv_),
           delta(delta_),
           want_re_g(want_re_g_),
-          kappas(tables.values[axis_ < 0 ? 0 : axis_]),
-          kappa_of(tables.index[axis_ < 0 ? 0 : axis_]),
-          back(tables.back)
+          kappas(tables_.values[axis_ < 0 ? 0 : axis_]),
+          kappa_of(tables_.index[axis_ < 0 ? 0 : axis_]),
+          back(tables_.back),
+          tables(tables_)
     {
         if (axis >= 0)
             for (double kappa : kappas)
                 lines.emplace_back(lo_k, hi_k, kappa);
     }
 
-    void spread(std::vector<C>& out, std::size_t w, double node_w,
-                double va, double vb, std::size_t r, C m0, C m1) const
+    // tau[r] = e^{i (theta_r[oa] va + theta_r[ob] vb)}, as the product of
+    // the two axes' factors (one sincos per distinct theta, not per R)
+    void phases(double va, double vb)
     {
-        const C tau =
-            std::polar(1.0, theta[r][oa] * va + theta[r][ob] * vb);
+        const std::vector<double>& A = tables.values[oa];
+        const std::vector<double>& B = tables.values[ob];
+        ea.resize(A.size());
+        eb.resize(B.size());
+        for (std::size_t k = 0; k < A.size(); ++k)
+            ea[k] = std::polar(1.0, A[k] * va);
+        for (std::size_t k = 0; k < B.size(); ++k)
+            eb[k] = std::polar(1.0, B[k] * vb);
+        const std::vector<int>& ia = tables.index[oa];
+        const std::vector<int>& ib = tables.index[ob];
+        tau.resize(theta.size());
+        for (std::size_t r = 0; r < theta.size(); ++r)
+            tau[r] = ea[ia[r]] * eb[ib[r]];
+    }
+    // out[(r 8 + c) n_e + w] += node_w phi_c tau[r] back[r][c] with the
+    // axis moments p0, p1 per kappa (after phases(va, vb))
+    void spread(std::vector<C>& out, std::size_t w, double node_w,
+                double va, double vb, const std::vector<C>& p0,
+                const std::vector<C>& p1) const
+    {
+        double g[8];
+        int high[8];
         for (int c = 0; c < 8; ++c) {
             const int b[3] = {c >> 2, (c >> 1) & 1, c & 1};
-            const double ta = b[oa] ? va : 1.0 - va;
-            const double tb = b[ob] ? vb : 1.0 - vb;
-            const C tk = b[axis] ? m1 : m0 - m1;
-            out[(r * 8 + c) * n_e + w] +=
-                node_w * ta * tb * tau * back[r][c] * tk;
+            g[c] = node_w * (b[oa] ? va : 1.0 - va) *
+                   (b[ob] ? vb : 1.0 - vb);
+            high[c] = b[axis];
+        }
+        for (std::size_t r = 0; r < theta.size(); ++r) {
+            const int k = kappa_of[r];
+            const C tk[2] = {(p0[k] - p1[k]) * tau[r], p1[k] * tau[r]};
+            C* o = &out[r * 8 * n_e + w];
+            for (int c = 0; c < 8; ++c)
+                o[c * n_e] += g[c] * back[r][c] * tk[high[c]];
         }
     }
     void skip(std::size_t, bool, double)
@@ -436,20 +467,19 @@ struct PhaseCornerSink
             return false;
         if (!want_re_g)
             return true;
-        std::vector<C> s0(kappas.size()), s1(kappas.size());
-        for (std::size_t k = 0; k < kappas.size(); ++k)
-            if (kappas[k] == 0.0) {
-                s0[k] = t0;
-                s1[k] = t1;
-            }
-            else
-                f.moments_phase(W, kappas[k], lo_k, span, true, s0[k],
-                                s1[k]);
-        for (std::size_t r = 0; r < theta.size(); ++r) {
-            const int k = kappa_of[r];
-            spread(pv, w, node_w, va, vb, r, span * s0[k],
-                   span * (lo_k * s0[k] + span * s1[k]));
+        const std::size_t nk = kappas.size();
+        m0.resize(nk);
+        m1.resize(nk);
+        for (std::size_t k = 0; k < nk; ++k) {
+            C s0 = t0, s1 = t1;
+            if (kappas[k] != 0.0)
+                f.moments_phase(W, kappas[k], lo_k, span, true, s0, s1);
+            // x = lo_k + span t on the line
+            m0[k] = span * s0;
+            m1[k] = span * (lo_k * s0 + span * s1);
         }
+        phases(va, vb);
+        spread(pv, w, node_w, va, vb, m0, m1);
         return true;
     }
     void line(std::size_t w, const double A[4], double node_w,
@@ -476,28 +506,33 @@ struct PhaseCornerSink
             }
         }
         const std::size_t nk = kappas.size();
-        std::vector<C> d0(nk), d1(nk), p0(nk), p1(nk);
+        // m0, m1: the delta moments; m2, m3: the PV ones
+        m0.assign(nk, C(0.0));
+        m1.assign(nk, C(0.0));
+        m2.assign(nk, C(0.0));
+        m3.assign(nk, C(0.0));
         for (std::size_t k = 0; k < nk; ++k) {
             for (int i = 0; i < n_cr; ++i) {
                 const C e = inv[i] * std::polar(1.0, kappas[k] * cr[i]);
-                d0[k] += e;
-                d1[k] += cr[i] * e;
+                m0[k] += e;
+                m1[k] += cr[i] * e;
             }
             if (!want_re_g)
                 continue;
             if (kappas[k] == 0.0) {
-                p0[k] = regf_line(lr, lo_k, hi_k);
-                p1[k] = regf1_line(lr, lo_k, hi_k);
+                m2[k] = regf_line(lr, lo_k, hi_k);
+                m3[k] = regf1_line(lr, lo_k, hi_k);
             }
             else
-                pv_phase_moments_line(lr, lines[k], p0[k], p1[k]);
+                pv_phase_moments_line(lr, lines[k], m2[k], m3[k]);
         }
-        for (std::size_t r = 0; r < theta.size(); ++r) {
-            const int k = kappa_of[r];
-            spread(delta, w, node_w, va, vb, r, d0[k], d1[k]);
-            if (want_re_g)
-                spread(pv, w, node_w, va, vb, r, p0[k], p1[k]);
-        }
+        if (n_cr == 0 && !want_re_g)
+            return;
+        phases(va, vb);
+        if (n_cr > 0)
+            spread(delta, w, node_w, va, vb, m0, m1);
+        if (want_re_g)
+            spread(pv, w, node_w, va, vb, m2, m3);
     }
 };
 
@@ -1040,23 +1075,32 @@ void fallback_phase_corners(const double c[64], const Leaf& leaf,
     // per energy: the PV sums and the delta window's sums (reused by the
     // thread's next leaves)
     thread_local std::vector<C> f, pv_sums, delta_sums;
+    thread_local std::array<std::vector<C>, 3> axis_phase;
+    const PhaseTables& t = sink.tables;
     f.resize(nf);
     pv_sums.assign(sink.want_re_g ? n_q * nf : 0, C(0.0));
     delta_sums.assign(n_q * nf, C(0.0));
     for (int s = 0; s < total; ++s) {
-        // f[r * 8 + c] = phi_c e^{i theta_r.x} e^{-i theta_r.b_c}
+        // f[r * 8 + c] = phi_c e^{i theta_r.x} e^{-i theta_r.b_c}, the
+        // phase as the product of the axes' factors
         const double* x = &xyz[3 * order[s]];
+        for (int a = 0; a < 3; ++a) {
+            axis_phase[a].resize(t.values[a].size());
+            for (std::size_t k = 0; k < t.values[a].size(); ++k)
+                axis_phase[a][k] =
+                    std::polar(1.0, t.values[a][k] * x[a]);
+        }
+        double phi[8];
+        for (int cc = 0; cc < 8; ++cc)
+            phi[cc] = ((cc >> 2) ? x[0] : 1.0 - x[0]) *
+                      (((cc >> 1) & 1) ? x[1] : 1.0 - x[1]) *
+                      ((cc & 1) ? x[2] : 1.0 - x[2]);
         for (std::size_t r = 0; r < n_r; ++r) {
-            const auto& th = sink.theta[r];
-            const C ph = std::polar(1.0, th[0] * x[0] + th[1] * x[1] +
-                                             th[2] * x[2]);
-            for (int cc = 0; cc < 8; ++cc) {
-                const double phi =
-                    ((cc >> 2) ? x[0] : 1.0 - x[0]) *
-                    (((cc >> 1) & 1) ? x[1] : 1.0 - x[1]) *
-                    ((cc & 1) ? x[2] : 1.0 - x[2]);
-                f[r * 8 + cc] = phi * ph * sink.back[r][cc];
-            }
+            const C ph = axis_phase[0][t.index[0][r]] *
+                         axis_phase[1][t.index[1][r]] *
+                         axis_phase[2][t.index[2][r]];
+            for (int cc = 0; cc < 8; ++cc)
+                f[r * 8 + cc] = phi[cc] * ph * sink.back[r][cc];
         }
         for (std::size_t w = 0; w < n_q; ++w) {
             if (sink.want_re_g) {
