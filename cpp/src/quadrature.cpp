@@ -968,7 +968,9 @@ void fallback_points(const double c[64], const Leaf& leaf,
 }
 
 // fallback_corners with the supercell phase: each sample's corner weights
-// times e^{i theta.x} e^{-i theta.b_c}.
+// times e^{i theta.x} e^{-i theta.b_c}. The samples are visited in order of
+// W and accumulated into each energy's sums at once (per sample only its
+// 8 n_R weights are held, not those of all the samples).
 void fallback_phase_corners(const double c[64], const Leaf& leaf,
                             const std::vector<double>& W_query,
                             PhaseCornerSink& sink,
@@ -979,6 +981,7 @@ void fallback_phase_corners(const double c[64], const Leaf& leaf,
                            (leaf.hi[2] - leaf.lo[2]);
     const int total = n_sample * n_sample * n_sample;
     const std::size_t n_r = sink.theta.size(), nf = 8 * n_r;
+    const std::size_t n_q = W_query.size(), n_e = sink.n_e;
     std::vector<double> xyz;
     const std::vector<double> Wraw =
         fallback_samples(c, leaf, n_sample, &xyz);
@@ -988,12 +991,30 @@ void fallback_phase_corners(const double c[64], const Leaf& leaf,
     std::sort(order.begin(), order.end(),
               [&](int a, int b) { return Wraw[a] < Wraw[b]; });
     std::vector<double> Wvals(total);
-    // f[s * nf + r * 8 + c] = phi_c e^{i theta_r.x} e^{-i theta_r.b_c}
-    std::vector<C> f(nf * total), prefix(nf * (total + 1), 0.0);
+    for (int s = 0; s < total; ++s)
+        Wvals[s] = Wraw[order[s]];
+    const double w_range = Wvals.back() - Wvals.front();
+    const double bw = w_range > 0.0 ? w_range / total : 1e-9;
+    const double dv = box_vol / total;
+    // each energy's window of samples for the delta part, [lo, hi)
+    std::vector<std::size_t> lo(n_q), hi(n_q);
+    for (std::size_t w = 0; w < n_q; ++w) {
+        hi[w] = std::lower_bound(Wvals.begin(), Wvals.end(),
+                                 W_query[w] + 0.5 * bw) -
+                Wvals.begin();
+        lo[w] = std::lower_bound(Wvals.begin(), Wvals.end(),
+                                 W_query[w] - 0.5 * bw) -
+                Wvals.begin();
+    }
+    // per energy: the PV sums and the delta window's sums (reused by the
+    // thread's next leaves)
+    thread_local std::vector<C> f, pv_sums, delta_sums;
+    f.resize(nf);
+    pv_sums.assign(sink.want_re_g ? n_q * nf : 0, C(0.0));
+    delta_sums.assign(n_q * nf, C(0.0));
     for (int s = 0; s < total; ++s) {
-        const int i = order[s];
-        Wvals[s] = Wraw[i];
-        const double* x = &xyz[3 * i];
+        // f[r * 8 + c] = phi_c e^{i theta_r.x} e^{-i theta_r.b_c}
+        const double* x = &xyz[3 * order[s]];
         for (std::size_t r = 0; r < n_r; ++r) {
             const auto& th = sink.theta[r];
             const C ph = std::polar(1.0, th[0] * x[0] + th[1] * x[1] +
@@ -1003,42 +1024,32 @@ void fallback_phase_corners(const double c[64], const Leaf& leaf,
                     ((cc >> 2) ? x[0] : 1.0 - x[0]) *
                     (((cc >> 1) & 1) ? x[1] : 1.0 - x[1]) *
                     ((cc & 1) ? x[2] : 1.0 - x[2]);
-                const std::size_t q = r * 8 + cc;
-                f[s * nf + q] = phi * ph * sink.back[r][cc];
-                prefix[q * (total + 1) + s + 1] =
-                    prefix[q * (total + 1) + s] + f[s * nf + q];
+                f[r * 8 + cc] = phi * ph * sink.back[r][cc];
             }
         }
-    }
-    const double w_range = Wvals.back() - Wvals.front();
-    const double bw = w_range > 0.0 ? w_range / total : 1e-9;
-    const double dv = box_vol / total;
-    const std::size_t n_e = sink.n_e;
-    std::vector<C> sums(nf);
-    for (std::size_t w = 0; w < W_query.size(); ++w) {
-        const double W = W_query[w];
-        if (sink.want_re_g) {
-            std::fill(sums.begin(), sums.end(), C(0.0));
-            for (int s = 0; s < total; ++s) {
-                const double diff = W - Wvals[s];
-                if (std::abs(diff) > 1e-6)
+        for (std::size_t w = 0; w < n_q; ++w) {
+            if (sink.want_re_g) {
+                const double diff = W_query[w] - Wvals[s];
+                if (std::abs(diff) > 1e-6) {
+                    C* acc = &pv_sums[w * nf];
                     for (std::size_t q = 0; q < nf; ++q)
-                        sums[q] += f[s * nf + q] / diff;
+                        acc[q] += f[q] / diff;
+                }
             }
-            for (std::size_t q = 0; q < nf; ++q)
-                sink.pv[q * n_e + w] += sums[q] * dv;
+            if (std::size_t(s) >= lo[w] && std::size_t(s) < hi[w]) {
+                C* acc = &delta_sums[w * nf];
+                for (std::size_t q = 0; q < nf; ++q)
+                    acc[q] += f[q];
+            }
         }
-        const auto hi =
-            std::lower_bound(Wvals.begin(), Wvals.end(), W + 0.5 * bw) -
-            Wvals.begin();
-        const auto lo =
-            std::lower_bound(Wvals.begin(), Wvals.end(), W - 0.5 * bw) -
-            Wvals.begin();
-        for (std::size_t q = 0; q < nf; ++q)
-            sink.delta[q * n_e + w] += (prefix[q * (total + 1) + hi] -
-                                        prefix[q * (total + 1) + lo]) /
-                                       bw / double(total) * box_vol;
     }
+    for (std::size_t w = 0; w < n_q; ++w)
+        for (std::size_t q = 0; q < nf; ++q) {
+            if (sink.want_re_g)
+                sink.pv[q * n_e + w] += pv_sums[w * nf + q] * dv;
+            sink.delta[q * n_e + w] +=
+                delta_sums[w * nf + q] / bw / double(total) * box_vol;
+        }
 }
 
 } // namespace
