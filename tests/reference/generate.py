@@ -107,6 +107,18 @@ History of the stored tests/reference/<case>.npz:
   by the numerical detection like the others. The stored totals moved by
   up to 9.1e-5 (N, at 4 of 40 energies), 3.2e-3 (g, at 4) and 2.0e-3
   (Re G) of their maxima; the other cases are unchanged.
+- all cases re-baselined when the uncertified leaves' energies outside
+  their range took the far rule of boxes (a tensor Gauss rule with a
+  rigorous error bound) instead of the equal-weight 24^3 samples, whose
+  error at the cases' max_depth = 3 reached 1e-6 - 1e-5 of Re G. Checked
+  against max_depth = 7 (the fallback leaves 16 times smaller per axis):
+  flexural moved by more than 1e-9 at 5 energies, now within 6e-16 of depth 7 where the old values
+  were off by up to 1.1e-8; CsCl and tetragonal moved nearer depth 7 at
+  46 of 59 and 35 of 40 energies (the rest dominated by the energies
+  inside the leaves' range, sampled as before). N and g are unchanged to
+  rounding; Re G moved by up to 2.0e-5 (CsCl), 1.1e-5 (TiNiSn), 3.3e-6
+  (tetragonal), 4.9e-7 (Si) and 1.2e-8 (flexural, sixband) of its
+  maximum.
 
     python tests/reference/generate.py [repository root] [case ...]
 

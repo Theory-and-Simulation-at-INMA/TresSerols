@@ -111,5 +111,17 @@ void cube_scan_phase_corners(
     std::vector<std::complex<double>>& delta, bool want_re_g = true,
     bool far_rule = true);
 
+// cube_scan_phase_corners of the cube's leaves to max_depth, or, with
+// want_re_g when every energy is outside the cube's range, of the whole
+// cube by the far rule of boxes (a tensor Gauss rule with the error bound
+// of the far lines') if that is the cheaper. In both, the energies outside
+// a fallback leaf's range use the far rule on the leaf where it is within
+// tolerance, instead of the leaf's samples.
+void cube_phase_corners(const double coeffs[64], int max_depth,
+                        const std::vector<double>& W_query,
+                        const std::vector<std::array<double, 3>>& theta,
+                        std::vector<std::complex<double>>& pv,
+                        std::vector<std::complex<double>>& delta,
+                        bool want_re_g = true);
 
 } // namespace tres_serols

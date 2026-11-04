@@ -85,7 +85,14 @@ rather than to rounding.
 **Cubes with no certified axis.** Below `max_depth`, a cube where no axis
 can be certified (only at a true critical point of a band) falls back to a
 dense-sample estimate. It is crude, but by the default depth it covers a
-negligible volume.
+negligible volume. Energies outside such a cube's band range (a rigorous
+Bernstein bound) do not need it: there $g = 0$, $N$ is 0 or the cube's
+volume, and $\operatorname{Re} G$ is the integral of a smooth function,
+done by a tensor Gauss rule whose size follows from an error bound (below
+$10^{-15}$ of the integrand's scale, as for the far lines). On the
+projected Green's matrices the same rule takes whole cubes whose range is
+far from every energy, such as the optical bands at low frequency,
+without any leaves.
 
 **Genuine non-smoothness at a critical point.** Near a 3D band extremum,
 $g(W) \propto \sqrt{W - W_0}$, so $dg/dW$ diverges as $W \to W_0$. That is

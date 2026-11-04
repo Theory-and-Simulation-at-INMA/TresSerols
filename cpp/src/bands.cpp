@@ -350,13 +350,10 @@ std::vector<BandNodePhaseWeights> band_node_phase_weights(
                         progress->advance();
                     continue;
                 }
-                const std::vector<Leaf> leaves =
-                    build_leaf_decomposition(c.data(),
-                                             options.max_depth);
                 std::fill(pv.begin(), pv.end(), Cx(0.0));
                 std::fill(delta.begin(), delta.end(), Cx(0.0));
-                cube_scan_phase_corners(c.data(), leaves, e, theta, pv,
-                                        delta, want_re_g);
+                cube_phase_corners(c.data(), options.max_depth, e,
+                                   theta, pv, delta, want_re_g);
                 for (std::size_t r = 0; r < n_r; ++r)
                     for (int cc = 0; cc < 8; ++cc) {
                         const Index row =

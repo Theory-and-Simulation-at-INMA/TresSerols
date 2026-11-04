@@ -519,6 +519,139 @@ TEST(Quadrature, LinesOfLowerDegree)
     close(a.points, b.points, "points");
 }
 
+TEST(Quadrature, FarRuleOfBoxes)
+{
+    // W = 1 + 0.1 ((x - 1/2)^2 + (y - 1/2)^2 - (z - 1/2)^2 + 0.1 x y z), a
+    // saddle at the centre (fallback leaves around it), range about
+    // [0.975, 1.06]; at energies far from it the phase corners' pv by the
+    // far rule, on the whole cube and on the fallback leaves, against
+    // Gauss rules of another size (48^3 on the cube; 8^3 on each eighth of
+    // a leaf)
+    std::array<double, 64> c{};
+    c[0] = 1.025;
+    c[16] = -0.1;
+    c[32] = 0.1;
+    c[4] = -0.1;
+    c[8] = 0.1;
+    c[1] = 0.1;
+    c[2] = -0.1;
+    c[21] = 0.01;
+    const std::vector<std::array<double, 3>> theta = {
+        {0.0, 0.0, 0.0}, {0.3, -0.2, 0.5}, {M_PI / 2, -M_PI, 2.0}};
+    const std::size_t n_r = theta.size();
+    // int_box phi_c e^{i theta.(x - b_c)} / (W - E) dx, by the n^3 rule
+    auto reference = [&](const std::vector<double>& e,
+                         const std::array<double, 3>& lo,
+                         const std::array<double, 3>& hi, int rule,
+                         std::vector<std::complex<double>>& out) {
+        const line::GaussRule01& g = line::gauss_rule01(rule);
+        const std::size_t n = g.x.size();
+        // (summed in long double: 10^5 terms in one sum)
+        std::vector<std::complex<long double>> sum(out.size());
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j)
+                for (std::size_t k = 0; k < n; ++k) {
+                    const double t[3] = {g.x[i], g.x[j], g.x[k]};
+                    double x[3], wt = g.w[i] * g.w[j] * g.w[k];
+                    for (int a = 0; a < 3; ++a) {
+                        x[a] = lo[a] + (hi[a] - lo[a]) * t[a];
+                        wt *= hi[a] - lo[a];
+                    }
+                    double E = 0.0;
+                    for (int p = 0; p < 4; ++p)
+                        for (int q = 0; q < 4; ++q)
+                            for (int s = 0; s < 4; ++s)
+                                E += c[p * 16 + q * 4 + s] *
+                                     std::pow(x[0], p) *
+                                     std::pow(x[1], q) *
+                                     std::pow(x[2], s);
+                    for (std::size_t r = 0; r < n_r; ++r)
+                        for (int cc = 0; cc < 8; ++cc) {
+                            const int b[3] = {cc >> 2, (cc >> 1) & 1,
+                                              cc & 1};
+                            double phi = 1.0, ph = 0.0;
+                            for (int a = 0; a < 3; ++a) {
+                                phi *= b[a] ? x[a] : 1.0 - x[a];
+                                ph += theta[r][a] * (x[a] - b[a]);
+                            }
+                            for (std::size_t w = 0; w < e.size(); ++w) {
+                                const std::complex<double> v =
+                                    wt * phi * std::polar(1.0, ph) /
+                                    (e[w] - E);
+                                sum[(r * 8 + cc) * e.size() + w] +=
+                                    std::complex<long double>(v);
+                            }
+                        }
+                }
+        for (std::size_t t = 0; t < out.size(); ++t)
+            out[t] += std::complex<double>(sum[t]);
+    };
+    auto check = [&](const std::vector<std::complex<double>>& pv,
+                     const std::vector<std::complex<double>>& delta,
+                     const std::vector<std::complex<double>>& ref,
+                     double tol, const char* what) {
+        double scale = 0.0;
+        for (const auto& v : ref)
+            scale = std::max(scale, std::abs(v));
+        for (std::size_t t = 0; t < ref.size(); ++t) {
+            EXPECT_NEAR(std::abs(pv[t] - ref[t]), 0.0, tol * scale)
+                << what << " " << t;
+            EXPECT_EQ(delta[t], 0.0) << what << " " << t;
+        }
+    };
+
+    // the whole cube
+    const std::vector<double> far_e = {-2.0, 4.0};
+    const std::size_t size = n_r * 8 * far_e.size();
+    std::vector<std::complex<double>> ref(size), pv(size), delta(size);
+    reference(far_e, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}, 7, ref);
+    cube_phase_corners(c.data(), 6, far_e, theta, pv, delta);
+    check(pv, delta, ref, 1e-13, "cube");
+    // (by the far rule, not by the leaves)
+    std::vector<std::complex<double>> by_leaves(size),
+        by_leaves_delta(size);
+    cube_scan_phase_corners(c.data(),
+                            build_leaf_decomposition(c.data(), 6),
+                            far_e, theta, by_leaves, by_leaves_delta);
+    EXPECT_NE(pv, by_leaves);
+
+    // the fallback leaves
+    const std::vector<double> leaf_e = {-2.0, 0.3, 4.0};
+    const std::vector<Leaf> leaves =
+        build_leaf_decomposition(c.data(), 6);
+    std::vector<Leaf> fallback;
+    std::copy_if(leaves.begin(), leaves.end(),
+                 std::back_inserter(fallback),
+                 [](const Leaf& l) { return l.axis < 0; });
+    ASSERT_FALSE(fallback.empty());
+    ref.assign(n_r * 8 * leaf_e.size(), 0.0);
+    pv = delta = ref;
+    for (const Leaf& l : fallback)
+        for (int o = 0; o < 8; ++o) {
+            std::array<double, 3> lo, hi;
+            for (int a = 0; a < 3; ++a) {
+                const double mid = 0.5 * (l.lo[a] + l.hi[a]);
+                const bool upper = (o >> a) & 1;
+                lo[a] = upper ? mid : l.lo[a];
+                hi[a] = upper ? l.hi[a] : mid;
+            }
+            reference(leaf_e, lo, hi, 2, ref);
+        }
+    cube_scan_phase_corners(c.data(), fallback, leaf_e, theta, pv,
+                            delta);
+    check(pv, delta, ref, 1e-13, "fallback leaves");
+
+    // with an energy inside the range, the leaves as cube_scan's
+    const std::vector<double> e = {-2.0, 1.0, 4.0};
+    std::vector<std::complex<double>> leaf_pv(n_r * 8 * e.size()),
+        leaf_delta = leaf_pv, cube_pv = leaf_pv, cube_delta = leaf_pv;
+    cube_scan_phase_corners(c.data(), leaves, e, theta, leaf_pv,
+                            leaf_delta);
+    cube_phase_corners(c.data(), 6, e, theta, cube_pv, cube_delta);
+    EXPECT_EQ(leaf_pv, cube_pv);
+    EXPECT_EQ(leaf_delta, cube_delta);
+}
+
 TEST(Quadrature, PointsReproduceTheCornerWeights)
 {
     // weighted by the corner functions, the quadrature points of delta are
