@@ -164,6 +164,33 @@ def test_greens_matrix_warns_about_large_supercells(cscl):
         phonon_greens_matrix(grid, np.array([11.0]), (4, 1, 1))
 
 
+def relative_displacement(masses, axis, dim=3):
+    """The two atoms' displacement against each other along `axis`, in the
+    mass-weighted coordinates: orthogonal to the rigid translations."""
+    b = np.zeros(2 * dim, complex)
+    b[axis] = np.sqrt(masses[1])
+    b[dim + axis] = -np.sqrt(masses[0])
+    return b / np.linalg.norm(b)
+
+
+def test_operators_without_translations_vanish_as_they_should(cscl):
+    # an operator that annihilates the rigid translations (as a defect's
+    # bond perturbation does) projects the acoustic modes to O(q): its
+    # spectral weight b^H Gamma^delta(W) b goes as W^{3/2} at low W, and is
+    # never negative. The model box's numerators are anchored at Gamma's
+    # own node; fitted freely, their constant term (the non-polynomial
+    # remainder over the box) does not vanish with W and dominates, with
+    # either sign
+    crystal, grid = cscl
+    W = 0.02 * 4.0 ** -np.arange(4)
+    m = phonon_greens_matrix(grid, W, gamma_acoustic_radius=2)
+    for axis in range(3):
+        b = relative_displacement(crystal.masses, axis)
+        f = np.array([np.vdot(b, d @ b).real for d in m.gamma_delta])
+        assert np.all(f > 0)
+        np.testing.assert_allclose(f / W**1.5, f[-1] / W[-1] ** 1.5, rtol=0.01)
+
+
 def test_projected_paths_need_the_eigenvectors(cscl):
     _, grid = cscl
     plain = PhononGrid(grid.values, grid.gradients)

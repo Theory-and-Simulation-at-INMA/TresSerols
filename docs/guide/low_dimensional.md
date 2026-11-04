@@ -358,23 +358,52 @@ and 64 nodes in one dimension, $1.8 \times 10^{-3}$ and $6.3 \times
 10^{-4}$ on 12 × 12 and 24 × 24 nodes in two.
 
 At $\Gamma$ the acoustic bands are degenerate, so the eigenvectors there
-are arbitrary within their subspace, while the products' limit at
-$\Gamma$ is not. In one dimension it is the limit of an even function,
-and the node's value is replaced by $(4 \bar f_1 - \bar f_2) / 3$ from
-the nodes $\pm 1$ and $\pm 2$. In two it depends on the direction (the
-in-plane polarizations turn with $\mathbf q$), and within the window the
-acoustic block (see above) gives it: the projected operator in the
-aligned frame is smooth through $\Gamma$, fitted by a polynomial over the
-window's nodes, and contracted with $\mathrm{adj}(W - H)$ along each ray;
-the eigenvectors at $\Gamma$ drop out. On graphene (24 × 24 nodes, with
-the velocity matrices) the x and y shares of the low-frequency projected
-DOS, equal by symmetry, agree to $6 \times 10^{-4}$, against 30 % with
-the plain patches; without the velocity matrices, to $8 \times
-10^{-3}$. Where the block cannot be used (on 12 × 12 nodes graphene's
-acoustic subspace turns too far within the window for an aligned frame),
-the per-band products are a polar fit over the window's nodes instead,
-$\sum_j \sigma^{2j} f_j(\phi)$ with trigonometric $f_j$, cruder (7 %
-there).
+are arbitrary within their subspace. The products' limit at $\Gamma$ is
+well defined, but depends on the direction.
+
+In one dimension, within two nodes of $\Gamma$, each acoustic band's
+product is $f_b(u) = \mathrm{Tr}[\Pi_b(u)\,\tilde A(u)]$.
+- $\tilde A = F^\dagger A F$ is the operator in the acoustic frame closest
+  to $\Gamma$'s eigenvectors. It is smooth through $\Gamma$, so it is the
+  polynomial through the five nodes $-2 \dots 2$, $\Gamma$'s own value
+  $\tilde A(0) = T^\dagger A T$ included.
+- $\Pi_b$ is the band's projector in that frame, smooth on each side of
+  $\Gamma$. It is the quadratic through that side's nodes 1, 2 and 3,
+  which is exact for the even quadratic variation of rotating
+  polarizations.
+
+In two dimensions the window's acoustic block gives the limit. The
+projected operator in the aligned frame, smooth through $\Gamma$, is fitted
+by a polynomial over the window's nodes, with its constant term taken from
+the $\Gamma$ node. It is then contracted with $\mathrm{adj}(W - H)$ along
+each ray. On graphene (24 × 24 nodes, with the velocity matrices) the x and
+y shares of the low-frequency projected DOS, equal by symmetry, agree to
+$6 \times 10^{-4}$, against 30 % with the plain patches; without the
+velocity matrices, to $8 \times 10^{-3}$.
+
+Where the block cannot be used (on 12 × 12 nodes graphene's acoustic
+subspace turns too far within the window for an aligned frame), the
+per-band products are a polar fit over the window's nodes instead,
+$\sum_j \sigma^{2j} f_j(\phi)$ with trigonometric $f_j$. It is cruder (7 %
+there). A band alone at $W = 0$ in its sector, such as a layer's flexural
+band in the odd sector, has a unique eigenvector at $\Gamma$. Its fit takes
+the limit from $\Gamma$'s node, $f_b(\Gamma) + \sum_{j \ge 1} \sigma^{2j}
+f_j(\phi)$.
+
+These constructions use $\Gamma$'s own data for what the operator does at
+$\Gamma$. That matters for operators that annihilate the rigid translations,
+such as a defect's bond perturbation: their acoustic products vanish there
+and grow like $q^2$. Linear interpolation, an extrapolated value at
+$\Gamma$, or a fit free to choose its constant all leave a lower-order
+error, which dominates at low frequency. On a diatomic chain, with $b$ the
+two atoms' displacement against each other, $b^\dagger \Gamma^\delta b$
+was 13 % to 930 % too large on 16 nodes as $W$ fell from $0.02$ to
+$3 \times 10^{-4}$. It is now within $3 \times 10^{-5}$ of the exact value
+throughout (with `gamma_acoustic_radius=2`). Without that radius the bands
+near $\Gamma$ are cubic patches, and it is within $5 \times 10^{-3}$.
+Where a band is modelled on its own but is degenerate with other acoustic
+bands at $\Gamma$ in its sector, the 2D polar fit is not anchored, and a
+warning says so.
 
 In C, `tsrls_phonon_pdos_1d`, `tsrls_phonon_greens_matrix_1d`,
 `tsrls_phonon_delta_weights_1d` and their `_2d` counterparts, read with the

@@ -268,3 +268,36 @@ def test_projected_paths():
     assert dw.node.shape[1] == 1 and np.all(dw.row == dw.col)
     with pytest.raises(InvalidInput, match="1 size"):
         phonon_greens_matrix(grid, W, (2, 2))
+
+
+def acoustic_weight(b, w):
+    """b^H Gamma^delta(w) b of the diatomic chain's acoustic band, exactly:
+    |e^H b|^2 / |W'| at its crossings u0 and -u0."""
+    lo, hi = 0.0, 0.25
+    for _ in range(80):
+        m = 0.5 * (lo + hi)
+        below = np.linalg.eigvalsh(diatomic(m))[0] < w
+        lo, hi = (m, hi) if below else (lo, m)
+    u0 = 0.5 * (lo + hi)
+    _, vecs = np.linalg.eigh(diatomic(u0))
+    dD = (diatomic(u0 + 1e-7) - diatomic(u0 - 1e-7)) / 2e-7
+    slope = np.real(vecs[:, 0].conj() @ dD @ vecs[:, 0])
+    return 2 * abs(np.vdot(vecs[:, 0], b)) ** 2 / abs(slope)
+
+
+@pytest.mark.parametrize("radius", [None, 2])
+def test_operators_without_translations_vanish_as_they_should(radius):
+    # the two atoms' displacement against each other (orthogonal to the
+    # rigid translation, masses 1 and 2) projects the acoustic band to
+    # O(u): b^H Gamma^delta(W) b goes as W^{1/2} at low W. Next to Gamma the
+    # acoustic band's numerator is anchored at Gamma's node; interpolated
+    # linearly, its error grows like h / u as W -> 0
+    b = np.array([np.sqrt(2.0), -1.0]) / np.sqrt(3.0)
+    W = 0.02 * 4.0 ** -np.arange(4)
+    exact = np.array([acoustic_weight(b, w) for w in W])
+    for n, tol in ((16, 0.05), (32, 0.01)):
+        m = phonon_greens_matrix(
+            diatomic_grid(n), W, 1, gamma_acoustic_radius=radius
+        )
+        f = np.array([np.vdot(b, d @ b).real for d in m.gamma_delta])
+        np.testing.assert_allclose(f, exact, rtol=tol)

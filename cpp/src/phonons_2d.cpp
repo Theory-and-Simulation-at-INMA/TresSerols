@@ -1,6 +1,7 @@
 #include "tres_serols/phonons_2d.hpp"
 
 #include "acoustic_2d.hpp"
+#include "anchored_fit.hpp"
 #include "flexural.hpp"
 #include "line_tools.hpp"
 #include "lowdim_projected.hpp"
@@ -705,6 +706,24 @@ Plan2D plan_gamma(const PhononGrid2D& grid,
                 p.mask[(b * na + wrap(p.g0 + i, na)) * nbb +
                        wrap(p.g1 + j, nbb)] = 0;
         p.models.push_back(std::move(mo));
+        // the projected numerators are anchored at Gamma's node where its
+        // eigenvector for the band is unique: the band alone at W = 0 in
+        // its sector (a layer's flexural band in the odd sector)
+        Index same = 0;
+        for (Index a : acoustic)
+            if (grid.sectors.empty() ||
+                sectors2d::begin(grid.sectors, a) ==
+                    sectors2d::begin(grid.sectors, b))
+                ++same;
+        p.anchored.push_back(same == 1);
+        if (projected && same > 1)
+            p.warnings.push_back(fmt::format(
+                "band {} is degenerate with other acoustic bands at "
+                "Gamma and modelled on its own: its projected "
+                "numerators are not anchored at Gamma (operators that "
+                "annihilate the rigid translations converge slowly at "
+                "low frequency there)",
+                b));
     }
     return p;
 }
@@ -1127,12 +1146,21 @@ void add_square(const SquarePatch& sq, Index i, Index j, Index b,
 // terms what the inner rings add. The coefficients are the least-squares
 // (here: interpolating) fit to the node values, so that f(sigma, phi) =
 // sum_j sigma^{2j} sum_n weights(phi)[j][n] f_n.
+//
+// Anchored (a band alone at W = 0 in its sector, whose eigenvector at Gamma
+// is unique), the limit at Gamma is Gamma's own value f_G, the same in
+// every direction, and the radial terms fit the rest:
+//   f(sigma, phi) = f_G + sum_{1 <= j <= J} sigma^{2j} f_j(phi),
+// f_j of 8 (m - j + 1) terms, J = min(m, 2), fitted to f_n - f_G. An
+// operator that annihilates the rigid translations then has f_G = 0 and
+// numerators of order q^2, as it should (see anchored_fit.hpp).
 struct PolarFit
 {
     static constexpr Index MAX_ORDER = 3;
     std::vector<std::array<Index, 2>> nodes;
     std::vector<Index> sizes; // per order j, the number of terms
-    Eigen::MatrixXd inverse;  // coefficients from node values
+    Index first = 0; // order j's radial power: sigma^{2 (first + j)}
+    Eigen::MatrixXd inverse; // coefficients from node values
 
     static Eigen::VectorXd basis(double phi, Index size)
     {
@@ -1146,13 +1174,16 @@ struct PolarFit
         return out;
     }
 
-    explicit PolarFit(Index m)
+    explicit PolarFit(Index m, bool anchored = false)
     {
         for (Index di = -m; di <= m; ++di)
             for (Index dj = -m; dj <= m; ++dj)
                 if (di != 0 || dj != 0)
                     nodes.push_back({di, dj});
-        for (Index j = 0; j < std::min(m, MAX_ORDER); ++j)
+        first = anchored ? 1 : 0;
+        const Index orders =
+            std::min(m, anchored ? Index(2) : MAX_ORDER);
+        for (Index j = 0; j < orders; ++j)
             sizes.push_back(8 * (m - j));
         Index n_terms = 0;
         for (Index s : sizes)
@@ -1167,7 +1198,7 @@ struct PolarFit
                              double(m),
                          2);
             Index col = 0;
-            double radial = 1.0;
+            double radial = first ? s2 : 1.0;
             for (Index s : sizes) {
                 B.block(Index(i), col, 1, s) =
                     radial * basis(phi, s).transpose();
@@ -1200,9 +1231,11 @@ struct PolarFit
 // The weights of an acoustic band's model in its window at energy W. Along
 // each ray x = eps sigma d (d = (1, t) on side 0, (t, 1) on side 1, t in
 // [-1, 1], eps = +-1, sigma in [0, 1]; d^2x = sigma dsigma dt), the
-// eigenvector products are the window's polar interpolation (PolarFit),
-// and Gamma's own node (with arbitrary eigenvectors) is never used.
-void add_model(const AcousticModel2D& mo, Index g0, Index g1, double W,
+// eigenvector products are the window's polar interpolation (PolarFit);
+// Gamma's own node, with arbitrary eigenvectors among degenerate bands,
+// only anchors it where the band's is unique (`anchored`).
+void add_model(const AcousticModel2D& mo, bool anchored, Index g0,
+               Index g1, double W,
                const std::vector<std::array<int, 2>>& Rs,
                const std::array<Index, 2>& shape,
                const std::array<double, 2>& offset, bool want_re_g,
@@ -1221,7 +1254,7 @@ void add_model(const AcousticModel2D& mo, Index g0, Index g1, double W,
             for (std::size_t r = 0; r < n_R; ++r)
                 for (Index di = -m; di <= m; ++di)
                     for (Index dj = -m; dj <= m; ++dj)
-                        if (di != 0 || dj != 0)
+                        if (anchored || di != 0 || dj != 0)
                             nw.at(1, e, Index(r))[node(di, dj)] =
                                 std::numeric_limits<
                                     double>::quiet_NaN();
@@ -1241,8 +1274,8 @@ void add_model(const AcousticModel2D& mo, Index g0, Index g1, double W,
     }
     const double area = mo.u_max[0] * mo.u_max[1];
     const int deg = mo.degree;
-    const PolarFit fit(m);
-    const Index J = fit.orders();
+    const PolarFit fit(m, anchored);
+    const Index J = fit.orders(), j0 = fit.first;
     for (int side = 0; side < 2; ++side) {
         // the cuts: the isocontour on the side
         std::vector<double> cuts = side_crossings(mo, side, W);
@@ -1283,23 +1316,32 @@ void add_model(const AcousticModel2D& mo, Index g0, Index g1, double W,
                                                   theta[r][1] * d[1]));
                         phase_moments::Values dd, vv;
                         phase_moments::moments(roots, line,
-                                               int(2 * J - 1),
+                                               int(2 * (J + j0) - 1),
                                                want_re_g, dd, vv);
                         const C f = area * ws[q] * base[r];
                         for (int part = 0; part < (want_re_g ? 2 : 1);
                              ++part) {
-                            // order j: int sigma^{2j} sigma dsigma ...
+                            // order j: int sigma^{2 (j0 + j)} sigma
+                            // dsigma ...
                             const phase_moments::Values& mu =
                                 part ? vv : dd;
                             C* w = nw.at(part, e, Index(r));
+                            // anchored: Gamma's value, and its share of
+                            // the radial terms (fitted to f_n - f_G)
+                            C gamma = anchored ? f * mu[1] : C(0.0);
                             for (Index j = 0; j < J; ++j) {
-                                const C c = f * mu[2 * j + 1];
+                                const C c = f * mu[2 * (j0 + j) + 1];
                                 for (std::size_t i = 0;
-                                     i < fit.nodes.size(); ++i)
+                                     i < fit.nodes.size(); ++i) {
                                     w[node(fit.nodes[i][0],
                                            fit.nodes[i][1])] +=
                                         c * fw[j][Index(i)];
+                                    if (anchored)
+                                        gamma -= c * fw[j][Index(i)];
+                                }
                             }
+                            if (anchored)
+                                w[node(0, 0)] += gamma;
                         }
                     }
                 }
@@ -1312,7 +1354,7 @@ void add_model(const AcousticModel2D& mo, Index g0, Index g1, double W,
 // the aligned frame, A~(x) = F^H A F, is smooth through Gamma, and is
 // fitted over the window's nodes by a polynomial of total degree <=
 // BLOCK_FIT_DEGREE (the fit operator L: monomial coefficients from node
-// values), so that
+// values, least squares anchored at Gamma; anchored_fit.hpp), so that
 //   int e^{i theta.x} Tr[A~(x) K(W - H(x))] d^2x
 //     = sum_m Tr[A~_m X_m],   X_m = sum_beta L(beta, m) M_beta,
 // M_beta the moments of x^beta adj(W - H) / P (delta part: at P's roots,
@@ -1350,7 +1392,8 @@ BlockWindow block_window(const PhononGrid2D& grid,
                          bw.monomials[c].p) *
                 std::pow(double(bw.nodes[r][1]) / double(m),
                          bw.monomials[c].q);
-    bw.L = B.completeOrthogonalDecomposition().pseudoInverse();
+    // anchored at Gamma, the window's centre
+    bw.L = anchored_fit_operator(B, Index(bw.nodes.size() / 2));
     return bw;
 }
 
@@ -1534,9 +1577,10 @@ lowdim::Fill<2> weights_2d(const PhononGrid2D& grid, const Plan2D& p,
                     add_square(squares[flat], (flat / nbb) % na,
                                flat % nbb, flat / (na * nbb), W[e], Rs,
                                shape, grid.offset, want_re_g, nw, e);
-            for (const AcousticModel2D& mo : p.models)
-                add_model(mo, p.g0, p.g1, W[e], Rs, shape, grid.offset,
-                          want_re_g, nw, e);
+            for (std::size_t k = 0; k < p.models.size(); ++k)
+                add_model(p.models[k], p.anchored[k] != 0, p.g0, p.g1,
+                          W[e], Rs, shape, grid.offset, want_re_g, nw,
+                          e);
             if (bw)
                 add_block(*p.joint, *bw, W[e], Rs, shape, grid.offset,
                           want_re_g, nw, e);

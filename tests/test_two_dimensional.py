@@ -306,6 +306,78 @@ def test_projected_paths():
     assert dw.node.shape[1] == 2
 
 
+def diatomic_layer(q, masses=(1.0, 2.5)):
+    """The in-plane modes of a square lattice with atoms at (0, 0) and
+    (1/2, 1/2): central springs between unlike nearest neighbours (1) and
+    like neighbours along the axes (1/2); the periodic gauge."""
+    D = np.zeros((4, 4), complex)
+    bonds = []
+    for L in [(0, 0), (-1, 0), (0, -1), (-1, -1)]:
+        r = np.array(L) + 0.5
+        bonds += [(0, 1, L, r, 1.0), (1, 0, tuple(-np.array(L)), -r, 1.0)]
+    for a in (0, 1):
+        for L in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+            bonds.append((a, a, L, np.array(L, float), 0.5))
+    for a, b, L, r, k in bonds:
+        K = k * np.outer(r, r) / (r @ r)
+        phase = np.exp(2j * np.pi * np.asarray(q) @ np.array(L))
+        D[2 * a : 2 * a + 2, 2 * b : 2 * b + 2] -= (
+            K * phase / np.sqrt(masses[a] * masses[b])
+        )
+        D[2 * a : 2 * a + 2, 2 * a : 2 * a + 2] += K / masses[a]
+    return D
+
+
+def diatomic_layer_3d(q, masses=(1.0, 2.5)):
+    """diatomic_layer with the out-of-plane modes: z springs between
+    unlike nearest neighbours (0.4) and like neighbours along the axes
+    (0.2). Both atoms are in the plane: the mirror z -> -z separates the
+    out-of-plane modes (ZA, ZO) from the in-plane ones."""
+    D = np.zeros((6, 6), complex)
+    inplane = diatomic_layer(q, masses)
+    for a in (0, 1):
+        for b in (0, 1):
+            D[3 * a : 3 * a + 2, 3 * b : 3 * b + 2] = inplane[
+                2 * a : 2 * a + 2, 2 * b : 2 * b + 2
+            ]
+    x, y = 2 * np.pi * np.asarray(q)
+    s = 1 + np.exp(-1j * x) + np.exp(-1j * y) + np.exp(-1j * (x + y))
+    axes = 2 * (np.cos(x) + np.cos(y))
+    zz = np.array([[1.6 + 0.8 - 0.2 * axes, -0.4 * s], [0, 0]], complex)
+    zz[1] = [-0.4 * np.conj(s), 1.6 + 0.8 - 0.2 * axes]
+    D[2::3, 2::3] = zz / np.sqrt(np.outer(masses, masses))
+    return D
+
+
+def test_operators_without_translations_vanish_as_they_should():
+    # as in three dimensions (test_projected.py): for the atoms'
+    # displacement against each other, orthogonal to the rigid translations,
+    # b^H Gamma^delta(W) b goes as W at low W. In plane, through the
+    # acoustic block's window, whose numerators are anchored at Gamma's
+    # node; out of plane, with the mirror, through ZA's own model, alone in
+    # the odd sector and so anchored at Gamma's node too
+    grid = layer_grid(diatomic_layer_3d, 16, eigenvectors=True)
+    mirror = np.diag([1.0, 1.0, -1.0, 1.0, 1.0, -1.0])
+    grid = PhononGrid(
+        grid.values,
+        grid.gradients,
+        eigenvectors=grid.eigenvectors,
+        mirror=mirror,
+    )
+    W = 0.02 * 4.0 ** -np.arange(4)
+    m = phonon_greens_matrix(grid, W, (1, 1), gamma_acoustic_radius=2)
+    assert m.acoustic_joint is not None and m.acoustic_joint["block"]
+    assert len(m.acoustic_models) == 1
+    assert not any("anchored" in w for w in m.warnings)
+    for axis in range(3):
+        b = np.zeros(6)
+        b[axis], b[3 + axis] = np.sqrt(2.5), -1.0
+        b /= np.linalg.norm(b)
+        f = np.array([np.vdot(b, d @ b).real for d in m.gamma_delta])
+        assert np.all(f > 0)
+        np.testing.assert_allclose(f / W, f[-1] / W[-1], rtol=0.02)
+
+
 def test_mirror_sectors():
     """Two modes, D = O diag(A, B) O^T with an even A and an odd B that
     cross exactly along x + y = pi: with the mirror, the bands sorted by

@@ -579,9 +579,14 @@ cannot resolve the acoustic branches inside the first ring of nodes.
 
 The projected quantities and the delta-function weights work as in three
 dimensions, with bilinear interpolation of the eigenvector products and the
-phase integrated exactly; within the window around $\GP$ the direction
-dependent limit of the acoustic products comes from the block model, not
-from the arbitrary eigenvectors at the $\GP$ node. Three-phonon weights in
+phase integrated exactly. Within the window around $\GP$, the
+direction-dependent limit of the acoustic products comes from the block
+model, not from the arbitrary eigenvectors at the $\GP$ node. The projected
+operator in the block's frame is fitted by a polynomial anchored at the
+$\GP$ node (\cref{sec:translations}). A band modelled on its own, alone at
+$W = 0$ in its mirror sector (a layer's flexural band), has a unique
+eigenvector at $\GP$, and its polar fit takes the limit from that node.
+Three-phonon weights in
 layers handle the cones of the composite bands with triangles instead of
 pyramids, in coordinates $(\rho, t)$ with logarithmic radial panels, and use
 the mirror sectors for the composite bands. Planes through a crystal's

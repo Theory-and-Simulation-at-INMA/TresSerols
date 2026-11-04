@@ -58,6 +58,44 @@ TEST(Gamma, BoxHasTheModelsCubes)
                  InvalidInput);
 }
 
+TEST(Gamma, BoxFitIsAnchoredAtGamma)
+{
+    // the projected numerators' fit over the model's box: its constant term
+    // is Gamma's own value (an operator that annihilates the translations
+    // then gets no constant), and it reproduces polynomials of its degree
+    const auto nodes = gamma::box_nodes(gamma::BOX);
+    const auto mons = gamma_moment_monomials(4);
+    const Eigen::MatrixXd L = gamma::box_fit_operator(gamma::BOX, 4);
+    ASSERT_EQ(L.rows(), Index(mons.size()));
+    ASSERT_EQ(L.cols(), Index(nodes.size()));
+    for (std::size_t m = 0; m < nodes.size(); ++m) {
+        const bool origin =
+            nodes[m][0] == 0 && nodes[m][1] == 0 && nodes[m][2] == 0;
+        EXPECT_EQ(L(0, Index(m)), origin ? 1.0 : 0.0);
+    }
+    for (std::size_t b = 0; b < mons.size(); ++b) {
+        Eigen::VectorXd f(nodes.size());
+        for (std::size_t m = 0; m < nodes.size(); ++m) {
+            double v = 1.0;
+            for (int a = 0; a < 3; ++a)
+                v *= std::pow(double(nodes[m][a]), mons[b][a]);
+            f[Index(m)] = v;
+        }
+        const Eigen::VectorXd c = L * f;
+        for (std::size_t k = 0; k < mons.size(); ++k)
+            EXPECT_NEAR(c[Index(k)], k == b ? 1.0 : 0.0, 1e-10);
+    }
+    // a pure |x|^6, beyond the fit's degree, gets no constant
+    Eigen::VectorXd r6(nodes.size());
+    for (std::size_t m = 0; m < nodes.size(); ++m) {
+        double r2 = 0.0;
+        for (int a = 0; a < 3; ++a)
+            r2 += double(nodes[m][a] * nodes[m][a]);
+        r6[Index(m)] = r2 * r2 * r2;
+    }
+    EXPECT_EQ((L * r6)[0], 0.0);
+}
+
 TEST(GammaQuadrature, ClosedFaceContoursMatchEllipsoidCaps)
 {
     // q = x^2 + y^2 + z^2 - (xy + xz + yz)/2. For 5/6 < w <

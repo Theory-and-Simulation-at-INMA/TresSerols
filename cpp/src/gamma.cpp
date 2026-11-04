@@ -1,5 +1,6 @@
 #include "gamma.hpp"
 
+#include "anchored_fit.hpp"
 #include "gamma_quadrature.hpp"
 #include "poly_roots.hpp"
 #include "tres_serols/errors.hpp"
@@ -403,9 +404,8 @@ Eigen::MatrixXd box_fit_operator(int extent, int degree)
             V(m, b) = v;
         }
     // full column rank (the box's nodes resolve every monomial of degree
-    // < 2 extent + 1 per axis): L = (V^T V)^-1 V^T
-    return V.bdcSvd<Eigen::ComputeThinU | Eigen::ComputeThinV>().solve(
-        Eigen::MatrixXd::Identity(nodes.size(), nodes.size()));
+    // < 2 extent + 1 per axis); anchored at Gamma, the box's centre
+    return anchored_fit_operator(V, Eigen::Index(nodes.size() / 2));
 }
 
 ModelNodeWeights model_node_weights(

@@ -893,7 +893,35 @@ print(result.stats[(0, 1, 2)])
   $F \operatorname{adj}(z - H_A)\, F^\dagger$. Since the integrals are linear
   in the numerator, `phonon_pdos` and `phonon_greens_matrix` compute node
   weights through the block in the Γ region, as $3 \times 3$ matrices in band
-  space.
+  space. A projected operator in the frame, $\tilde A(\mathbf x) = F^\dagger
+  A F$, is fitted over the model's box (its $5^3$ nodes) by a polynomial of
+  total degree 4, whose monomials are integrated against the model's
+  moments. The fit is **anchored at Γ**: its constant term is
+  $\tilde A(0) = T^\dagger A T$, the Γ node's own value, and the other
+  coefficients are the least-squares fit of $\tilde A_m - \tilde A(0)$
+  (`cpp/src/anchored_fit.hpp`). It still reproduces polynomials of degree 4
+  exactly.
+
+  The anchoring matters for operators that annihilate the rigid translations
+  (Γ's acoustic subspace, under the acoustic sum rule), such as a defect's
+  bond perturbation. For them $\tilde A(0) = 0$ and $\tilde A = O(x^2)$, so
+  on the isosurface at frequency $\omega$ the numerator is $O(\omega^2)$. An
+  unconstrained least-squares fit gives the constant term the even part of
+  what degree 4 cannot represent over the box. On the 125 nodes the Γ node
+  weighs only 0.153 in the constant, and a pure $|x|^6$ (in grid steps)
+  comes out with a constant of 122. That error does not vanish with
+  $\omega$, so its relative weight grows as $\omega^{-2}$, with either
+  sign. On the carbon-on-boron defect in BAs (12³ grid, the lowest
+  acoustic branch), the Born rate from the box was off by −2 × 10³ % at
+  $\omega = 0.27$ rad/ps and −2 × 10⁵ % at 0.027 rad/ps. Anchored, it is
+  within −0.13 % of an independent reference at every frequency (−0.04 % on
+  24³). The errors of the linear coefficient, odd in $\mathbf x$, cancel on
+  the isosurface; with a phase $e^{i\theta\cdot\mathbf x}$ they are of the
+  same order as the result, as are those of the quadratic ones, and so
+  converge with the mesh. The same construction anchors the 2D acoustic
+  block's window and the 1D acoustic bands' numerators (see
+  `docs/guide/low_dimensional.md`). A polynomial fit is still not a
+  positive functional, so positivity is not guaranteed in general.
 
 ## 12. Out of scope: polar crystals
 

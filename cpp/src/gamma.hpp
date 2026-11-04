@@ -104,7 +104,8 @@ ModelVelocity integrate_model_velocity(
 // extent. A projected quantity's numerator is Tr[A~ adj(W - H)] with A~ =
 // F^H A F, F the acoustic frame closest to the one at Gamma (the model's);
 // A~ is fitted over the box's nodes by a polynomial of total degree <=
-// degree (least squares, the fit operator L), so that
+// degree (the fit operator L: least squares anchored at Gamma, so that the
+// constant is Gamma's own value; anchored_fit.hpp), so that
 //   int e^{i theta.x} Tr[A~(x) (W - H(x))^-1] (K) = sum_m sum_ij
 //   (A~_m)_ij Wt_m[ji],   Wt_m = sum_beta L(beta, m) M_beta,
 // M_beta the model's moments of x^beta (scan_gamma_moments). theta per R:
@@ -120,7 +121,8 @@ struct ModelNodeWeights
 };
 
 // The box's nodes (offsets -extent .. extent, C order) and the fit
-// operator L (n_monomials x n_nodes, monomials gamma_moment_monomials).
+// operator L (n_monomials x n_nodes, monomials gamma_moment_monomials;
+// anchored at Gamma, the box's centre).
 std::vector<std::array<int, 3>> box_nodes(int extent);
 Eigen::MatrixXd box_fit_operator(int extent, int degree);
 

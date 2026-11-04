@@ -211,6 +211,14 @@ struct Plan1D
     std::vector<std::uint8_t>
         mask; // (n_bands, N): segments to integrate
     std::vector<std::string> warnings;
+    // the projected paths' numerators of the acoustic bands next to Gamma
+    // (anchor_1d): their window (0: none), the closest frames' Q at its
+    // nodes gamma - m ... gamma + m, and per side (0: +u, 1: -u) and
+    // acoustic band the coefficients of its projector in the frame, a
+    // polynomial in u / h
+    Index anchor_window = 0;
+    std::vector<Eigen::MatrixXcd> anchor_frames;
+    std::vector<std::vector<Eigen::MatrixXcd>> anchor_projector[2];
 };
 
 Plan1D plan(const PhononGrid1D& grid, const PhononOptions& options)
@@ -352,6 +360,97 @@ Plan1D plan(const PhononGrid1D& grid, const PhononOptions& options)
     return p;
 }
 
+// The projected numerators of the acoustic bands next to Gamma, as in the
+// model boxes of two and three dimensions (anchored_fit.hpp). A band's
+// numerator f_b(u) = e_b^H A e_b is Tr[Pi_b(u) A~(u)], with A~ = F^H A F
+// in the acoustic frame F closest to Gamma's eigenvectors T (smooth through
+// Gamma, A~(0) = T^H A T) and Pi_b the band's polarization projector in
+// that frame (smooth on either side of Gamma, with a limit there that
+// depends on the side when the acoustic bands are degenerate). An operator
+// that annihilates Gamma's acoustic subspace (the rigid translations, under
+// the acoustic sum rule) has A~(0) = 0, and its numerators grow like u^2;
+// the bands' own node values, interpolated linearly or extrapolated to
+// Gamma, leave an error of lower order, which dominates at low frequency.
+// Within the window |u| <= m h (m = ANCHOR_WINDOW nodes), A~ is instead
+// the polynomial through the window's nodes, Gamma's own value included,
+// and Pi_b the polynomial through the side's nodes 1 ... m + 1; both are
+// linear in A (block weights at the window's nodes, in their
+// eigenvectors), and f_b(0+-) = Tr[Pi_b(0+-) A~(0)] vanishes for such
+// operators. (The degrees: 2 m for A~, m for Pi_b, so that an even
+// quadratic Pi_b is exact; their product within phase_moments::MAX_POWER.)
+constexpr Index ANCHOR_WINDOW = 2;
+
+void anchor_1d(const PhononGrid1D& grid, Plan1D& p)
+{
+    const Index n = grid.bands.n_nodes(), K = Index(p.acoustic.size());
+    const Index m = ANCHOR_WINDOW,
+                M = m + 1; // M: the projectors' nodes
+    static_assert(3 * ANCHOR_WINDOW <= phase_moments::MAX_POWER);
+    if (!grid.eigenvectors || p.gamma < 0 || K == 0 || 2 * M >= n)
+        return;
+    const auto& U = *grid.eigenvectors;
+    auto acoustic_vectors = [&](Index node) {
+        Eigen::MatrixXcd A(grid.bands.n_bands(), K);
+        for (Index a = 0; a < A.rows(); ++a)
+            for (Index k = 0; k < K; ++k)
+                A(a, k) = U(node, a, p.acoustic[k]);
+        return A;
+    };
+    const Eigen::MatrixXcd T = acoustic_vectors(p.gamma);
+    // the closest frames F = U_A Q at the nodes gamma - M ... gamma + M
+    std::vector<Eigen::MatrixXcd> Q(2 * M + 1);
+    for (Index k = -M; k <= M; ++k) {
+        const Index node = ((p.gamma + k) % n + n) % n;
+        const Eigen::MatrixXcd overlap =
+            acoustic_vectors(node).adjoint() * T;
+        const Eigen::JacobiSVD<Eigen::MatrixXcd> svd(
+            overlap, Eigen::ComputeFullU | Eigen::ComputeFullV);
+        if (svd.singularValues().minCoeff() < 0.5) {
+            p.warnings.push_back(fmt::format(
+                "the acoustic bands' subspace turns too fast next to "
+                "Gamma (a band crossing within {} nodes?): their "
+                "projected numerators are not anchored at Gamma",
+                M));
+            return;
+        }
+        Q[k + M] = svd.matrixU() * svd.matrixV().adjoint();
+    }
+    // per side, band k's projector Pi(y) = sum_t P_t y^t (y = u / h) through
+    // the side's nodes, from its coordinates in the frame, Q^H e_k
+    for (int side = 0; side < 2; ++side) {
+        const double s = side ? -1.0 : 1.0;
+        p.anchor_projector[side].assign(
+            K, std::vector<Eigen::MatrixXcd>(
+                   M, Eigen::MatrixXcd::Zero(K, K)));
+        for (Index j = 1; j <= M; ++j) {
+            // the Lagrange basis polynomial of node y = s j
+            std::vector<double> l(M, 0.0);
+            l[0] = 1.0;
+            Index deg = 0;
+            for (Index i = 1; i <= M; ++i) {
+                if (i == j)
+                    continue;
+                // times (y - s i) / (s (j - i))
+                const double d = s * double(j - i);
+                for (Index t = deg + 1; t >= 1; --t)
+                    l[t] = (l[t - 1] - s * double(i) * l[t]) / d;
+                l[0] = -s * double(i) * l[0] / d;
+                ++deg;
+            }
+            const Eigen::MatrixXcd& Qj = Q[(side ? -j : j) + M];
+            for (Index b = 0; b < K; ++b) {
+                const Eigen::VectorXcd q = Qj.row(b).adjoint();
+                for (Index t = 0; t < M; ++t)
+                    p.anchor_projector[side][b][t] +=
+                        l[t] * (q * q.adjoint());
+            }
+        }
+    }
+    // A~'s frames: the nodes gamma - m ... gamma + m
+    p.anchor_frames.assign(Q.begin() + (M - m), Q.end() - (M - m));
+    p.anchor_window = m;
+}
+
 // Per band, N, g and (with want_re_g) Re G at the energies W, unscaled.
 void scan(const PhononGrid1D& grid, const Plan1D& p,
           const Eigen::VectorXd& W, const PhononOptions& options,
@@ -453,6 +552,81 @@ void add_segment(const double* A, int degree, double W,
     }
 }
 
+// The weights of the segment from node gamma + k to gamma + k + 1 of an
+// acoustic band (index ib among p.acoustic) within the anchored window (see
+// anchor_1d): the numerator Tr[Pi_b(y) A~(y)] (y = u / h from Gamma), A~
+// the polynomial through the window's nodes y = -m ... m and Pi_b the
+// side's, as block weights Q X Q^H at the window's nodes (Q their frames,
+// the weights in their eigenvectors).
+void add_anchored_segment(const double* A, int degree, double W,
+                          const std::vector<PhaseLine>& lines,
+                          const std::vector<C>& phase_i0, double h,
+                          bool want_re_g, lowdim::NodeWeights& nw,
+                          Index e, const Plan1D& p, Index k, Index ib,
+                          Index n)
+{
+    const Index m = p.anchor_window, K = nw.K();
+    const int side = k < 0 ? 1 : 0;
+    // A~'s Lagrange basis on the nodes y = -m ... m, as polynomials in the
+    // segment's x (y = k + x)
+    std::vector<std::array<double, phase_moments::MAX_POWER + 1>> basis(
+        2 * m + 1);
+    for (Index j = -m; j <= m; ++j) {
+        auto& l = basis[j + m];
+        l.fill(0.0);
+        l[0] = 1.0;
+        Index deg = 0;
+        for (Index i = -m; i <= m; ++i) {
+            if (i == j)
+                continue;
+            // times (x + k - i) / (j - i)
+            const double a = double(k - i), d = double(j - i);
+            for (Index t = deg + 1; t >= 1; --t)
+                l[t] = (l[t - 1] + a * l[t]) / d;
+            l[0] = a * l[0] / d;
+            ++deg;
+        }
+    }
+    // the projector in x: Pi(k + x) = sum_u R_u x^u
+    const auto& P = p.anchor_projector[side][ib];
+    const Index np = Index(P.size());
+    std::vector<Eigen::MatrixXcd> R(np, Eigen::MatrixXcd::Zero(K, K));
+    for (Index t = 0; t < np; ++t) {
+        // (k + x)^t = sum_u binom(t, u) k^(t - u) x^u
+        double binom = 1.0;
+        for (Index u = 0; u <= t; ++u) {
+            R[u] += binom * std::pow(double(k), double(t - u)) * P[t];
+            binom = binom * double(t - u) / double(u + 1);
+        }
+    }
+    const phase_moments::Roots roots(A, degree, W);
+    for (std::size_t r = 0; r < lines.size(); ++r) {
+        phase_moments::Values d, v;
+        phase_moments::moments(roots, lines[r], int(2 * m + np - 1),
+                               want_re_g, d, v);
+        for (int part = 0; part < (want_re_g ? 2 : 1); ++part) {
+            const phase_moments::Values& mom = part ? v : d;
+            const C f = h * phase_i0[r];
+            for (Index j = -m; j <= m; ++j) {
+                Eigen::MatrixXcd X = Eigen::MatrixXcd::Zero(K, K);
+                for (Index u = 0; u < np; ++u) {
+                    C c = 0.0;
+                    for (Index t = 0; t <= 2 * m; ++t)
+                        c += basis[j + m][t] * mom[u + t];
+                    X += c * R[u];
+                }
+                const Eigen::MatrixXcd& Q = p.anchor_frames[j + m];
+                const Eigen::MatrixXcd Wt = f * (Q * X * Q.adjoint());
+                C* blk = nw.block_at(part, e, Index(r)) +
+                         ((p.gamma + j) % n + n) % n * K * K;
+                for (Index i1 = 0; i1 < K; ++i1)
+                    for (Index i2 = 0; i2 < K; ++i2)
+                        blk[i1 * K + i2] += Wt(i1, i2);
+            }
+        }
+    }
+}
+
 lowdim::Fill<1> weights_1d(const PhononGrid1D& grid, const Plan1D& p,
                            const PhononOptions& options)
 {
@@ -476,14 +650,27 @@ lowdim::Fill<1> weights_1d(const PhononGrid1D& grid, const Plan1D& p,
                 node_phase[i][r] =
                     std::polar(1.0, 2.0 * M_PI * Rs[r][0] *
                                         (grid.offset + double(i) * h));
+        // the anchored window's segments of the acoustic bands (anchor_1d;
+        // not at W = 0, where the plain treatment applies)
+        const Index window = p.anchor_window;
+        if (window > 0)
+            nw.set_block(p.acoustic);
+        std::vector<std::uint8_t> windowed(nb * n, 0);
+        for (Index ib = 0; window > 0 && ib < Index(p.acoustic.size());
+             ++ib)
+            for (Index k = -window; k < window; ++k)
+                windowed[p.acoustic[ib] * n +
+                         ((p.gamma + k) % n + n) % n] = 1;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
     num_threads(lowdim::thread_count(options.num_threads))
 #endif
         for (Index e = 0; e < W.size(); ++e) {
+            const bool anchored = window > 0 && W[e] != 0.0;
             for (Index b = 0; b < nb; ++b)
                 for (Index i = 0; i < n; ++i) {
-                    if (!p.mask[b * n + i])
+                    if (!p.mask[b * n + i] ||
+                        (anchored && windowed[b * n + i]))
                         continue;
                     const Index j = (i + 1) % n;
                     double A[4];
@@ -494,6 +681,36 @@ lowdim::Fill<1> weights_1d(const PhononGrid1D& grid, const Plan1D& p,
                     add_segment(A, 3, W[e], lines, node_phase[i], h,
                                 want_re_g, nw, e, i, j, b);
                 }
+            if (anchored) {
+                for (Index ib = 0; ib < Index(p.acoustic.size());
+                     ++ib) {
+                    const Index b = p.acoustic[ib];
+                    const AcousticModel1D* mo = nullptr;
+                    for (const AcousticModel1D& x : p.models)
+                        if (x.band == b)
+                            mo = &x;
+                    for (Index k = -window; k < window; ++k) {
+                        const Index i = ((p.gamma + k) % n + n) % n,
+                                    j = (i + 1) % n;
+                        // the band: its model, or the cubic segment
+                        double A[9];
+                        int degree = 8;
+                        if (mo && k >= -p.radius && k < p.radius)
+                            model_on_segment(*mo, k, h, A);
+                        else {
+                            segment_1d::hermite(
+                                bands.value(b, i), bands.value(b, j),
+                                h * bands.gradient(b, i),
+                                h * bands.gradient(b, j), A);
+                            degree = 3;
+                        }
+                        add_anchored_segment(
+                            A, degree, W[e], lines, node_phase[i], h,
+                            want_re_g, nw, e, p, k, ib, n);
+                    }
+                }
+                continue;
+            }
             for (const AcousticModel1D& mo : p.models) {
                 for (Index k = -p.radius; k < p.radius; ++k) {
                     const Index i = ((p.gamma + k) % n + n) % n,
@@ -661,6 +878,7 @@ PhononPdos1D phonon_pdos(const PhononGrid1D& grid,
     check_grid(grid);
     const lowdim::Stacked U = stacked_eigenvectors(grid);
     Plan1D p = plan(grid, options);
+    anchor_1d(grid, p);
     PhononPdos1D out;
     out.omega = omega;
     out.pdos = lowdim::pdos<1>(U, grid.bands.n_nodes(), omega, options,
@@ -677,6 +895,7 @@ PhononGreensMatrix1D phonon_greens_matrix(
     check_grid(grid);
     const lowdim::Stacked U = stacked_eigenvectors(grid);
     Plan1D p = plan(grid, options);
+    anchor_1d(grid, p);
     lowdim::check_supercell<1>({supercell}, {grid.bands.n_nodes()},
                                p.warnings);
     const auto Rs = lowdim::half_differences<1>({supercell});
@@ -701,6 +920,7 @@ PhononDeltaWeights1D phonon_delta_weights(
     check_grid(grid);
     const lowdim::Stacked U = stacked_eigenvectors(grid);
     Plan1D p = plan(grid, options);
+    anchor_1d(grid, p);
     PhononDeltaWeights1D out;
     lowdim::delta_weights<1>(U, grid.bands.n_nodes(), W, options,
                              weights_1d(grid, p, options), out);

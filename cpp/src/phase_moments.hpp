@@ -2,7 +2,7 @@
 // Green's function, for the projected quantities in one and two
 // dimensions: with the band a polynomial A(x),
 //   d_p = int_lo^hi x^p e^{i kappa x} delta(W - A(x)) dx,
-//   v_p = PV int_lo^hi x^p e^{i kappa x} dx / (W - A(x)),   p <= 5,
+//   v_p = PV int_lo^hi x^p e^{i kappa x} dx / (W - A(x)),   p <= 6,
 // the delta part from the real roots of A - W inside [lo, hi], the PV part
 // from the partial fractions of x^p / (A - W), each pole integrated
 // exactly against the phase (PhaseLine::J1; a close pair merged into a
@@ -25,7 +25,7 @@ using Cx = std::complex<double>;
 
 // the largest degree of A and the largest power p
 constexpr int MAX_DEGREE = 8;
-constexpr int MAX_POWER = 5;
+constexpr int MAX_POWER = 6;
 
 using Values = std::array<Cx, MAX_POWER + 1>;
 

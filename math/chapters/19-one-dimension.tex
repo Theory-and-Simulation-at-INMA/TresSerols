@@ -307,16 +307,36 @@ linear interpolation of the eigenvector products, and the phase
 $\ee^{2\cpi\ii qR}$ integrated exactly along each segment. Two details are
 specific to one dimension.
 
-\paragraph{The value at $\GP$.} The acoustic bands are degenerate at $\GP$, so
+\paragraph{Near $\GP$.} The acoustic bands are degenerate at $\GP$, so
 their eigenvectors there are arbitrary within their subspace, and the
-products at the $\GP$ node are ill-defined; their limit as $u \to 0$ is
-well defined. It is the limit of an even function, $f(u) = f_0 + cu^2 + O(u^4)$, and
-from $f(h) = f_0 + ch^2$ and $f(2h) = f_0 + 4ch^2$,
+products at the $\GP$ node are ill-defined. Their limit as $u \to 0$ is
+well defined, but it may differ between the two sides of $\GP$. Within two
+nodes of $\GP$, the products are therefore built from two pieces (as in
+\cref{sec:translations}):
 \begin{equation}
-  f_0 \approx \frac{4f(h) - f(2h)}{3},
+  f_\lambda(u) = \tr\bqty{\Pi_\lambda(u)\,\tilde A(u)},
 \end{equation}
-with the averages of the nodes $\pm1$ and $\pm2$: a Richardson
-extrapolation, which replaces the node's value.
+\begin{itemize}
+  \item $\tilde A = F\hc A F$, the operator in the acoustic frame closest
+    to $\GP$'s eigenvectors $T$. It is smooth through $\GP$, so it is the
+    polynomial of degree $4$ through the nodes $-2, \dots, 2$, with
+    $\tilde A(0) = T\hc A T$ at $\GP$.
+  \item $\Pi_\lambda$, the band's projector in that frame. It is smooth on
+    each side of $\GP$, so it is the quadratic through that side's nodes
+    $1$, $2$ and $3$, which is exact for the even quadratic variation of
+    rotating polarizations.
+\end{itemize}
+Both pieces are linear in $A$: they become $K \times K$ block weights at the
+window's nodes, in their eigenvectors. For an operator that annihilates
+the translations, $f_\lambda$ vanishes at $\GP$ and grows as $u^2$.
+
+Extrapolating each band's own node values to $\GP$, or interpolating them
+linearly, leaves for such an operator an error that is linear in $u$ and
+dominates at low frequency. On a diatomic chain with 16 nodes, for the two
+atoms' displacement against each other, $b\hc\Gamma^\delta b$ was 13~\% to
+930~\% too large as $W$ fell from $0.02$ to $3 \times 10^{-4}$. With the
+two pieces above it is within $3 \times 10^{-5}$ of the exact value
+throughout.
 
 \paragraph{Exact phases.} almaBTE multiplies the node weights by the phase
 at the node, $\ee^{2\cpi\ii u_mR}$, and so interpolates the phase linearly

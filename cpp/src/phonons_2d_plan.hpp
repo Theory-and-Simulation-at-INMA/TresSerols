@@ -30,6 +30,9 @@ struct Plan2D
     // the acoustic bands' joint model, or their per-band models
     std::optional<acoustic2d::Model> joint;
     std::vector<AcousticModel2D> models;
+    // per model: whether the projected paths anchor its numerators at
+    // Gamma's node (add_model; its band alone at W = 0 in its sector)
+    std::vector<std::uint8_t> anchored;
     std::vector<std::uint8_t>
         mask; // (n_bands, Na, Nb): squares to integrate
     // the touching pairs' squares, through the pairs' blocks

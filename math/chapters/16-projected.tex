@@ -177,3 +177,78 @@ eigenvectors $U_m$ of each node $m$, and
   \file{cpp/src/projected.cpp}. Python: \code{phonon\_pdos} and
   \code{phonon\_greens\_matrix} in \file{src/tres\_serols/phonons.py}.
 \end{incode}
+
+\section{Operators that annihilate the translations}
+\label{sec:translations}
+
+Near $\GP$ the acoustic bands' numerators are not interpolated trilinearly.
+Projected onto the acoustic block's frame $F$ (\cref{ch:gamma}), the
+operator $\tilde A(\vb x) = F\hc A F$ is smooth through $\GP$. It is fitted
+over the model's box by a polynomial of total degree $4$, and each monomial
+is integrated against the model's moments. The fit has to take its
+constant term from the $\GP$ node itself, as the following argument shows.
+
+Many operators of interest annihilate the rigid translations. The bond
+perturbation of a point defect is one, when its force constants obey the
+acoustic sum rule. At $\GP$ the acoustic subspace is spanned by the
+translations $T$, so for such an operator $\tilde A(0) = T\hc A T = 0$ and
+$\tilde A(\vb x) = O(\abs{\vb x}^2)$. On the isosurface at frequency
+$\omega$ the numerator is then of order $\omega^2$. For an incident wave
+$b$, the spectral weight $b\hc\Gamma^\delta b$ goes as $\omega^3$, and
+with the prefactor $1/\omega$ the Born rate as $\omega^2$ times the
+density of states. This is the Rayleigh law.
+
+An unconstrained least-squares fit gives the polynomial a constant term
+too: the even part of what degree $4$ cannot represent over the box. On
+the $5^3$ nodes the $\GP$ node weighs $0.153$ in the constant, and a pure
+$\abs{\vb x}^6$ (in grid steps) comes out with a constant of $122$. This
+error, of order $h^6$, does not vanish with $\omega$. Its weight relative
+to the numerator therefore grows as $\omega^{-2}$, and at low frequency it
+dominates the result, with either sign.
+
+The fit is therefore \emph{anchored}. Its constant term is $\GP$'s own
+value, and the other coefficients are the least-squares fit of
+$\tilde A_m - \tilde A(0)$. The fit stays linear in the node values, so it
+still yields node weights, and it still reproduces polynomials of degree
+$4$ exactly. With it, every remaining error scales as the numerator does:
+\begin{itemize}
+  \item the linear coefficients' errors are odd in $\vb x$ and cancel on
+    the isosurface;
+  \item with a phase $\ee^{\ii\theta\cdot\vb x}$, the linear coefficients'
+    errors are of the numerator's order;
+  \item so are the quadratic coefficients' errors.
+\end{itemize}
+They converge with the mesh at every frequency.
+
+On the carbon-on-boron defect in BAs (lowest acoustic branch, $12^3$
+grid), the Born rate from the box was off by $-2 \times 10^3\,\%$ at
+$\omega = \qty{0.27}{\rad\per\pico\second}$ and by
+$-2 \times 10^5\,\%$ at $\qty{0.027}{\rad\per\pico\second}$, against an
+independent reference. Anchored, it is within $-0.13\,\%$ at both
+frequencies, and within $-0.04\,\%$ on $24^3$.
+
+The same construction is used wherever the acoustic bands are treated near
+$\GP$. In two dimensions it applies to the acoustic block's window, and to
+a band alone at $W = 0$ in its mirror sector (\cref{sec:2d-rest}). In one
+dimension the frame numerator through $\GP$ is combined with each band's
+projector on either side of it (\cref{sec:1d-phases}).
+
+Two requirements remain with the user. The library takes the translations
+to be the acoustic eigenvectors at $\GP$, so the force constants must obey
+the acoustic sum rule. The operator must annihilate that same subspace.
+Positivity is not guaranteed either: a polynomial fit is not a positive
+functional, and a positive rule, trilinear for instance, would lose the
+power law instead.
+
+\begin{incode}
+  The anchored fit operator is \code{anchored\_fit\_operator} in
+  \file{cpp/src/anchored\_fit.hpp}, used by \code{gamma::box\_fit\_operator}
+  in \file{cpp/src/gamma.cpp} and by \code{block\_window} in
+  \file{cpp/src/phonons\_2d.cpp}; the one-dimensional construction is
+  \code{anchor\_1d} and \code{add\_anchored\_segment} in
+  \file{cpp/src/phonons\_1d.cpp}, the anchored polar fit
+  \code{PolarFit} in \file{cpp/src/phonons\_2d.cpp}. Tests:
+  \code{test\_operators\_without\_translations\_vanish\_as\_they\_should} in
+  \file{tests/test\_projected.py}, \file{tests/test\_two\_dimensional.py} and
+  \file{tests/test\_one\_dimensional.py}.
+\end{incode}

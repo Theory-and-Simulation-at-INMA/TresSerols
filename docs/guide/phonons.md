@@ -110,6 +110,29 @@ $\mathbf R - \mathbf N$); a warning flags supercells reaching past
 $N_i/4$. Energies are processed in chunks so that the per-node weights stay
 within `projected_memory_mb`.
 
+Around $\Gamma$ (with `gamma_acoustic_radius`) the acoustic bands' products
+are not interpolated trilinearly. Projected onto the acoustic block's frame,
+they are fitted by a polynomial over the model's box, and the fit takes its
+constant term from the $\Gamma$ node itself. This matters for operators
+that annihilate the rigid translations, such as a defect's bond
+perturbation contracted with $\Gamma^\delta$ for a Born or $t$-matrix
+scattering rate. Their projections onto the acoustic modes vanish at
+$\Gamma$ and grow like $q$, so their spectral weight vanishes as a power of
+$\omega$ (as $\omega^3$ for $b^\dagger \Gamma^\delta b$ in three
+dimensions). A fit free to choose its constant term would add one of the
+order of what the polynomial cannot represent over the box. That error
+does not vanish with $\omega$, so at low frequency it dominates, with
+either sign, and scattering rates can come out negative. Anchored, these
+quantities keep their power law, and their error is the ordinary mesh
+error. The same holds in one and two dimensions (see
+{doc}`low_dimensional`). The library takes the translations to be the
+eigenvectors of the acoustic bands at $\Gamma$, so the force constants must
+obey the acoustic sum rule. The operator must annihilate that subspace too,
+which can be checked as $\lVert V U_A(\Gamma) \rVert$, with $U_A(\Gamma)$
+the acoustic columns of `grid.eigenvectors` at $\Gamma$. Positivity is not
+guaranteed in general: a polynomial fit is not a positive functional, so
+check the sign on coarse grids.
+
 ### The delta function's weights at the nodes
 
 Both paths contract per-node weights: at each energy, Hermitian band-space
