@@ -145,6 +145,46 @@ TEST(GammaQuadrature, ClosedFaceContoursMatchEllipsoidCaps)
     }
 }
 
+TEST(GammaQuadrature, ScansDoNotDependOnTheThreads)
+{
+    // the ellipsoids of ClosedFaceContoursMatchEllipsoidCaps, coupled: the
+    // energies with breakpoints (step 1) and the plain ones (step 2) give
+    // bitwise the same results on any number of threads
+    constexpr int n = 3;
+    std::vector<double> coeffs(9 * n * n * n, 0.0);
+    const double mu[3] = {1.0, 2.0, 4.0};
+    auto at = [&](int b, int i, int j, int k) -> double& {
+        return coeffs[((b * n + i) * n + j) * n + k];
+    };
+    for (int b = 0; b < 3; ++b) {
+        at(b, 2, 0, 0) = at(b, 0, 2, 0) = at(b, 0, 0, 2) = mu[b];
+        at(b, 1, 1, 0) = at(b, 1, 0, 1) = at(b, 0, 1, 1) = -0.5 * mu[b];
+    }
+    at(3, 1, 1, 0) = 0.2;
+    at(6, 0, 1, 1) = -0.1;
+    int signs[24];
+    for (int k = 0; k < 8; ++k)
+        for (int a = 0; a < 3; ++a)
+            signs[3 * k + a] = (k & (1 << a)) ? 1 : -1;
+    const double W[] = {0.0, 0.3, 0.85, 1.7, 9.0};
+    constexpr int nw = 5;
+    std::vector<double> ref;
+    for (int threads : {1, 4}) {
+        std::vector<double> out(12 * nw);
+        double* p = out.data();
+        scan_gamma_cubes({coeffs.data(), 2}, signs, 8, W, nw, 24,
+                         threads, p, p + nw, p + 2 * nw, nullptr);
+        scan_gamma_velocity({coeffs.data(), 2}, signs, 8, W, nw, 24,
+                            threads, p + 3 * nw, p + 9 * nw);
+        if (ref.empty())
+            ref = out;
+        for (std::size_t i = 0; i < out.size(); ++i)
+            EXPECT_EQ(out[i], ref[i])
+                << threads << " threads, output " << i;
+    }
+    EXPECT_GT(ref[2], 0.0); // in range: some volume
+}
+
 TEST(GammaQuadrature, VelocityOfSphericalSheets)
 {
     // H = diag(mu1 |x|^2, mu2 |x|^2, q |x|^4) over [-1,1]^3, at energies

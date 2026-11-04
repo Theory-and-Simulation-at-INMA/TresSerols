@@ -180,10 +180,214 @@ struct RootCache
     int n = 0;
 };
 
+// --- Roots that do not depend on the starting guesses ----------------------
+//
+// poly_roots stops at the rounding level of evaluating P (a backward-stable
+// root), so where P' is small -- a ray grazing the isosurface: two real roots
+// close together, or a close complex pair -- the roots are only good to
+// eps |P|_bound / |P'| (1e-9 at |P'| ~ 1e-4), and both the values (g ~ 1 /
+// |P'|) and whether such a root counts as real depended on the guesses the
+// iteration started from (the previous ray's roots). The roots that matter
+// (within distance 1 of [0, 1], the panel's poles) are therefore polished by
+// Newton steps with P and P' evaluated in double-double arithmetic, and the
+// residues use that P' instead of lead prod (z_i - z_j), which also carried
+// the far roots' errors.
+
+// double-double: hi + lo, |lo| <= ulp(hi) / 2
+struct DD
+{
+    double hi, lo;
+};
+
+inline DD two_sum(double a, double b)
+{
+    const double s = a + b, bb = s - a;
+    return {s, (a - (s - bb)) + (b - bb)};
+}
+
+inline DD quick_two_sum(double a, double b)
+{
+    const double s = a + b;
+    return {s, b - (s - a)};
+}
+
+inline DD dd_add(DD a, DD b)
+{
+    const DD s = two_sum(a.hi, b.hi);
+    return quick_two_sum(s.hi, s.lo + a.lo + b.lo);
+}
+
+inline DD dd_mul(DD a, double b)
+{
+    const double p = a.hi * b;
+    return quick_two_sum(p, std::fma(a.hi, b, -p) + a.lo * b);
+}
+
+inline DD dd_neg(DD a)
+{
+    return {-a.hi, -a.lo};
+}
+
+// P(z) and P'(z) (real coefficients a[0..deg]) by Horner in double-double
+// arithmetic, rounded to double.
+void accurate_horner(const double* a, int deg, C z, C& p, C& dp)
+{
+    const double x = z.real(), y = z.imag();
+    DD pr{a[deg], 0.0}, pi{0.0, 0.0}, dr{0.0, 0.0}, di{0.0, 0.0};
+    for (int i = deg - 1; i >= 0; --i) {
+        // dp = dp z + p, p = p z + a_i
+        const DD ndr =
+            dd_add(dd_add(dd_mul(dr, x), dd_neg(dd_mul(di, y))), pr);
+        const DD ndi = dd_add(dd_add(dd_mul(dr, y), dd_mul(di, x)), pi);
+        const DD npr =
+            dd_add(dd_add(dd_mul(pr, x), dd_neg(dd_mul(pi, y))),
+                   DD{a[i], 0.0});
+        const DD npi = dd_add(dd_mul(pr, y), dd_mul(pi, x));
+        dr = ndr;
+        di = ndi;
+        pr = npr;
+        pi = npi;
+    }
+    p = C(pr.hi + pr.lo, pi.hi + pi.lo);
+    dp = C(dr.hi + dr.lo, di.hi + di.lo);
+}
+
+// P, P', P'' at a real x, in double-double arithmetic, rounded to double.
+void accurate_horner2(const double* a, int deg, double x, double& p,
+                      double& dp, double& d2p)
+{
+    DD q{a[deg], 0.0}, d{0.0, 0.0}, d2{0.0, 0.0};
+    for (int i = deg - 1; i >= 0; --i) {
+        d2 = dd_add(dd_mul(d2, x), d); // (half the second derivative)
+        d = dd_add(dd_mul(d, x), q);
+        q = dd_add(dd_mul(q, x), DD{a[i], 0.0});
+    }
+    p = q.hi + q.lo;
+    dp = d.hi + d.lo;
+    d2p = 2.0 * (d2.hi + d2.lo);
+}
+
+// A close pair near the real axis (two real roots, or a conjugate pair, a
+// few 1e-6 apart) from the local quadratic: the critical point x_c of P
+// between them (P'(x_c) = 0), and there P(x_c) / P''(x_c) decides: two real
+// roots x_c +- sqrt(q) or a pair x_c +- i sqrt(-q), q = -2 P / P''. Below
+// sqrt(eps) the iteration cannot tell the two apart; this does, from the
+// accurate P. False (roots left alone) if the quadratic does not fit.
+bool resolve_close_pair(const Poly& P, C& z1, C& z2)
+{
+    const int deg = static_cast<int>(P.size()) - 1;
+    double x = 0.5 * (z1.real() + z2.real());
+    const double scale = 1.0 + std::abs(x);
+    double p = 0.0, dp = 0.0, d2p = 0.0;
+    for (int it = 0; it < 8; ++it) {
+        accurate_horner2(P.data(), deg, x, p, dp, d2p);
+        if (!(std::abs(d2p) > 1e-300))
+            return false;
+        const double step = dp / d2p;
+        x -= step;
+        if (std::abs(step) <= 1e-16 * scale)
+            break;
+    }
+    accurate_horner2(P.data(), deg, x, p, dp, d2p);
+    if (!(std::abs(d2p) > 1e-300))
+        return false;
+    const double q = -2.0 * p / d2p;
+    const double s = std::sqrt(std::abs(q));
+    if (!(s <
+          1e-4 * scale)) // not the close pair the quadratic describes
+        return false;
+    if (q >= 0.0) {
+        z1 = x - s;
+        z2 = x + s;
+    }
+    else {
+        z1 = C(x, s);
+        z2 = C(x, -s);
+    }
+    return true;
+}
+
+// P'(z) of a[0..deg], accurately (see above); never exactly 0.
+C accurate_derivative(const double* a, int deg, C z)
+{
+    C p, dp;
+    accurate_horner(a, deg, z, p, dp);
+    return std::abs(dp) < 1e-300 ? C(1e-300) : dp;
+}
+
+// Whether z near [0, 1] matters to the panels (their poles, see
+// panel_pv_integral).
+inline bool near_unit_interval(C z)
+{
+    return std::abs(z - std::clamp(z.real(), 0.0, 1.0)) < 1.0;
+}
+
+// The roots near [0, 1], made independent of the guesses: close pairs near
+// the real axis from their local quadratic (resolve_close_pair); otherwise
+// a root whose conjugate is matched by no other root (no root nearer to
+// conj(z) than z itself) is real, put on the axis; then Newton steps on the
+// accurate P.
+void settle_roots(const Poly& P, RootCache& cache)
+{
+    const int deg = static_cast<int>(P.size()) - 1;
+    bool paired[MAX_P_DEGREE] = {};
+    for (int i = 0; i < cache.n; ++i) {
+        C& zi = cache.z[i];
+        const double tol = 1e-5 * (1.0 + std::abs(zi));
+        if (paired[i] || !near_unit_interval(zi) ||
+            std::abs(zi.imag()) > tol)
+            continue;
+        int best = -1;
+        double best_d = tol;
+        for (int j = i + 1; j < cache.n; ++j) {
+            const double d = std::abs(cache.z[j] - zi);
+            if (!paired[j] && std::abs(cache.z[j].imag()) <= tol &&
+                d < best_d) {
+                best = j;
+                best_d = d;
+            }
+        }
+        if (best >= 0 && resolve_close_pair(P, zi, cache.z[best]))
+            paired[i] = paired[best] = true;
+    }
+    for (int i = 0; i < cache.n; ++i) {
+        C& z = cache.z[i];
+        if (!near_unit_interval(z))
+            continue;
+        if (z.imag() != 0.0 && !paired[i]) {
+            const C target = std::conj(z);
+            double nearest = std::numeric_limits<double>::infinity();
+            for (int j = 0; j < cache.n; ++j)
+                if (j != i)
+                    nearest = std::min(nearest,
+                                       std::abs(cache.z[j] - target));
+            if (nearest > std::abs(z.imag()))
+                z = z.real();
+        }
+        for (int it = 0; it < 4; ++it) {
+            C p, dp;
+            accurate_horner(P.data(), deg, z, p, dp);
+            if (p == 0.0 || std::abs(dp) < 1e-300)
+                break;
+            C step = p / dp;
+            if (z.imag() == 0.0)
+                step = step.real();
+            if (!std::isfinite(step.real()) ||
+                !std::isfinite(step.imag()) ||
+                std::abs(step) > 1e-6 * (1.0 + std::abs(z)))
+                break; // not near a simple root: leave it
+            z -= step;
+            if (std::abs(step) <= 1e-16 * std::abs(z))
+                break;
+        }
+    }
+}
+
 int roots_of(const Poly& P, RootCache& cache)
 {
     const int deg = static_cast<int>(P.size()) - 1;
     cache.n = poly_roots(P.data(), deg, cache.z, 1e-13, cache.n);
+    settle_roots(P, cache);
     return cache.n;
 }
 
@@ -255,10 +459,11 @@ std::array<Poly, BLOCK3_COMPONENTS> model_on_line(const GammaModel& m,
 // PV int_0^1 Np/Pp dt on a panel, given the n roots z of Pp.
 // The poles near the panel (roots within
 // distance 1 of [0, 1]) are integrated in closed form, r_i ln((z_i - 1)/z_i)
-// with residues r_i = Np(z_i) / P'(z_i); the rest, Np/Pp minus those pole
-// terms, is smooth on the panel (its singularities are >= 1 away) and is
-// integrated by 16-point Gauss-Legendre. No polynomial division, so a root
-// pushed far away by trimming negligible leading coefficients is harmless.
+// with residues r_i = Np(z_i) / P'(z_i) (P' evaluated accurately, see
+// settle_roots); the rest, Np/Pp minus those pole terms, is smooth on the
+// panel (its singularities are >= 1 away) and is integrated by 16-point
+// Gauss-Legendre. No polynomial division, so a root pushed far away by
+// trimming negligible leading coefficients is harmless.
 double panel_pv_integral(const Poly& Pp, const Poly& Np, const C* z,
                          int n)
 {
@@ -272,20 +477,14 @@ double panel_pv_integral(const Poly& Pp, const Poly& Np, const C* z,
                 zz[i] += d;
                 zz[j] -= d;
             }
-    const double lead = n > 0 ? Pp[n] : 0.0;
     int near[MAX_P_DEGREE], n_near = 0;
     C sum = 0.0;
     for (int i = 0; i < n; ++i) {
-        const double x = std::clamp(zz[i].real(), 0.0, 1.0);
-        if (std::abs(zz[i] - x) >= 1.0)
+        if (!near_unit_interval(zz[i]))
             continue;
-        C prod = lead; // P'(z_i) = lead * prod_{j != i} (z_i - z_j)
-        for (int j = 0; j < n; ++j)
-            if (j != i)
-                prod *= zz[i] - zz[j];
-        if (std::abs(prod) < 1e-300)
-            prod = 1e-300;
-        res[i] = eval_complex(Np, zz[i]) / prod;
+        res[i] = eval_complex(Np, zz[i]) /
+                 accurate_derivative(
+                     Pp.data(), static_cast<int>(Pp.size()) - 1, zz[i]);
         C zl = zz[i], zh = zz[i] - 1.0;
         if (std::abs(zl) < 1e-14)
             zl = 1e-14;
@@ -2094,19 +2293,16 @@ struct MomentRay
                     zz[i] += d;
                     zz[j] -= d;
                 }
-        const double lead = Pp[mP + nr]; // (the effective degree)
         int near[MAX_P_DEGREE], n_near = 0;
         thread_local std::vector<C> res;
         res.clear();
         for (int i = 0; i < nr; ++i) {
-            const double x = std::clamp(zz[i].real(), 0.0, 1.0);
-            if (std::abs(zz[i] - x) >= 1.0)
+            if (!near_unit_interval(zz[i]))
                 continue;
-            // P'(z_i) = z_i^m lead prod_{j != i} (z_i - z_j)
-            C prod = lead;
-            for (int j = 0; j < nr; ++j)
-                if (j != i)
-                    prod *= zz[i] - zz[j];
+            // P'(z_i) = z_i^m Pr'(z_i)
+            C prod = accurate_derivative(
+                Pp.data() + mP, static_cast<int>(Pp.size()) - 1 - mP,
+                zz[i]);
             for (int k = 0; k < mP; ++k)
                 prod *= zz[i];
             if (std::abs(prod) < 1e-300)
@@ -2390,63 +2586,92 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
     };
     long long rays = 0;
     std::vector<GammaScanStats> t_stats(nthreads);
+    const std::size_t nw = static_cast<std::size_t>(n_W);
+    std::fill(N_out, N_out + nw, 0.0);
+    std::fill(ReG_out, ReG_out + nw, 0.0);
+    std::fill(dos_out, dos_out + nw, 0.0);
+    // Every task writes its own slots, summed afterwards in a fixed order:
+    // the results do not depend on the threads or the schedule.
 
-    // 1. per energy and pyramid, the breakpoints; pyramids with some are
-    //    integrated here, the others (plain) are left to 2.
-    std::vector<unsigned char> plain(static_cast<std::size_t>(n_W) *
-                                     n_pyr);
+    // 1. per energy and pyramid (one task each: a single energy inside the
+    //    model's range keeps every thread busy), the breakpoints; pyramids
+    //    with some are integrated here, the others (plain) are left to 2.
+    std::vector<unsigned char> plain(nw * n_pyr);
+    std::vector<double> slot1(3 * nw * n_pyr, 0.0);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
     reduction(+ : rays)
 #endif
-    for (int w = 0; w < n_W; ++w) {
+    for (int task = 0; task < n_W * n_pyr; ++task) {
+        const int w = task / n_pyr, p = task % n_pyr;
+        // the panels' roots warm-started from the previous (neighbouring)
+        // ray of the pyramid
         std::vector<RootCache> caches(edges.size());
-        GammaScanStats& st = t_stats[thread()];
-        double vol = 0.0, regf = 0.0, dos = 0.0;
+        double* s = slot1.data() + 3 * static_cast<std::size_t>(task);
         long long n_rays = 0;
-        for (int p = 0; p < n_pyr; ++p)
-            plain[static_cast<std::size_t>(w) * n_pyr + p] =
-                pyramid_contribution(
-                    model, cube_signs + 3 * (p / 3), p % 3, turning[p],
-                    folds[p].get(), W_query[w], edges, caches, vol,
-                    regf, dos, n_rays, st, true, want_re_g);
-        N_out[w] = vol;
-        ReG_out[w] = regf;
-        dos_out[w] = dos;
+        plain[task] = pyramid_contribution(
+            model, cube_signs + 3 * (p / 3), p % 3, turning[p],
+            folds[p].get(), W_query[w], edges, caches, s[0], s[1], s[2],
+            n_rays, t_stats[thread()], true, want_re_g);
         rays += n_rays;
     }
+    for (std::size_t w = 0; w < nw; ++w)
+        for (int p = 0; p < n_pyr; ++p) {
+            const double* s = slot1.data() + 3 * (w * n_pyr + p);
+            N_out[w] += s[0];
+            ReG_out[w] += s[1];
+            dos_out[w] += s[2];
+        }
 
     // 2. the plain energies, ray by ray: each fixed ray built once, its
-    //    panels' roots warm-started along the energy axis
-    std::vector<std::vector<double>> t_vol(
-        nthreads, std::vector<double>(n_W, 0.0)),
-        t_regf = t_vol, t_dos = t_vol;
+    //    panels' roots warm-started along the energy axis. The energies in
+    //    blocks (bounded slots); the rays persist across the blocks, so the
+    //    blocks do not change the warm starts.
+    bool any_plain = false;
+    for (unsigned char q : plain)
+        any_plain = any_plain || q;
+    const int n_tasks = n_pyr * 36;
+    std::vector<std::optional<FixedRay>> fixed(any_plain ? n_tasks : 0);
+    constexpr int BLOCK = 512;
+    std::vector<double> slot2;
+    for (int w0 = 0; any_plain && w0 < n_W; w0 += BLOCK) {
+        const int bw = std::min(BLOCK, n_W - w0);
+        slot2.assign(3 * static_cast<std::size_t>(n_tasks) * bw, 0.0);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
     reduction(+ : rays)
 #endif
-    for (int task = 0; task < n_pyr * 36; ++task) {
-        const int p = task / 36, ray = task % 36;
-        const int tid = thread();
-        GammaScanStats& st = t_stats[tid];
-        line::Lap lap(true);
-        FixedRay fr = fixed_ray(model, cube_signs + 3 * (p / 3), p % 3,
-                                ray, edges, far_rule);
-        lap.to(&st.seconds_ray_setup);
-        for (int w = 0; w < n_W; ++w) {
-            if (!plain[static_cast<std::size_t>(w) * n_pyr + p])
-                continue;
-            fr.add(W_query[w], edges, st, t_vol[tid][w], t_regf[tid][w],
-                   t_dos[tid][w], want_re_g);
-            ++rays;
+        for (int task = 0; task < n_tasks; ++task) {
+            const int p = task / 36, ray = task % 36;
+            GammaScanStats& st = t_stats[thread()];
+            double* s =
+                slot2.data() + 3 * static_cast<std::size_t>(task) * bw;
+            for (int i = 0; i < bw; ++i) {
+                const int w = w0 + i;
+                if (!plain[static_cast<std::size_t>(w) * n_pyr + p])
+                    continue;
+                if (!fixed[task]) {
+                    line::Lap lap(true);
+                    fixed[task].emplace(
+                        fixed_ray(model, cube_signs + 3 * (p / 3),
+                                  p % 3, ray, edges, far_rule));
+                    lap.to(&st.seconds_ray_setup);
+                }
+                fixed[task]->add(W_query[w], edges, st, s[3 * i],
+                                 s[3 * i + 1], s[3 * i + 2], want_re_g);
+                ++rays;
+            }
+        }
+        for (int task = 0; task < n_tasks; ++task) {
+            const double* s =
+                slot2.data() + 3 * static_cast<std::size_t>(task) * bw;
+            for (int i = 0; i < bw; ++i) {
+                N_out[w0 + i] += s[3 * i];
+                ReG_out[w0 + i] += s[3 * i + 1];
+                dos_out[w0 + i] += s[3 * i + 2];
+            }
         }
     }
-    for (int t = 0; t < nthreads; ++t)
-        for (int w = 0; w < n_W; ++w) {
-            N_out[w] += t_vol[t][w];
-            ReG_out[w] += t_regf[t][w];
-            dos_out[w] += t_dos[t][w];
-        }
     if (stats)
         stats->n_rays += rays;
     if (stats)
@@ -2595,28 +2820,32 @@ void scan_gamma_velocity(const GammaModel& model, const int* cube_signs,
     const std::size_t nw = static_cast<std::size_t>(n_W);
     std::fill(tensor_out, tensor_out + 6 * nw, 0.0);
     std::fill(dos_out, dos_out + nw, 0.0);
+    // per energy and pyramid, one task with its own slots (the tensor and
+    // the DOS), summed afterwards in pyramid order
+    std::vector<double> slot(7 * nw * n_pyr, 0.0);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
 #endif
-    for (int w = 0; w < n_W; ++w) {
+    for (int task = 0; task < n_W * n_pyr; ++task) {
+        const int w = task / n_pyr, p = task % n_pyr;
         if (W_query[w] == 0.0)
             continue;
         std::vector<RootCache> caches(edges.size());
         GammaScanStats st;
-        double t[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, dos = 0.0;
-        for (int p = 0; p < n_pyr; ++p) {
-            std::vector<Ray> rays;
-            pyramid_rays(model, cube_signs + 3 * (p / 3), p % 3,
-                         turning[p], folds[p].get(), W_query[w], st,
-                         false, rays);
-            for (const Ray& r : rays)
-                velocity_ray(model, r, W_query[w], edges, caches, t,
-                             dos);
-        }
-        for (int q = 0; q < 6; ++q)
-            tensor_out[q * nw + w] = t[q];
-        dos_out[w] = dos;
+        double* s = slot.data() + 7 * static_cast<std::size_t>(task);
+        std::vector<Ray> rays;
+        pyramid_rays(model, cube_signs + 3 * (p / 3), p % 3, turning[p],
+                     folds[p].get(), W_query[w], st, false, rays);
+        for (const Ray& r : rays)
+            velocity_ray(model, r, W_query[w], edges, caches, s, s[6]);
     }
+    for (std::size_t w = 0; w < nw; ++w)
+        for (int p = 0; p < n_pyr; ++p) {
+            const double* s = slot.data() + 7 * (w * n_pyr + p);
+            for (int q = 0; q < 6; ++q)
+                tensor_out[q * nw + w] += s[q];
+            dos_out[w] += s[6];
+        }
 }
 
 } // namespace tres_serols

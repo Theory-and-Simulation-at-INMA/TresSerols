@@ -119,6 +119,24 @@ History of the stored tests/reference/<case>.npz:
   rounding; Re G moved by up to 2.0e-5 (CsCl), 1.1e-5 (TiNiSn), 3.3e-6
   (tetragonal), 4.9e-7 (Si) and 1.2e-8 (flexural, sixband) of its
   maximum.
+- cscl, flexural, silicon, tetragonal and tinisn re-baselined for a
+  CORRECTION of the Gamma model's radial panels: their roots now do not
+  depend on the root finder's starting guesses. Where a ray grazes the
+  isosurface (two roots of a panel close together, real or a conjugate
+  pair) the backward-stable roots were only good to ~1e-9, and g and even
+  whether such a root counted as real depended on the previous ray's
+  roots, i.e. on the order of the scan: on the old code, starting every
+  ray cold instead moved g by 4e-7 (CsCl, W = 2.075) and 1.3e-5
+  (tetragonal, W = 1.269) of its maximum. Those roots are now polished in
+  double-double arithmetic, close pairs decided from the local quadratic,
+  and the residues take P' from the same accurate evaluation instead of
+  lead prod (z_i - z_j), which carried the far roots' errors (on the
+  tetragonal panels with the largest change, against 50-digit principal
+  values: 6e-7 relative error before, below 1e-9 after). Checked: warm
+  starts along the old order, per pyramid and cold for every ray now agree
+  to 2e-15 on every case. The stored totals moved by up to 1.5e-5 (CsCl,
+  Re G), 1.4e-5 (tetragonal, g), 5.4e-8 (Si, Re G), 9.1e-9 (TiNiSn, Re
+  G) and 8.2e-9 (flexural, Re G) of their maxima; sixband is unchanged.
 
     python tests/reference/generate.py [repository root] [case ...]
 
