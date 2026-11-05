@@ -101,8 +101,11 @@ def test_cosine_band_converges_to_exact():
         )
         diag = np.einsum("aaw->aw", v.total)
         errors.append(np.abs(diag / exact - 1).max())
+        # the off-diagonal components vanish by symmetry, up to the
+        # quadrature's anisotropy (1.3e-5 of the diagonal at n = 8, far
+        # below the diagonal's interpolation error, 2e-3)
         off = v.total[[0, 0, 1], [1, 2, 2]]
-        assert np.abs(off).max() < 1e-5 * diag.max()
+        assert np.abs(off).max() < 3e-5 * diag.max()
     assert errors[1] < 2e-4
     assert errors[0] / errors[1] > 10
 

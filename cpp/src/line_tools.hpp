@@ -348,6 +348,38 @@ void interior_real_roots(const double P[D + 1], double x0, double s,
             out.push_back(x0 + s * cache.z[i].real());
 }
 
+// The 6-point Gauss-Legendre rule on [a, b], with the substitution x = a +
+// h t^2 (h = b - a; x = b - h t^2 at b) at an end that is singular. It
+// turns a square-root or logarithmic behaviour at that end into a smooth or
+// mild integrand (t ln t), while the other end keeps the plain rule, and
+// it only doubles a polynomial's degree: six points stay exact up to
+// degree 5. The smoothstep, at both ends whatever they are, triples it.
+// With both ends singular, each half separately. Returns the number of
+// nodes, 6 or 12.
+inline int endpoint_rule(double a, double b, bool sing_a, bool sing_b,
+                         double x[12], double w[12])
+{
+    if (sing_a && sing_b) {
+        const double m = 0.5 * (a + b);
+        endpoint_rule(a, m, true, false, x, w);
+        endpoint_rule(m, b, false, true, x + 6, w + 6);
+        return 12;
+    }
+    const double h = b - a;
+    for (int i = 0; i < 6; ++i) {
+        const double t = 0.5 * (GL6_X[i] + 1.0), wt = 0.5 * GL6_W[i];
+        if (sing_a || sing_b) {
+            x[i] = sing_a ? a + h * t * t : b - h * t * t;
+            w[i] = 2.0 * h * t * wt;
+        }
+        else {
+            x[i] = a + h * t;
+            w[i] = h * wt;
+        }
+    }
+    return 6;
+}
+
 // Sorted, deduplicated breakpoints of [lo,hi] (endpoints included).
 inline void finish_breakpoints(std::vector<double>& bp, double lo,
                                double hi)

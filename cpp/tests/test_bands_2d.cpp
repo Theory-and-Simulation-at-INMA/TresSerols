@@ -461,3 +461,117 @@ TEST(Bands2D, DeltaWeights)
         EXPECT_NEAR(sum, dm.dos(0, k), 1e-12 * dm.dos(0, k));
     }
 }
+
+TEST(Patch2D, CertifiedLeafAgainstClosedForms)
+{
+    // E = (x - 1/2)^2 + 0.3 y on the unit square is certified along y,
+    // where the crossing A = (W - u^2) / 0.3 (u = x - 1/2) is a polynomial
+    // of x: N = int clip(A, 0, 1) dx and g = int [0 < A < 1] / 0.3 dx are
+    // integrals of polynomials between the x where the clipping changes,
+    // Re G = int ln|(W - u^2) / (W - u^2 - 0.3)| / 0.3 dx by a Gauss rule
+    // graded towards the x where its logarithms are singular
+    patch_2d::Coeffs c{};
+    c[0][0] = 0.25;
+    c[1][0] = -1.0;
+    c[2][0] = 1.0;
+    c[0][1] = 0.3;
+    std::vector<patch_2d::Leaf> leaves;
+    patch_2d::decompose(c, 0.0, 1.0, 0.0, 1.0, 0, 6, leaves);
+    ASSERT_EQ(leaves.size(), 1u);
+    ASSERT_EQ(leaves[0].axis, 1);
+    const line::GaussRule01& r = line::gauss_rule01(4);
+    auto points = [](double W, std::initializer_list<double> ks) {
+        std::vector<double> xb{0.0, 1.0};
+        for (double k : ks) {
+            const double u2 = W - k;
+            if (u2 > 0.0 && u2 < 0.25)
+                for (double sg : {-1.0, 1.0})
+                    xb.push_back(0.5 + sg * std::sqrt(u2));
+        }
+        std::sort(xb.begin(), xb.end());
+        return xb;
+    };
+    double en = 0.0, eg = 0.0, er = 0.0, gs = 0.0, rs = 0.0;
+    for (int k = 0; k <= 60; ++k) {
+        const double W = -0.02 + 0.006 * k;
+        double n = 0.0, g = 0.0, re = 0.0;
+        const std::vector<double> xb = points(W, {0.0, 0.3});
+        for (std::size_t i = 0; i + 1 < xb.size(); ++i)
+            for (std::size_t j = 0; j < r.x.size(); ++j) {
+                const double x = xb[i] + (xb[i + 1] - xb[i]) * r.x[j];
+                const double wt = (xb[i + 1] - xb[i]) * r.w[j];
+                const double A = (W - (x - 0.5) * (x - 0.5)) / 0.3;
+                n += wt * std::clamp(A, 0.0, 1.0);
+                g += wt * (A > 0.0 && A < 1.0 ? 1.0 / 0.3 : 0.0);
+            }
+        for (std::size_t i = 0; i + 1 < xb.size(); ++i) {
+            const double p = xb[i], q = xb[i + 1], d = 0.5 * (q - p);
+            for (int lev = 1; lev <= 45; ++lev)
+                for (int side = 0; side < 2; ++side) {
+                    const double s0 = d * std::ldexp(1.0, -lev),
+                                 s1 = d * std::ldexp(1.0, 1 - lev);
+                    for (std::size_t j = 0; j < r.x.size(); ++j) {
+                        const double x =
+                            side ? q - s0 - (s1 - s0) * r.x[j]
+                                 : p + s0 + (s1 - s0) * r.x[j];
+                        const double a = W - (x - 0.5) * (x - 0.5);
+                        re += (s1 - s0) * r.w[j] *
+                              std::log(std::abs(a / (a - 0.3))) / 0.3;
+                    }
+                }
+        }
+        double ln, lg, lr;
+        patch_2d::leaf_integrals(c, leaves[0], W, true, ln, lg, lr);
+        en = std::max(en, std::abs(ln - n));
+        eg = std::max(eg, std::abs(lg - g));
+        er = std::max(er, std::abs(lr - re));
+        gs = std::max(gs, g);
+        rs = std::max(rs, std::abs(re));
+    }
+    EXPECT_LT(en, 1e-13);
+    EXPECT_LT(eg, 1e-12 * gs);
+    EXPECT_LT(er, 3e-5 * rs);
+    // a quadratic along y: the crossing Y = (sqrt(0.09 + 0.8 a) - 0.3) /
+    // 0.4 (a = W - u^2) and g = 1 / (0.3 + 0.4 Y) are analytic across the
+    // leaf but not polynomials, with a branch point (the turning point of
+    // the isocontour at y = -0.75) at x = -0.1 for W = 1/4, just outside
+    // the leaf, which the six transverse nodes resolve to ~1e-4
+    c[0][2] = 0.2;
+    leaves.clear();
+    patch_2d::decompose(c, 0.0, 1.0, 0.0, 1.0, 0, 6, leaves);
+    double en2 = 0.0, eg2 = 0.0, gs2 = 0.0;
+    for (int k = 0; k <= 60; ++k) {
+        const double W = -0.02 + 0.0125 * k;
+        double n = 0.0, g = 0.0;
+        const std::vector<double> xb = points(W, {0.0, 0.5});
+        for (std::size_t i = 0; i + 1 < xb.size(); ++i)
+            for (std::size_t j = 0; j < r.x.size(); ++j) {
+                const double x = xb[i] + (xb[i + 1] - xb[i]) * r.x[j];
+                const double wt = (xb[i + 1] - xb[i]) * r.w[j];
+                const double a = W - (x - 0.5) * (x - 0.5);
+                if (a <= 0.0)
+                    continue;
+                if (a >= 0.5) {
+                    n += wt;
+                    continue;
+                }
+                const double Y =
+                    (std::sqrt(0.09 + 0.8 * a) - 0.3) / 0.4;
+                n += wt * Y;
+                g += wt / (0.3 + 0.4 * Y);
+            }
+        double ln = 0.0, lg = 0.0, lr = 0.0;
+        for (const patch_2d::Leaf& l : leaves) {
+            double a1, a2, a3;
+            patch_2d::leaf_integrals(c, l, W, false, a1, a2, a3);
+            ln += a1;
+            lg += a2;
+        }
+        en2 = std::max(en2, std::abs(ln - n));
+        eg2 = std::max(eg2, std::abs(lg - g));
+        gs2 = std::max(gs2, g);
+    }
+    ASSERT_EQ(leaves.size(), 1u);
+    EXPECT_LT(en2, 1e-4);
+    EXPECT_LT(eg2, 2e-4 * gs2);
+}

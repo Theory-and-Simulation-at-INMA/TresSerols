@@ -40,9 +40,17 @@ regenerate its figures from the library).
    *turning points*, where the band on a face is stationary along the inner
    axis -- Saye's branch points one level down). The turning points are
    traced once per leaf, independently of $W$, so each energy only locates
-   its crossings. Each segment that ends at such a point is integrated after
-   a smoothstep substitution, which absorbs the square-root ($N$, $g$) and
-   logarithmic ($\mathrm{Re}\,G$) behaviour there.
+   its crossings. Each end of a segment at such a point is integrated after
+   the substitution $x = a + h t^2$, which absorbs the square-root ($N$,
+   $g$) and logarithmic ($\mathrm{Re}\,G$) behaviour there and keeps a
+   polynomial integrand exact for six Gauss points up to degree 5; the
+   leaf's own ends, where nothing is singular, keep the plain rule, unless
+   the leaf was certified with a small margin (a critical point just
+   outside it). An energy just outside a leaf's range, where the band comes
+   close to it at the leaf's boundary, is integrated on a transverse grid
+   graded towards that point: the plain rule resolves the nearly singular
+   integrand poorly there, and shrinking the leaves does not help, a near
+   miss being always next to the energy's level set.
 
 4. **Scan and assembly** (`cpp/src/bands.cpp`). Steps 1–3 for every (band,
    cube) pair, parallelized with OpenMP, then the volume, prefactor and

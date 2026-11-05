@@ -214,7 +214,8 @@ BernsteinPatch::BernsteinPatch(const double coeffs[64])
 
 int BernsteinPatch::find_safe_axis(const double lo[3],
                                    const double hi[3],
-                                   double margin_tol) const
+                                   double margin_tol,
+                                   double* relative_margin) const
 {
     const auto sub = bernstein::restrict_to_box<3>(
         bernstein_, {lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]});
@@ -230,6 +231,9 @@ int BernsteinPatch::find_safe_axis(const double lo[3],
             if (margin > best_margin) {
                 best_margin = margin;
                 best_axis = axis;
+                if (relative_margin)
+                    *relative_margin =
+                        margin / std::max(std::abs(dlo), std::abs(dhi));
             }
         }
     }
@@ -243,9 +247,11 @@ void recurse(const double coeffs[64], const BernsteinPatch& patch,
              std::array<double, 3> lo, std::array<double, 3> hi,
              int depth, int max_depth, std::vector<Leaf>& out)
 {
-    int axis = patch.find_safe_axis(lo.data(), hi.data());
+    double margin = 1.0;
+    int axis = patch.find_safe_axis(lo.data(), hi.data(), 0.0, &margin);
     if (axis >= 0) {
         Leaf leaf{lo, hi, axis};
+        leaf.margin = margin;
         compute_transverse_data(coeffs, leaf);
         out.push_back(leaf);
         return;

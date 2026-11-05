@@ -137,7 +137,7 @@ History of the stored tests/reference/<case>.npz:
   to 2e-15 on every case. The stored totals moved by up to 1.5e-5 (CsCl,
   Re G), 1.4e-5 (tetragonal, g), 5.4e-8 (Si, Re G), 9.1e-9 (TiNiSn, Re
   G) and 8.2e-9 (flexural, Re G) of their maxima; sixband is unchanged.
-- cscl, flexural, silicon, tetragonal and tinisn re-baselined when the
+- All six cases re-baselined when the
   uncertified leaves' Re G at energies inside their range became the exact
   principal value of their 24^3 samples spread linearly onto 48 nodes (a
   continuous density) instead of the samples' sum of 1 / (W - w), which
@@ -150,7 +150,7 @@ History of the stored tests/reference/<case>.npz:
   unchanged to rounding; Re G moved by up to 1.2e-2 (TiNiSn), 1.1e-2 (Si),
   3.0e-3 (CsCl), 2.5e-3 (tetragonal) and 9.5e-9 (flexural) of its maximum;
   sixband is unchanged.
-- cscl, flexural, silicon, tetragonal and tinisn re-baselined when the
+- All six cases re-baselined when the
   uncertified leaves' N and g came from the same density as their Re G
   (its exact integral and value) instead of the samples' count below W and
   in a window of their typical spacing (about one sample: on the linear
@@ -163,7 +163,7 @@ History of the stored tests/reference/<case>.npz:
   as before. g moved by up to 2.3e-3 (CsCl), 1.6e-3 (tetragonal), 9.2e-4
   (TiNiSn) and 3.1e-4 (Si), Re G by up to 6.8e-5 and N by up to 3.4e-8 of
   their maxima; flexural moved by 3.3e-9 (Re G), sixband is unchanged.
-- cscl, flexural, silicon, tetragonal and tinisn re-baselined when the
+- All six cases re-baselined when the
   uncertified leaves' 24^3 samples moved to the centres of equal cells
   (the midpoint rule) from a lattice that included the leaf's faces with
   the same weight as its interior. On the linear band of the test the
@@ -176,6 +176,21 @@ History of the stored tests/reference/<case>.npz:
   4.7e-7 to 4.4e-9 (flexural, Re G) of the maxima. The totals moved by up
   to 1.7e-6 (N), 1.0e-3 (g) and 1.5e-3 (Re G) of their maxima; sixband is
   unchanged.
+- All six cases re-baselined when the
+  certified leaves' transverse segments took the endpoint substitution
+  only at the ends that need it (x = a + h t^2 at breakpoints inside the
+  leaf, and at the leaf's own ends only when its certification margin is
+  small; before, the smoothstep at both ends of every segment) and the
+  energies just outside a leaf's range took a transverse grid graded
+  towards the band's closest point. Checked against max_depth = 7: every
+  case moved nearer, the largest deviation falling from 1.8e-6 to 6.9e-8
+  (CsCl, N), 5.6e-4 to 1.2e-4 and 2.7e-4 to 4.2e-5 (tetragonal, g and Re
+  G), 1.3e-4 to 5.1e-6 (Si, Re G), 4.5e-4 to 6.5e-5 (TiNiSn, Re G) and
+  2.3e-5 to 4.4e-9 (flexural, Re G) and 3.9e-3 to rounding (sixband,
+  Re G) of the maxima; against algoim's quadrature on 60 Si cubes
+  (tests/test_algoim_reference.py) N moved from 2.0e-4 to 4.1e-5 of a
+  cube's volume. The totals moved by up to 2.6e-6 (N), 5.6e-4 (g) and
+  3.9e-3 (Re G) of their maxima.
 
     python tests/reference/generate.py [repository root] [case ...]
 

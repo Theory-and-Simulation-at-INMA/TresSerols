@@ -718,6 +718,107 @@ TEST(Quadrature, FallbackIsSmooth)
     }
 }
 
+TEST(Quadrature, CertifiedLeafAgainstClosedForms)
+{
+    // E = (x - 1/2)^2 + 0.3 y + 0.1 z is certified along y, where the
+    // crossing a = (W - u^2) / 0.3 - z / 3 (u = x - 1/2) is a polynomial of
+    // the transverse coordinates: N and g are integrated exactly (the
+    // endpoint substitution only at the face crossings, of degree 2, keeps
+    // a quartic exact under six Gauss points). Re G against its closed
+    // form: along y, ln|t / (t - 0.3)| / 0.3 with t = a - 0.1 z, a = W -
+    // u^2; over z, (F(v) - F(v - 0.1)) / 0.1 with F(v) = v ln|v| - v; over x
+    // a graded Gauss rule towards the x where F' is singular.
+    std::array<double, 64> c{};
+    c[0] = 0.25;  // (x - 1/2)^2 = x^2 - x + 1/4
+    c[16] = -1.0; // x
+    c[32] = 1.0;  // x^2
+    c[4] = 0.3;   // y
+    c[1] = 0.1;   // z
+    const std::vector<Leaf> leaves =
+        build_leaf_decomposition(c.data(), 0);
+    ASSERT_EQ(leaves.size(), 1u);
+    ASSERT_EQ(leaves[0].axis, 1);
+    std::vector<double> e;
+    for (int k = 0; k <= 26; ++k)
+        e.push_back(-0.02 + 0.026 * k);
+    e.push_back(0.25);
+    e.push_back(0.3);
+    e.push_back(0.4);
+    const std::size_t n_e = e.size();
+    const line::GaussRule01& r = line::gauss_rule01(4);
+    auto exact = [&](double W, double& n, double& g) {
+        std::vector<double> xb{0.0, 1.0};
+        for (double k : {0.0, 1.0 / 3.0, 1.0, 4.0 / 3.0}) {
+            const double u2 = W - 0.3 * k;
+            if (u2 > 0.0 && u2 < 0.25)
+                for (double sg : {-1.0, 1.0})
+                    xb.push_back(0.5 + sg * std::sqrt(u2));
+        }
+        std::sort(xb.begin(), xb.end());
+        n = g = 0.0;
+        for (std::size_t i = 0; i + 1 < xb.size(); ++i)
+            for (std::size_t j = 0; j < r.x.size(); ++j) {
+                const double x = xb[i] + (xb[i + 1] - xb[i]) * r.x[j];
+                const double wt = (xb[i + 1] - xb[i]) * r.w[j];
+                const double A = (W - (x - 0.5) * (x - 0.5)) / 0.3;
+                const double z1 = std::clamp(3.0 * (A - 1.0), 0.0, 1.0);
+                const double z2 = std::clamp(3.0 * A, 0.0, 1.0);
+                n += wt *
+                     (z1 + A * (z2 - z1) - (z2 * z2 - z1 * z1) / 6.0);
+                g += wt * (z2 - z1) / 0.3;
+            }
+    };
+    auto F = [](double v) {
+        return v == 0.0 ? 0.0 : v * std::log(std::abs(v)) - v;
+    };
+    auto exact_re_g = [&](double W) {
+        std::vector<double> xb{0.0, 1.0};
+        for (double k : {0.0, 0.1, 0.3, 0.4}) {
+            const double u2 = W - k;
+            if (u2 > 0.0 && u2 < 0.25)
+                for (double sg : {-1.0, 1.0})
+                    xb.push_back(0.5 + sg * std::sqrt(u2));
+        }
+        std::sort(xb.begin(), xb.end());
+        double sum = 0.0;
+        for (std::size_t i = 0; i + 1 < xb.size(); ++i) {
+            const double p = xb[i], q = xb[i + 1], d = 0.5 * (q - p);
+            for (int k = 1; k <= 45; ++k)
+                for (int side = 0; side < 2; ++side) {
+                    const double s0 = d * std::ldexp(1.0, -k),
+                                 s1 = d * std::ldexp(1.0, 1 - k);
+                    for (std::size_t j = 0; j < r.x.size(); ++j) {
+                        const double x =
+                            side ? q - s0 - (s1 - s0) * r.x[j]
+                                 : p + s0 + (s1 - s0) * r.x[j];
+                        const double a = W - (x - 0.5) * (x - 0.5);
+                        sum += (s1 - s0) * r.w[j] *
+                               ((F(a) - F(a - 0.1)) -
+                                (F(a - 0.3) - F(a - 0.4))) /
+                               0.03;
+                    }
+                }
+        }
+        return sum;
+    };
+    std::vector<double> vol(n_e), reg(n_e), dos(n_e);
+    cube_scan(c.data(), leaves, e, vol, reg, dos);
+    double g_scale = 0.0, r_scale = 0.0;
+    for (std::size_t w = 0; w < n_e; ++w) {
+        g_scale = std::max(g_scale, dos[w]);
+        r_scale = std::max(r_scale, std::abs(reg[w]));
+    }
+    for (std::size_t w = 0; w < n_e; ++w) {
+        double n, g;
+        exact(e[w], n, g);
+        EXPECT_NEAR(vol[w], n, 1e-13) << "N, W " << e[w];
+        EXPECT_NEAR(dos[w], g, 1e-12 * g_scale) << "g, W " << e[w];
+        // (the lines' transverse rule next to logarithms: ~1e-3)
+        EXPECT_NEAR(reg[w], exact_re_g(e[w]), 2e-3 * r_scale)
+            << "Re G, W " << e[w];
+    }
+}
+
 TEST(Quadrature, PointsReproduceTheCornerWeights)
 {
     // weighted by the corner functions, the quadrature points of delta are

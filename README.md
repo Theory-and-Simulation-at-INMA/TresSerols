@@ -197,11 +197,14 @@ Mathematics of TresSerols*, LuaLaTeX; see `math/README.md` to build it).
    outer one where those crossings meet the leaf's inner edges and where the
    crossing curves turn back (the *turning points*, where $`\widetilde W`$
    is stationary along the inner axis: Saye's branch points one level down,
-   traced once per leaf independently of $`W`$). Segments ending at such
-   points are integrated after a smoothstep substitution that absorbs the
-   square-root ($`N`$, $`g`$) and logarithmic ($`\mathrm{Re}\,G`$)
-   behaviour there. So no $`W`$-dependent feature moves underneath a fixed
-   grid (see "Known limitations" for what is still approximate).
+   traced once per leaf independently of $`W`$). Each end of a segment at
+   such a point is integrated after the substitution $`x = a + h t^2`$,
+   which absorbs the square-root ($`N`$, $`g`$) and logarithmic
+   ($`\mathrm{Re}\,G`$) behaviour there, while the leaf's own ends keep
+   the plain rule. Energies just outside a leaf's range, where the band
+   comes close to them at the leaf's boundary, take a transverse grid graded
+   towards that point. So no $`W`$-dependent feature moves underneath a
+   fixed grid (see "Known limitations" for what is still approximate).
 4. **Scan and assembly** (`cpp/src/bands.cpp`, `band_dos` / `band_greens`):
    steps 1–3 for every (band, cube) pair, parallelized over OpenMP threads,
    then the volume, prefactor and degeneracy scaling, with no numerical

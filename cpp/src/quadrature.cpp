@@ -203,8 +203,8 @@ int breakpoints_from_cubics(const double* const cubics[], int n_cubics,
 // boundary curve crosses in or out through an inner edge -- and at the
 // turning points of that curve inside the box (where wtilde_lo/hi is
 // stationary along the inner axis; line::TurningCurves, traced once per leaf),
-// where it folds back without touching an inner edge. Segments ending at
-// those points get the smoothstep substitution.
+// where it folds back without touching an inner edge. Segment ends at those
+// points get an endpoint substitution (endpoint_rule).
 //
 // What the lines add up to is the sink's business (TotalSink: N, Re G and
 // g; CornerSink: the trilinear corner weights), so the decomposition, the
@@ -638,6 +638,71 @@ line::TurningCurves face_turning(const LocalPatch& P, double t0)
 }
 
 
+// What a transverse breakpoint is, for the endpoint behaviour of the
+// integrands there: an end of the leaf (none), the crossing of a face curve
+// with W or with an inner edge (a kink in N, a jump or kink in g, a
+// logarithm in Re G), or a turning point of a face curve (square root in N,
+// inverse square root in g, logarithm in Re G).
+enum BreakpointKind
+{
+    BP_END = 0,
+    BP_EDGE = 1,
+    BP_TURNING = 2
+};
+
+// Whether a segment's end of that kind gets the endpoint substitution
+// (line::endpoint_rule): every breakpoint inside the leaf (a crossing's
+// logarithm in Re G, a turning point's square roots in N and g) and the
+// leaf's own ends of a tightly certified leaf; not other ends, where
+// nothing is singular. A higher power than t^2 integrates a logarithm
+// better but samples the segment's far end worse: on Si, t^3 at the
+// crossings made N and g worse against algoim and Re G no better. The same
+// on both paths: they share the nodes, so g is the same on both.
+inline bool singular_end(int kind, bool tight)
+{
+    return kind != BP_END || tight;
+}
+
+// A certification margin below which a leaf's own edges get the endpoint
+// substitution too (a critical point just outside; see Leaf::margin).
+constexpr double TIGHT_MARGIN = 0.1;
+
+// Sorted, deduplicated (x, kind) breakpoints of [lo, hi], the ends included;
+// of coinciding ones the most singular kind is kept.
+void finish_kinded_breakpoints(std::vector<std::pair<double, int>>& bp,
+                               double lo, double hi)
+{
+    std::sort(bp.begin(), bp.end());
+    std::vector<std::pair<double, int>> out;
+    const double tol = 1e-12 * (1.0 + std::abs(hi - lo));
+    for (const auto& p : bp) {
+        if (p.first < lo - tol || p.first > hi + tol)
+            continue;
+        if (!out.empty() && p.first - out.back().first <= tol)
+            out.back().second = std::max(out.back().second, p.second);
+        else
+            out.push_back(p);
+    }
+    out.front().first = lo;
+    out.back().first = hi;
+    out.front().second = std::max(out.front().second, int(BP_END));
+    out.back().second = std::max(out.back().second, int(BP_END));
+    bp = std::move(out);
+}
+
+// Near misses: an energy outside a certified leaf's range by less than
+// NEAR_MISS of its width. The lines' transverse integrand is smooth there
+// but nearly singular where the band comes close to W, at the leaf's
+// boundary, and the plain 6 x 6 rule resolves it poorly (on E = (x -
+// 1/2)^2 + 0.3 y + 0.1 z cut into 4^3 cubes, errors of 3e-4 of a cube's
+// Re G at a gap of 1 % of its range; and they do not fall as the leaves
+// shrink, a near miss being always next to the energy's level set). They
+// take NEAR_MISS_LEVELS levels of a transverse quadtree towards that point
+// (the error-bounded far rule of boxes is far more costly there). On Si
+// they are about one in ten of the in-range (leaf, energy) pairs.
+constexpr double NEAR_MISS = 0.05;
+constexpr int NEAR_MISS_LEVELS = 3;
+
 template<class Sink>
 void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                              int axis, int oa, int ob, double lo_k,
@@ -689,17 +754,65 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
             far.emplace_back(plain_A[k], lo_k, span, far_rule);
         }
 
-    // DOS path: energies outside the band's range on the leaf (rigorous
-    // Bernstein bounds) need no lines: g = 0, N is 0 or the leaf's volume
-    double leaf_lo = 0.0, leaf_hi = -1.0;
-    if (!want_re_g) {
-        const std::vector<double> b =
-            Poly3::from_tricubic(c)
-                .restricted(leaf.lo.data(), leaf.hi.data())
-                .bernstein();
-        const auto [mn, mx] = std::minmax_element(b.begin(), b.end());
-        leaf_lo = *mn;
-        leaf_hi = *mx;
+    // The band's range on the leaf (rigorous Bernstein bounds). Energies
+    // outside it need no lines on the DOS path (g = 0, N is 0 or the
+    // leaf's volume); on the Green's path, those just outside it (near
+    // misses) refine the transverse rule towards where the band comes
+    // closest, near_miss_lines.
+    const std::vector<double> range_b =
+        Poly3::from_tricubic(c)
+            .restricted(leaf.lo.data(), leaf.hi.data())
+            .bernstein();
+    const auto range_mn =
+        std::min_element(range_b.begin(), range_b.end());
+    const auto range_mx =
+        std::max_element(range_b.begin(), range_b.end());
+    const double leaf_lo = *range_mn, leaf_hi = *range_mx;
+    // For the near misses: the band's sampled range on the leaf (5^3
+    // points; the Bernstein bounds can be loose, and an energy inside them
+    // but outside the band's actual range gets no breakpoints either) and
+    // where its extremes are, in the transverse coordinates (cube-local).
+    double sample_lo = 1e300, sample_hi = -1e300;
+    std::array<double, 2> at_lo{}, at_hi{};
+    {
+        double pw[3][5][4];
+        for (int a = 0; a < 3; ++a)
+            for (int i = 0; i < 5; ++i) {
+                const double u =
+                    leaf.lo[a] + (leaf.hi[a] - leaf.lo[a]) * i / 4.0;
+                pw[a][i][0] = 1.0;
+                for (int k = 1; k < 4; ++k)
+                    pw[a][i][k] = pw[a][i][k - 1] * u;
+            }
+        int t[3];
+        for (t[0] = 0; t[0] < 5; ++t[0])
+            for (t[1] = 0; t[1] < 5; ++t[1])
+                for (t[2] = 0; t[2] < 5; ++t[2]) {
+                    double v = 0.0;
+                    for (int p = 0; p < 4; ++p)
+                        for (int q = 0; q < 4; ++q)
+                            for (int r = 0; r < 4; ++r)
+                                v += c[16 * p + 4 * q + r] *
+                                     pw[0][t[0]][p] * pw[1][t[1]][q] *
+                                     pw[2][t[2]][r];
+                    const std::array<double, 2> st{
+                        leaf.lo[inner_global] +
+                            (leaf.hi[inner_global] -
+                             leaf.lo[inner_global]) *
+                                t[inner_global] / 4.0,
+                        leaf.lo[outer_global] +
+                            (leaf.hi[outer_global] -
+                             leaf.lo[outer_global]) *
+                                t[outer_global] / 4.0};
+                    if (v < sample_lo) {
+                        sample_lo = v;
+                        at_lo = st;
+                    }
+                    if (v > sample_hi) {
+                        sample_hi = v;
+                        at_hi = st;
+                    }
+                }
     }
     const double leaf_volume = (leaf.hi[0] - leaf.lo[0]) *
                                (leaf.hi[1] - leaf.lo[1]) *
@@ -719,52 +832,106 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
             sink.skip(w_idx, W > leaf_hi, leaf_volume);
             continue;
         }
+        // (on both paths alike inside the rigorous range, where the band
+        // may still reach W: they share the nodes, so g is the same)
+        if ((W < sample_lo || W > sample_hi) &&
+            std::max(sample_lo - W, W - sample_hi) <
+                NEAR_MISS * (sample_hi - sample_lo)) {
+            // a near miss: the lines on a transverse grid graded towards
+            // the band's closest point (outside the range there are no
+            // breakpoints)
+            const auto [ps, px] = W > sample_hi ? at_hi : at_lo;
+            double s0 = inner_lo, s1 = inner_hi, x0 = outer_lo,
+                   x1 = outer_hi;
+            auto square = [&](double a0, double a1, double b0,
+                              double b1) {
+                double xs[6], ws[6], xx[6], wx[6];
+                gauss_legendre_interval(a0, a1, xs, ws);
+                gauss_legendre_interval(b0, b1, xx, wx);
+                for (int io = 0; io < 6; ++io)
+                    for (int ii = 0; ii < 6; ++ii) {
+                        const double va =
+                            inner_local == 0 ? xs[ii] : xx[io];
+                        const double vb =
+                            inner_local == 0 ? xx[io] : xs[ii];
+                        double A[4];
+                        axis_coeffs(c, axis, oa, ob, va, vb, A);
+                        FarLine f(A, lo_k, span, far_rule);
+                        const double node_w = ws[ii] * wx[io];
+                        if (!sink.far(w_idx, f, node_w, va, vb, W, lo_k,
+                                      span))
+                            sink.line(w_idx, A, node_w, va, vb, W, lo_k,
+                                      hi_k, span);
+                    }
+            };
+            for (int level = 0; level < NEAR_MISS_LEVELS; ++level) {
+                const double sm = 0.5 * (s0 + s1), xm = 0.5 * (x0 + x1);
+                const bool s_low = ps <= sm, x_low = px <= xm;
+                for (int q = 0; q < 4; ++q) {
+                    const bool qs = q & 1, qx = q >> 1;
+                    if (qs == !s_low && qx == !x_low)
+                        continue; // the quadrant refined next
+                    square(qs ? sm : s0, qs ? s1 : sm, qx ? xm : x0,
+                           qx ? x1 : xm);
+                }
+                (s_low ? s1 : s0) = sm;
+                (x_low ? x1 : x0) = xm;
+            }
+            square(s0, s1, x0, x1);
+            continue;
+        }
 
+        // The outer breakpoints and what each is: an end of the leaf (no
+        // singularity), a face curve meeting an inner edge (a kink in N
+        // and g, x ln x in Re G) or a turning point (square root in N,
+        // inverse square root in g, log in Re G).
         double edge_bp[14]; // 2 + 3*4
-        std::vector<double> outer_breakpoints(
-            edge_bp, edge_bp + breakpoints_from_cubics(
-                                   outer_edge_cubics, 4, outer_lo,
-                                   outer_hi, W, edge_bp));
+        const int n_edge = breakpoints_from_cubics(
+            outer_edge_cubics, 4, outer_lo, outer_hi, W, edge_bp);
+        std::vector<std::pair<double, int>> outer_bp;
+        for (int k = 0; k < n_edge; ++k)
+            outer_bp.emplace_back(edge_bp[k], k == 0 || k + 1 == n_edge
+                                                  ? BP_END
+                                                  : BP_EDGE);
         if (!turning.empty()) {
             std::vector<double> tp;
             for (const line::TurningCurves& t : turning)
                 t.breakpoints(W, tp);
             for (double x : tp)
-                outer_breakpoints.push_back(outer_lo +
-                                            x * (outer_hi - outer_lo));
-            line::finish_breakpoints(outer_breakpoints, outer_lo,
-                                     outer_hi);
+                outer_bp.emplace_back(
+                    outer_lo + x * (outer_hi - outer_lo), BP_TURNING);
+            finish_kinded_breakpoints(outer_bp, outer_lo, outer_hi);
         }
-        const int n_obp = static_cast<int>(outer_breakpoints.size());
+        const int n_obp = static_cast<int>(outer_bp.size());
+        const bool tight = leaf.margin < TIGHT_MARGIN;
         TSRLS_COUNT(n_leaf_energies);
 
         // inner breakpoints at every outer node
-        const int n_nodes = 6 * (n_obp - 1);
-        std::vector<double> xo_all(n_nodes), wo_all(n_nodes);
+        std::vector<double> xo_all, wo_all;
+        for (int oseg = 0; oseg + 1 < n_obp; ++oseg) {
+            double x[12], w[12];
+            const int n = line::endpoint_rule(
+                outer_bp[oseg].first, outer_bp[oseg + 1].first,
+                singular_end(outer_bp[oseg].second, tight),
+                singular_end(outer_bp[oseg + 1].second, tight), x, w);
+            xo_all.insert(xo_all.end(), x, x + n);
+            wo_all.insert(wo_all.end(), w, w + n);
+        }
+        const int n_nodes = static_cast<int>(xo_all.size());
         std::vector<std::array<double, 8>> bp_all(n_nodes);
         std::vector<int> n_bp_all(n_nodes);
         bool plain = n_obp == 2;
-        for (int oseg = 0; oseg + 1 < n_obp; ++oseg) {
-            // segment ends carry square-root (N, g) and log (Re G)
-            // endpoints: the smoothstep substitution
-            line::smoothstep6(outer_breakpoints[oseg],
-                              outer_breakpoints[oseg + 1],
-                              &xo_all[6 * oseg], &wo_all[6 * oseg]);
-            for (int io = 0; io < 6; ++io) {
-                const int node = 6 * oseg + io;
-                double wlo_cubic[4], whi_cubic[4];
-                contract_outer_axis(leaf.wtilde_lo_coeffs.data(),
-                                    outer_local, xo_all[node],
-                                    wlo_cubic);
-                contract_outer_axis(leaf.wtilde_hi_coeffs.data(),
-                                    outer_local, xo_all[node],
-                                    whi_cubic);
-                const double* inner_cubics[2] = {wlo_cubic, whi_cubic};
-                n_bp_all[node] = breakpoints_from_cubics(
-                    inner_cubics, 2, inner_lo, inner_hi, W,
-                    bp_all[node].data());
-                plain = plain && n_bp_all[node] == 2;
-            }
+        for (int node = 0; node < n_nodes; ++node) {
+            double wlo_cubic[4], whi_cubic[4];
+            contract_outer_axis(leaf.wtilde_lo_coeffs.data(),
+                                outer_local, xo_all[node], wlo_cubic);
+            contract_outer_axis(leaf.wtilde_hi_coeffs.data(),
+                                outer_local, xo_all[node], whi_cubic);
+            const double* inner_cubics[2] = {wlo_cubic, whi_cubic};
+            n_bp_all[node] = breakpoints_from_cubics(
+                inner_cubics, 2, inner_lo, inner_hi, W,
+                bp_all[node].data());
+            plain = plain && n_bp_all[node] == 2;
         }
         TSRLS_LAP(breakpoints);
 
@@ -790,11 +957,18 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
         for (int node = 0; node < n_nodes; ++node) {
             const double outer_val = xo_all[node];
             const double* breakpoints = bp_all[node].data();
-            for (int seg = 0; seg + 1 < n_bp_all[node]; ++seg) {
-                double xi[6], wi[6];
-                line::smoothstep6(breakpoints[seg],
-                                  breakpoints[seg + 1], xi, wi);
-                for (int ii = 0; ii < 6; ++ii) {
+            const int n_bp = n_bp_all[node];
+            for (int seg = 0; seg + 1 < n_bp; ++seg) {
+                // the inner breakpoints are face crossings: a kink in N,
+                // a jump in g, a log in Re G
+                double xi[12], wi[12];
+                const int n = line::endpoint_rule(
+                    breakpoints[seg], breakpoints[seg + 1],
+                    singular_end(seg == 0 ? BP_END : BP_EDGE, tight),
+                    singular_end(seg + 2 == n_bp ? BP_END : BP_EDGE,
+                                 tight),
+                    xi, wi);
+                for (int ii = 0; ii < n; ++ii) {
                     const double va =
                         (inner_local == 0) ? xi[ii] : outer_val;
                     const double vb =
