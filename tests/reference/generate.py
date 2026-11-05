@@ -137,6 +137,19 @@ History of the stored tests/reference/<case>.npz:
   to 2e-15 on every case. The stored totals moved by up to 1.5e-5 (CsCl,
   Re G), 1.4e-5 (tetragonal, g), 5.4e-8 (Si, Re G), 9.1e-9 (TiNiSn, Re
   G) and 8.2e-9 (flexural, Re G) of their maxima; sixband is unchanged.
+- cscl, flexural, silicon, tetragonal and tinisn re-baselined when the
+  uncertified leaves' Re G at energies inside their range became the exact
+  principal value of their 24^3 samples spread linearly onto 48 nodes (a
+  continuous density) instead of the samples' sum of 1 / (W - w), which
+  spiked wherever W met a sample (on a linear band over a whole cube,
+  against its exact Re G: errors up to 8 times Re G's scale before, within
+  6 % after). Checked against max_depth = 7: the largest deviation of Re G
+  fell from 1.1e-2 to 4.5e-5 (Si), 1.2e-2 to 7.2e-4 (TiNiSn), 3.3e-3 to
+  1.5e-3 (CsCl) and 2.9e-3 to 4.8e-4 (tetragonal) of its maximum, the RMS
+  by 2 to 240 times; flexural moved by 9e-9 at 2 energies. N and g are
+  unchanged to rounding; Re G moved by up to 1.2e-2 (TiNiSn), 1.1e-2 (Si),
+  3.0e-3 (CsCl), 2.5e-3 (tetragonal) and 9.5e-9 (flexural) of its maximum;
+  sixband is unchanged.
 
     python tests/reference/generate.py [repository root] [case ...]
 

@@ -11,7 +11,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
+#include <complex>
 #include <cstdlib>
 #include <vector>
 
@@ -650,6 +652,53 @@ TEST(Quadrature, FarRuleOfBoxes)
     cube_phase_corners(c.data(), 6, e, theta, cube_pv, cube_delta);
     EXPECT_EQ(leaf_pv, cube_pv);
     EXPECT_EQ(leaf_delta, cube_delta);
+}
+
+TEST(Quadrature, FallbackReGHasNoSpikes)
+{
+    // E = 1 + 0.3 x + 0.2 y + 0.1 z + 0.05 x y, range [1, 1.65], has a
+    // certified axis: its exact Re G against the fallback's on the whole
+    // cube (many equal sample values; energies at the extremes and on the
+    // PV's nodes too). The samples' sum of 1 / (W - w) was off by up to 8
+    // times Re G's scale; the PV of their spread density is within 6 %.
+    std::array<double, 64> c{};
+    c[0] = 1.0;
+    c[16] = 0.3;
+    c[4] = 0.2;
+    c[1] = 0.1;
+    c[20] = 0.05;
+    std::vector<double> e;
+    for (int k = 0; k <= 130; ++k)
+        e.push_back(1.0 + 0.005 * k);
+    e.front() = 1.0;
+    e.back() = 1.65;
+    const std::size_t n_e = e.size();
+    std::vector<double> vol(n_e), reg(n_e), dos(n_e);
+    cube_scan(c.data(), build_leaf_decomposition(c.data(), 6), e, vol,
+              reg, dos);
+    const std::vector<Leaf> fallback{Leaf{{0, 0, 0}, {1, 1, 1}, -1}};
+    std::vector<double> fvol(n_e), freg(n_e), fdos(n_e);
+    cube_scan(c.data(), fallback, e, fvol, freg, fdos);
+    double scale = 0.0;
+    for (double r : reg)
+        scale = std::max(scale, std::abs(r));
+    for (std::size_t w = 0; w < n_e; ++w)
+        EXPECT_NEAR(freg[w], reg[w], 0.07 * scale) << "W " << e[w];
+    // the corner and phase versions add up to the same Re G
+    std::vector<double> pv(8 * n_e), delta(8 * n_e);
+    cube_scan_corners(c.data(), fallback, e, pv, delta);
+    const std::vector<std::array<double, 3>> theta{{0.0, 0.0, 0.0}};
+    std::vector<std::complex<double>> ppv(8 * n_e), pdelta(8 * n_e);
+    cube_scan_phase_corners(c.data(), fallback, e, theta, ppv, pdelta);
+    for (std::size_t w = 0; w < n_e; ++w) {
+        double sum = 0.0;
+        for (int cc = 0; cc < 8; ++cc) {
+            sum += pv[cc * n_e + w];
+            EXPECT_NEAR(ppv[cc * n_e + w].real(), pv[cc * n_e + w],
+                        1e-13 * scale);
+        }
+        EXPECT_NEAR(sum, freg[w], 1e-13 * scale);
+    }
 }
 
 TEST(Quadrature, PointsReproduceTheCornerWeights)
