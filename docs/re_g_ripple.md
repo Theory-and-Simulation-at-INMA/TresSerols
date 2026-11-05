@@ -1,4 +1,4 @@
-# Re G on silicon: two sources of ripple
+# Re G on silicon: uncertified leaves and the low-W ripple
 
 *Data: the Phonopy Si set in `examples/si_phonopy_data/`, bands sorted by
 value, $W = \omega^2$ in $(\mathrm{rad/ps})^2$. All numbers are for the
@@ -7,13 +7,12 @@ otherwise.*
 
 ## Summary
 
-Computed band by band, the direct $\operatorname{Re} G(W)$ of silicon shows
-two unrelated kinds of ripple:
+Computed band by band, the direct $\operatorname{Re} G(W)$ of silicon has
+two unrelated sources of error:
 
-1. **Spikes**, one or two $W$ points wide, at $W \approx 4300$–$5800$ and a
-   few other places. They come from the *uncertified leaves* that line the
-   crossing surfaces of the value-sorted bands, whose $\operatorname{Re} G$
-   is a point sum of $1/(W - w)$ (§1). A larger `max_depth` shrinks them.
+1. **The uncertified leaves** that line the crossing surfaces of the
+   value-sorted bands, integrated from dense samples (§1). Their error is
+   small and smooth in $W$, and shrinks with `max_depth`.
 2. **A smooth, regular oscillation at low $W$** ($W \approx 30$–$450$),
    where $\operatorname{Re} G$ should be a smooth trend. It comes from the
    two transverse acoustic (TA) bands, which are exactly degenerate along
@@ -22,47 +21,49 @@ two unrelated kinds of ripple:
    treatment of [change_of_basis.md](change_of_basis.md), which interpolates
    the pair's 2×2 block instead of the bands, removes most of it.
 
-## 1. Spikes: uncertified leaves
+## 1. Uncertified leaves
 
-**Mechanism.** Leaves on which no monotonic axis can be certified go to
-`fallback_contribution` in `cpp/src/quadrature.cpp`. It samples the leaf's
-tricubic on $24^3$ points and computes $\operatorname{Re} G$ as the sum of
-$1/(W - w)$ over the samples, a principal value by point sampling: whenever
-$W$ lands near one sample, that term is of the order of the inverse sample
-spacing with nothing to cancel it, and the result has a spike that moves
-with $W$. $N(W)$ and $g(W)$ there are histogram counts, bounded, which is
-why $\operatorname{Im} G$ is barely affected.
+**Where they are.** Leaves on which no monotonic axis can be certified go
+to the dense-sample fallback in `cpp/src/quadrature.cpp`. With
+value-sorted bands the crossing *surfaces* never certify, so uncertified
+leaves line them down to `max_depth`. Their volume halves with each level
+of depth and falls only as $1/N$ with grid refinement.
 
-With value-sorted bands the crossing *surfaces* never certify, so
-uncertified leaves line them down to `max_depth`. Their volume halves with
-each level of depth and falls only as $1/N$ with grid refinement.
+**How they are integrated.** The fallback samples the leaf's tricubic on
+$24^3$ points and spreads the samples linearly onto 47 equally spaced
+energies inside their range, each carrying a hat of the energies' spacing
+$h$ = (range)/48: a continuous, piecewise-linear density that vanishes at
+the extreme values. $N$, $g$ and $\operatorname{Re} G$ are its exact
+integral, value and principal value (for a hat, a second difference of
+$x \ln\lvert x\rvert$), so they are continuous in $W$ and an exact Hilbert
+pair on every leaf. A point sum of $1/(W - w)$ over the samples, or a
+count of the samples in a window of their typical spacing, would spike
+wherever $W$ meets a sample; bins between neighbouring sample values would
+be as narrow as rounding (a sample lattice puts many samples at nearly
+equal values), and a histogram's jumps would give logarithmic spikes at
+its edges.
 
-**Measurements** (grid shifted by $\delta = 0.037$):
+**Measurements** (grid shifted by $\delta = 0.037$; $N = 12$ unless
+stated; 4 threads):
 
 | | max_depth = 3 | max_depth = 5 |
 |---|---|---|
-| uncertified share of the zone, $N = 8 / 12 / 16$ | 1.6% / 0.82% / 0.49% | 0.030% / 0.017% / 0.011% |
-| $\operatorname{Re} G$ roughness¹, $N = 12$, $W$ 4000–6000 | 8.5e-5 | 1.8e-5 |
-| DOS roughness¹, same | 6.1e-6 | 6.4e-6 |
-| runtime, 300 $W$ points, $N = 12$ | 92 s | 197 s |
+| uncertified share of the zone¹, $N = 8 / 12 / 16$ | 1.6% / 0.82% / 0.49% | 0.030% / 0.017% / 0.011% |
+| largest deviation from depth 5², $\operatorname{Re} G$ / $g$ | 3.3e-4 / 2.0e-4 | — |
+| direct $\operatorname{Re} G$ against the Hilbert transform of $g$³, overall / $W$ 4000–6000 | 0.62% / 0.64% | 0.62% / 0.65% |
+| runtime, 300 $W$ points | 52 s | 80 s |
 
-¹ RMS of the second difference along $W$.
+¹ Summed over the six bands. ² Relative to the quantity's maximum, on 300
+$W$ points. ³ Relative $L^2$, on 1200 $W$ points; the difference is the
+Hilbert transform's own discretization and does not change with depth.
 
 - 75–85% of the uncertified volume is in sorted bands 3–4 (the highest
-  acoustic and the lowest optical band), whose crossing lies exactly in the
-  window of the spikes.
-- The direct $\operatorname{Re} G$ and the Hilbert transform of the same
-  run's $g(W)$ ($N = 12$, depth 3) differ by 0.90% (relative $L^2$) overall
-  and 5.0% on $W$ 4000–6000; the difference consists of isolated spikes at
-  the energies of the uncertified leaves.
-
-**Remedies.** The default `max_depth` is 6, at which the uncertified volume
-is negligible; the joint treatments of pairs and of the acoustic block
-remove most of the crossing surfaces from the per-band engine altogether.
-An exact principal-value transform of the leaf's sampled distribution
-(a histogram $\rho_j$ on bins $[a_j, b_j]$ gives
-$\sum_j \rho_j \ln\lvert (W - a_j)/(W - b_j)\rvert$) would remove the
-spikes at no extra cost and is not implemented.
+  acoustic and the lowest optical band), whose crossing lies at
+  $W \approx 4300$–$5800$.
+- The default `max_depth` is 6, at which the uncertified volume is
+  negligible; the joint treatments of pairs and of the acoustic block
+  remove most of the crossing surfaces from the per-band engine
+  altogether.
 
 ## 2. Low-W ripple: the TA degeneracy lines
 
