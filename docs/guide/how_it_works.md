@@ -85,10 +85,11 @@ rather than to rounding.
 **Cubes with no certified axis.** Below `max_depth`, a cube where no axis
 can be certified (only at a true critical point of a band) falls back to a
 dense-sample estimate. It is crude, but by the default depth it covers a
-negligible volume. Its $\operatorname{Re} G$ is the exact principal value
-of the samples spread linearly onto 48 equally spaced energies across
-their range (a continuous, piecewise-linear density), so it does not spike
-where an energy meets a sample. Energies outside such a cube's band range (a rigorous
+negligible volume. The samples are spread linearly onto equally spaced
+energies across their range (a continuous, piecewise-linear density, zero
+at the extreme values), and $N$, $g$ and $\operatorname{Re} G$ are that
+density's exact integral, value and principal value, so they do not jump
+or spike where an energy meets a sample. Energies outside such a cube's band range (a rigorous
 Bernstein bound) do not need it: there $g = 0$, $N$ is 0 or the cube's
 volume, and $\operatorname{Re} G$ is the integral of a smooth function,
 done by a tensor Gauss rule whose size follows from an error bound (below

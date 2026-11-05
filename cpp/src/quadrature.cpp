@@ -868,28 +868,38 @@ std::vector<double> fallback_samples(const double c[64],
     return Wvals;
 }
 
-// The fallback's Re G spreads its samples' masses onto equally spaced
-// nodes c_j = lo + j h over their range (each sample linearly onto its two
-// nearest nodes) and each node's mass over the hat of half-width h around
-// it: a continuous, piecewise-linear density whose principal value is
-// exact and continuous in W. Unlike the samples' sum of 1 / (W - w), it does
-// not spike where W meets a sample (nor, as a histogram would, where W meets
-// a bin's edge); h is no finer than the sampling resolves (a sample lattice
-// puts many samples at nearly equal values). On a linear band over a whole
-// cube it is within 6 % of the exact Re G, against up to 8 times Re G's
-// scale for the sum.
-constexpr int FALLBACK_PV_BINS = 2 * FALLBACK_SAMPLES;
+// The fallback spreads its samples' masses onto equally spaced nodes c_j =
+// lo + (j + 1) h, h = (hi - lo) / FALLBACK_BINS, inside their range [lo,
+// hi] (each sample linearly onto its two nearest nodes, those beyond the end
+// nodes wholly onto them), and each node's mass over the hat of half-width
+// h around it: a continuous, piecewise-linear density that vanishes at lo,
+// hi and beyond. N, g and Re G are its exact integral, value and principal
+// value, all continuous in W (Re G and g a Hilbert pair of the same
+// density). Unlike the samples' count in a window of their typical spacing
+// (about one sample) and their sum of 1 / (W - w), they do not jump or
+// spike where W meets a sample; h is no finer than the sampling resolves (a
+// sample lattice puts many samples at nearly equal values).
+constexpr int FALLBACK_BINS = 2 * FALLBACK_SAMPLES;
+
+// A fallback leaf whose samples are all equal (h = 0) has g a box of this
+// width around their value.
+constexpr double FALLBACK_POINT_WIDTH = 1e-9;
 
 struct FallbackNodes
 {
-    double lo, h; // h = 0: every sample at lo, one node
+    double lo, h; // h = 0: every sample at lo, one node there
     int n;
 
-    FallbackNodes(double lo_, double hi_) : lo(lo_)
+    FallbackNodes(double lo_, double hi_)
+        : lo(lo_),
+          h(hi_ > lo_ ? (hi_ - lo_) / FALLBACK_BINS : 0.0),
+          n(hi_ > lo_ ? FALLBACK_BINS - 1 : 1)
     {
-        const int n_bins = hi_ > lo_ ? FALLBACK_PV_BINS : 0;
-        h = n_bins ? (hi_ - lo_) / n_bins : 0.0;
-        n = n_bins + 1;
+    }
+
+    double node(int j) const
+    {
+        return lo + (j + 1) * h;
     }
 
     // the sample w's nodes j and j + 1, and its share f on j
@@ -900,17 +910,43 @@ struct FallbackNodes
             f = 1.0;
             return;
         }
-        const double x = std::clamp((w - lo) / h, 0.0, double(n - 1));
+        const double x =
+            std::clamp((w - lo) / h - 1.0, 0.0, double(n - 1));
         j = std::min(static_cast<int>(x), n - 2);
         f = 1.0 - (x - j);
     }
 
-    // PV int hat_j(w) / (W - w) dw per unit mass: with t = (W - c_j) / h,
-    // (phi(t + 1) - 2 phi(t) + phi(t - 1)) / h, phi(x) = x ln|x| (log1p
-    // terms away from the hat, where they cancel to ~1 / t)
+    // Per unit mass on node j: the density at W, its integral below W, and
+    // its principal value PV int hat_j(w) / (W - w) dw, with t = (W - c_j) /
+    // h, (phi(t + 1) - 2 phi(t) + phi(t - 1)) / h, phi(x) = x ln|x| (log1p
+    // terms away from the hat, where they cancel to ~1 / t).
+    double density(double W, int j) const
+    {
+        const double d = W - node(j);
+        if (h == 0.0)
+            return std::abs(d) < 0.5 * FALLBACK_POINT_WIDTH
+                       ? 1.0 / FALLBACK_POINT_WIDTH
+                       : 0.0;
+        return std::max(0.0, 1.0 - std::abs(d) / h) / h;
+    }
+
+    double cumulative(double W, int j) const
+    {
+        const double d = W - node(j);
+        if (h == 0.0)
+            return d > 0.0 ? 1.0 : 0.0;
+        const double t = d / h;
+        if (t <= -1.0)
+            return 0.0;
+        if (t >= 1.0)
+            return 1.0;
+        return t <= 0.0 ? 0.5 * (1.0 + t) * (1.0 + t)
+                        : 1.0 - 0.5 * (1.0 - t) * (1.0 - t);
+    }
+
     double kernel(double W, int j) const
     {
-        const double d = W - (lo + j * h);
+        const double d = W - node(j);
         if (h == 0.0)
             return d == 0.0 ? 0.0 : 1.0 / d;
         const double t = d / h;
@@ -925,6 +961,13 @@ struct FallbackNodes
     }
 };
 
+FallbackNodes fallback_nodes(const std::vector<double>& Wvals)
+{
+    const auto [mn, mx] =
+        std::minmax_element(Wvals.begin(), Wvals.end());
+    return FallbackNodes(*mn, *mx);
+}
+
 // (the energies W_query[w] for w in which)
 void fallback_contribution(const double c[64], const Leaf& leaf,
                            const std::vector<double>& W_query,
@@ -938,55 +981,38 @@ void fallback_contribution(const double c[64], const Leaf& leaf,
                            (leaf.hi[1] - leaf.lo[1]) *
                            (leaf.hi[2] - leaf.lo[2]);
     const int total = n_sample * n_sample * n_sample;
-    std::vector<double> Wvals = fallback_samples(c, leaf, n_sample);
-    std::sort(Wvals.begin(), Wvals.end());
-
-    // DOS bandwidth: the sample array's own typical spacing along W, so
-    // the finite difference below is local to this (rare, already-crude)
-    // fallback leaf and does not depend on the global W_query grid at
-    // all -- unlike differentiating a spline fit to N(W) would.
-    const double w_range = Wvals.back() - Wvals.front();
-    const double bw = w_range > 0.0 ? w_range / total : 1e-9;
-
+    const std::vector<double> Wvals =
+        fallback_samples(c, leaf, n_sample);
     const double dv = box_vol / total;
-    const FallbackNodes nodes(Wvals.front(), Wvals.back());
-    std::vector<double> mass(want_re_g ? nodes.n : 0, 0.0);
-    if (want_re_g)
-        for (double wv : Wvals) {
-            int j;
-            double f;
-            nodes.split(wv, j, f);
-            mass[j] += f;
-            if (f < 1.0)
-                mass[j + 1] += 1.0 - f;
-        }
+    const FallbackNodes nodes = fallback_nodes(Wvals);
+    std::vector<double> mass(nodes.n, 0.0);
+    for (double wv : Wvals) {
+        int j;
+        double f;
+        nodes.split(wv, j, f);
+        mass[j] += f;
+        if (f < 1.0)
+            mass[j + 1] += 1.0 - f;
+    }
     for (const std::size_t w : which) {
         const double W = W_query[w];
-        double regf_sum = 0.0;
-        for (int j = 0; j < int(mass.size()); ++j)
-            regf_sum += mass[j] * nodes.kernel(W, j);
-        const auto inside = static_cast<std::size_t>(
-            std::lower_bound(Wvals.begin(), Wvals.end(), W) -
-            Wvals.begin());
-        const auto inside_hi = static_cast<std::size_t>(
-            std::lower_bound(Wvals.begin(), Wvals.end(), W + 0.5 * bw) -
-            Wvals.begin());
-        const auto inside_lo = static_cast<std::size_t>(
-            std::lower_bound(Wvals.begin(), Wvals.end(), W - 0.5 * bw) -
-            Wvals.begin());
-
-        vol[w] += (static_cast<double>(inside) / total) * box_vol;
+        double n_sum = 0.0, g_sum = 0.0, regf_sum = 0.0;
+        for (int j = 0; j < nodes.n; ++j) {
+            n_sum += mass[j] * nodes.cumulative(W, j);
+            g_sum += mass[j] * nodes.density(W, j);
+            if (want_re_g)
+                regf_sum += mass[j] * nodes.kernel(W, j);
+        }
+        vol[w] += n_sum * dv;
+        dos[w] += g_sum * dv;
         regf[w] += regf_sum * dv;
-        dos[w] +=
-            (static_cast<double>(inside_hi - inside_lo) / bw / total) *
-            box_vol;
     }
 }
 
-// The fallback's corner weights: the same sample estimates as
-// fallback_contribution, each sample weighted by the corner functions at
-// its position (whose sum over corners is 1, so the corners add up to the
-// fallback's Re G and g). The energies W_query[w] for w in which.
+// The fallback's corner weights: the same density as fallback_contribution,
+// each sample's mass weighted by the corner functions at its position
+// (whose sum over corners is 1, so the corners add up to the fallback's Re
+// G and g). The energies W_query[w] for w in which.
 void fallback_corners(const double c[64], const Leaf& leaf,
                       const std::vector<double>& W_query,
                       const std::vector<std::size_t>& which,
@@ -997,71 +1023,48 @@ void fallback_corners(const double c[64], const Leaf& leaf,
                            (leaf.hi[2] - leaf.lo[2]);
     const int total = n_sample * n_sample * n_sample;
     std::vector<double> xyz;
-    const std::vector<double> Wraw =
+    const std::vector<double> Wvals =
         fallback_samples(c, leaf, n_sample, &xyz);
-    std::vector<int> order(static_cast<std::size_t>(total));
-    for (int i = 0; i < total; ++i)
-        order[i] = i;
-    std::sort(order.begin(), order.end(),
-              [&](int a, int b) { return Wraw[a] < Wraw[b]; });
-    // sorted values, and prefix sums of each corner function in that order
-    std::vector<double> Wvals(total), prefix(8 * (total + 1), 0.0);
-    const FallbackNodes nodes(Wraw[order.front()], Wraw[order.back()]);
-    // the corner functions' masses on the PV's nodes
-    std::vector<double> mass(sink.want_re_g ? 8 * nodes.n : 0, 0.0);
+    const FallbackNodes nodes = fallback_nodes(Wvals);
+    // the corner functions' masses on the nodes
+    std::vector<double> mass(8 * nodes.n, 0.0);
     for (int s = 0; s < total; ++s) {
-        const int i = order[s];
-        Wvals[s] = Wraw[i];
-        const double* x = &xyz[3 * i];
-        int j = 0;
-        double share = 1.0;
-        if (sink.want_re_g)
-            nodes.split(Wvals[s], j, share);
+        const double* x = &xyz[3 * s];
+        int j;
+        double share;
+        nodes.split(Wvals[s], j, share);
         for (int cc = 0; cc < 8; ++cc) {
             const double f = ((cc >> 2) ? x[0] : 1.0 - x[0]) *
                              (((cc >> 1) & 1) ? x[1] : 1.0 - x[1]) *
                              ((cc & 1) ? x[2] : 1.0 - x[2]);
-            prefix[cc * (total + 1) + s + 1] =
-                prefix[cc * (total + 1) + s] + f;
-            if (sink.want_re_g) {
-                mass[8 * j + cc] += share * f;
-                if (share < 1.0)
-                    mass[8 * (j + 1) + cc] += (1.0 - share) * f;
-            }
+            mass[8 * j + cc] += share * f;
+            if (share < 1.0)
+                mass[8 * (j + 1) + cc] += (1.0 - share) * f;
         }
     }
-    const double w_range = Wvals.back() - Wvals.front();
-    const double bw = w_range > 0.0 ? w_range / total : 1e-9;
     const double dv = box_vol / total;
     const std::size_t n_e = sink.n_e;
     for (const std::size_t w : which) {
         const double W = W_query[w];
-        if (sink.want_re_g) {
-            double sums[8] = {};
-            for (int j = 0; j < nodes.n; ++j) {
-                const double k = nodes.kernel(W, j);
-                for (int cc = 0; cc < 8; ++cc)
-                    sums[cc] += k * mass[8 * j + cc];
+        double pv[8] = {}, delta[8] = {};
+        for (int j = 0; j < nodes.n; ++j) {
+            const double g = nodes.density(W, j);
+            const double k = sink.want_re_g ? nodes.kernel(W, j) : 0.0;
+            for (int cc = 0; cc < 8; ++cc) {
+                delta[cc] += g * mass[8 * j + cc];
+                pv[cc] += k * mass[8 * j + cc];
             }
-            for (int cc = 0; cc < 8; ++cc)
-                sink.pv[cc * n_e + w] += sums[cc] * dv;
         }
-        const auto hi =
-            std::lower_bound(Wvals.begin(), Wvals.end(), W + 0.5 * bw) -
-            Wvals.begin();
-        const auto lo =
-            std::lower_bound(Wvals.begin(), Wvals.end(), W - 0.5 * bw) -
-            Wvals.begin();
-        for (int cc = 0; cc < 8; ++cc)
-            sink.delta[cc * n_e + w] +=
-                (prefix[cc * (total + 1) + hi] -
-                 prefix[cc * (total + 1) + lo]) /
-                bw / total * box_vol;
+        for (int cc = 0; cc < 8; ++cc) {
+            sink.delta[cc * n_e + w] += delta[cc] * dv;
+            if (sink.want_re_g)
+                sink.pv[cc * n_e + w] += pv[cc] * dv;
+        }
     }
 }
 
-// The fallback's quadrature points: the samples within half a bandwidth
-// of W, each with the weight of the fallback's finite-difference g (so
+// The fallback's quadrature points: the samples whose nodes' hats reach W
+// (those within 2 h of it), each with its share of the density at W (so
 // that, weighted by the corner functions, they are fallback_corners).
 void fallback_points(const double c[64], const Leaf& leaf,
                      const std::vector<double>& W_query,
@@ -1075,12 +1078,12 @@ void fallback_points(const double c[64], const Leaf& leaf,
     std::vector<double> xyz;
     const std::vector<double> Wraw =
         fallback_samples(c, leaf, n_sample, &xyz);
-    const auto [mn, mx] = std::minmax_element(Wraw.begin(), Wraw.end());
-    const double w_range = *mx - *mn;
-    const double bw = w_range > 0.0 ? w_range / total : 1e-9;
-    const double weight = box_vol / (bw * total);
-    // the samples sorted by value once: each energy's window [W - bw/2,
-    // W + bw/2) is then a contiguous run
+    const FallbackNodes nodes = fallback_nodes(Wraw);
+    const double dv = box_vol / total;
+    const double reach =
+        nodes.h > 0.0 ? 2.0 * nodes.h : FALLBACK_POINT_WIDTH;
+    // the samples sorted by value once: each energy's samples are then a
+    // contiguous run
     std::vector<int> order(static_cast<std::size_t>(total));
     for (int i = 0; i < total; ++i)
         order[i] = i;
@@ -1091,23 +1094,29 @@ void fallback_points(const double c[64], const Leaf& leaf,
         Wsorted[i] = Wraw[order[i]];
     for (std::size_t w = 0; w < W_query.size(); ++w) {
         const double W = W_query[w];
-        auto it = std::lower_bound(Wsorted.begin(), Wsorted.end(),
-                                   W - 0.5 * bw);
-        for (; it != Wsorted.end() && *it < W + 0.5 * bw; ++it) {
+        auto it =
+            std::lower_bound(Wsorted.begin(), Wsorted.end(), W - reach);
+        for (; it != Wsorted.end() && *it <= W + reach; ++it) {
+            int j;
+            double share;
+            nodes.split(*it, j, share);
+            double weight = share * nodes.density(W, j);
+            if (share < 1.0)
+                weight += (1.0 - share) * nodes.density(W, j + 1);
+            if (weight == 0.0)
+                continue;
             const int s = order[std::size_t(it - Wsorted.begin())];
             emit(w, {xyz[3 * s], xyz[3 * s + 1], xyz[3 * s + 2]},
-                 weight);
+                 weight * dv);
         }
     }
 }
 
 // fallback_corners with the supercell phase: each sample's corner weights
-// times e^{i theta.x} e^{-i theta.b_c}. The samples are visited in order of
-// W and accumulated into each energy's sums at once (per sample only its
-// 8 n_R weights are held, not those of all the samples). Only the energies
+// times e^{i theta.x} e^{-i theta.b_c}, onto the nodes. Only the energies
 // W_query[which[q]].
 void fallback_phase_corners(const double c[64], const Leaf& leaf,
-                            const std::vector<double>& all_W,
+                            const std::vector<double>& W_query,
                             const std::vector<std::size_t>& which,
                             PhaseCornerSink& sink,
                             int n_sample = FALLBACK_SAMPLES)
@@ -1117,49 +1126,22 @@ void fallback_phase_corners(const double c[64], const Leaf& leaf,
                            (leaf.hi[2] - leaf.lo[2]);
     const int total = n_sample * n_sample * n_sample;
     const std::size_t n_r = sink.theta.size(), nf = 8 * n_r;
-    const std::size_t n_q = which.size(), n_e = sink.n_e;
-    std::vector<double> W_query(n_q);
-    for (std::size_t q = 0; q < n_q; ++q)
-        W_query[q] = all_W[which[q]];
+    const std::size_t n_e = sink.n_e;
     std::vector<double> xyz;
-    const std::vector<double> Wraw =
+    const std::vector<double> Wvals =
         fallback_samples(c, leaf, n_sample, &xyz);
-    std::vector<int> order(static_cast<std::size_t>(total));
-    for (int i = 0; i < total; ++i)
-        order[i] = i;
-    std::sort(order.begin(), order.end(),
-              [&](int a, int b) { return Wraw[a] < Wraw[b]; });
-    std::vector<double> Wvals(total);
-    for (int s = 0; s < total; ++s)
-        Wvals[s] = Wraw[order[s]];
-    const double w_range = Wvals.back() - Wvals.front();
-    const double bw = w_range > 0.0 ? w_range / total : 1e-9;
     const double dv = box_vol / total;
-    // each energy's window of samples for the delta part, [lo, hi)
-    std::vector<std::size_t> lo(n_q), hi(n_q);
-    for (std::size_t w = 0; w < n_q; ++w) {
-        hi[w] = std::lower_bound(Wvals.begin(), Wvals.end(),
-                                 W_query[w] + 0.5 * bw) -
-                Wvals.begin();
-        lo[w] = std::lower_bound(Wvals.begin(), Wvals.end(),
-                                 W_query[w] - 0.5 * bw) -
-                Wvals.begin();
-    }
-    // per energy: the PV sums and the delta window's sums (reused by the
-    // thread's next leaves)
-    thread_local std::vector<C> f, mass, pv_sums, delta_sums;
+    const FallbackNodes nodes = fallback_nodes(Wvals);
+    // the samples' f on the nodes (reused by the thread's next leaves)
+    thread_local std::vector<C> f, mass;
     thread_local std::array<std::vector<C>, 3> axis_phase;
     const PhaseTables& t = sink.tables;
-    const FallbackNodes nodes(Wvals.front(), Wvals.back());
     f.resize(nf);
-    // the samples' f on the PV's nodes
-    mass.assign(sink.want_re_g ? nodes.n * nf : 0, C(0.0));
-    pv_sums.assign(sink.want_re_g ? n_q * nf : 0, C(0.0));
-    delta_sums.assign(n_q * nf, C(0.0));
+    mass.assign(nodes.n * nf, C(0.0));
     for (int s = 0; s < total; ++s) {
         // f[r * 8 + c] = phi_c e^{i theta_r.x} e^{-i theta_r.b_c}, the
         // phase as the product of the axes' factors
-        const double* x = &xyz[3 * order[s]];
+        const double* x = &xyz[3 * s];
         for (int a = 0; a < 3; ++a) {
             axis_phase[a].resize(t.values[a].size());
             for (std::size_t k = 0; k < t.values[a].size(); ++k)
@@ -1178,43 +1160,32 @@ void fallback_phase_corners(const double c[64], const Leaf& leaf,
             for (int cc = 0; cc < 8; ++cc)
                 f[r * 8 + cc] = phi[cc] * ph * sink.back[r][cc];
         }
-        if (sink.want_re_g) {
-            int j;
-            double share;
-            nodes.split(Wvals[s], j, share);
-            C* m = &mass[j * nf];
+        int j;
+        double share;
+        nodes.split(Wvals[s], j, share);
+        C* m = &mass[j * nf];
+        for (std::size_t q = 0; q < nf; ++q)
+            m[q] += share * f[q];
+        if (share < 1.0)
             for (std::size_t q = 0; q < nf; ++q)
-                m[q] += share * f[q];
-            if (share < 1.0)
-                for (std::size_t q = 0; q < nf; ++q)
-                    m[nf + q] += (1.0 - share) * f[q];
-        }
-        for (std::size_t w = 0; w < n_q; ++w) {
-            if (std::size_t(s) >= lo[w] && std::size_t(s) < hi[w]) {
-                C* acc = &delta_sums[w * nf];
-                for (std::size_t q = 0; q < nf; ++q)
-                    acc[q] += f[q];
+                m[nf + q] += (1.0 - share) * f[q];
+    }
+    for (const std::size_t w : which) {
+        const double W = W_query[w];
+        for (int j = 0; j < nodes.n; ++j) {
+            const double g = nodes.density(W, j) * dv;
+            const double k =
+                sink.want_re_g ? nodes.kernel(W, j) * dv : 0.0;
+            const C* m = &mass[j * nf];
+            for (std::size_t q = 0; q < nf; ++q) {
+                const std::size_t out = q * n_e + w;
+                if (g != 0.0)
+                    sink.delta[out] += g * m[q];
+                if (sink.want_re_g)
+                    sink.pv[out] += k * m[q];
             }
         }
     }
-    if (sink.want_re_g)
-        for (std::size_t w = 0; w < n_q; ++w) {
-            C* acc = &pv_sums[w * nf];
-            for (int j = 0; j < nodes.n; ++j) {
-                const double k = nodes.kernel(W_query[w], j);
-                const C* m = &mass[j * nf];
-                for (std::size_t q = 0; q < nf; ++q)
-                    acc[q] += k * m[q];
-            }
-        }
-    for (std::size_t w = 0; w < n_q; ++w)
-        for (std::size_t q = 0; q < nf; ++q) {
-            const std::size_t out = q * n_e + which[w];
-            if (sink.want_re_g)
-                sink.pv[out] += pv_sums[w * nf + q] * dv;
-            sink.delta[out] +=
-                delta_sums[w * nf + q] / bw / double(total) * box_vol;
-        }
 }
 
 // --- The far rule of boxes (whole cubes, or fallback leaves) ---
@@ -1404,8 +1375,8 @@ void box_far_phase(const double c[64], const std::array<double, 3>& lo,
     }
 }
 
-// A fallback leaf's energies: in far those outside its range (beyond the
-// reach of the samples' bandwidth), with want_re_g the far rule's size
+// A fallback leaf's energies: in far those outside its range (by a margin
+// beyond the reach of the samples' g), with want_re_g the far rule's size
 // where it is within tolerance (without, -1); in near the others, for the
 // samples. Its range's top in hi.
 void split_fallback_energies(
@@ -1518,8 +1489,8 @@ PatchRange patch_range(const double coeffs[64])
     const auto [mn, mx] = std::minmax_element(b.begin(), b.end());
     constexpr double total =
         double(FALLBACK_SAMPLES) * FALLBACK_SAMPLES * FALLBACK_SAMPLES;
-    // the fallback's bandwidth is its sample range / total, or 1e-9 for a
-    // constant band
+    // (beyond the fallback's g, which vanishes outside its samples' range
+    // but for a constant band: a box 1e-9 wide)
     return {*mn, *mx, std::max((*mx - *mn) / total, 1e-9)};
 }
 

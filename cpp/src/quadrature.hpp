@@ -45,9 +45,10 @@ QuadratureProfile& quadrature_profile();
 constexpr int FALLBACK_SAMPLES = 24;
 
 // A rigorous enclosure of a patch's values on its cube (the range of its
-// Bernstein coefficients), widened by the farthest the fallback's
-// finite-difference g reaches beyond the values it samples (half its
-// bandwidth, at most (hi - lo) / FALLBACK_SAMPLES^3). On the DOS path an
+// Bernstein coefficients), widened by a margin, (hi - lo) /
+// FALLBACK_SAMPLES^3 or 1e-9, beyond any reach of the fallback's g (zero
+// outside the values it samples; for a constant band, a box 1e-9 wide
+// around its value). On the DOS path an
 // energy outside [lo - margin, hi + margin] gets nothing from the cube but
 // N, which is 0 below and the whole cube above, so cubes that no energy
 // reaches can skip the leaf decomposition without changing any result.
@@ -87,8 +88,8 @@ void cube_scan_corners(const double coeffs[64],
 // point x (cube-local coordinates) on the isosurface E = W_w, such that
 //   int_cube f(x) delta(W_w - E(x)) dx = sum weight f(x)
 // for smooth f (on the certified leaves, the roots along the lines of the
-// transverse Gauss rules; on the fallback leaves, the samples within its
-// bandwidth). With the corner functions as f they reproduce the delta part
+// transverse Gauss rules; on the fallback leaves, the samples whose share
+// of its density reaches W). With the corner functions as f they reproduce the delta part
 // of cube_scan_corners.
 using PointCallback = std::function<void(
     std::size_t w, const std::array<double, 3>& x, double weight)>;

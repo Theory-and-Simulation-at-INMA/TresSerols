@@ -654,13 +654,14 @@ TEST(Quadrature, FarRuleOfBoxes)
     EXPECT_EQ(leaf_delta, cube_delta);
 }
 
-TEST(Quadrature, FallbackReGHasNoSpikes)
+TEST(Quadrature, FallbackIsSmooth)
 {
     // E = 1 + 0.3 x + 0.2 y + 0.1 z + 0.05 x y, range [1, 1.65], has a
-    // certified axis: its exact Re G against the fallback's on the whole
-    // cube (many equal sample values; energies at the extremes and on the
-    // PV's nodes too). The samples' sum of 1 / (W - w) was off by up to 8
-    // times Re G's scale; the PV of their spread density is within 6 %.
+    // certified axis: its exact N, g and Re G against the fallback's on the
+    // whole cube (many equal sample values; energies at the extremes and on
+    // the nodes too). The samples' count in a window of their spacing was
+    // off by up to 9 times g's maximum and their sum of 1 / (W - w) by 8
+    // times Re G's; their spread density is within 4 % and 6 %.
     std::array<double, 64> c{};
     c[0] = 1.0;
     c[16] = 0.3;
@@ -679,11 +680,19 @@ TEST(Quadrature, FallbackReGHasNoSpikes)
     const std::vector<Leaf> fallback{Leaf{{0, 0, 0}, {1, 1, 1}, -1}};
     std::vector<double> fvol(n_e), freg(n_e), fdos(n_e);
     cube_scan(c.data(), fallback, e, fvol, freg, fdos);
-    double scale = 0.0;
-    for (double r : reg)
-        scale = std::max(scale, std::abs(r));
-    for (std::size_t w = 0; w < n_e; ++w)
-        EXPECT_NEAR(freg[w], reg[w], 0.07 * scale) << "W " << e[w];
+    double scale = 0.0, g_scale = 0.0, er = 0.0, eg = 0.0, en = 0.0;
+    for (std::size_t w = 0; w < n_e; ++w) {
+        scale = std::max(scale, std::abs(reg[w]));
+        g_scale = std::max(g_scale, dos[w]);
+    }
+    for (std::size_t w = 0; w < n_e; ++w) {
+        er = std::max(er, std::abs(freg[w] - reg[w]) / scale);
+        eg = std::max(eg, std::abs(fdos[w] - dos[w]) / g_scale);
+        en = std::max(en, std::abs(fvol[w] - vol[w]));
+    }
+    EXPECT_LT(er, 0.07);
+    EXPECT_LT(eg, 0.05);
+    EXPECT_LT(en, 0.015); // (of the cube's volume, 1)
     // the corner and phase versions add up to the same Re G
     std::vector<double> pv(8 * n_e), delta(8 * n_e);
     cube_scan_corners(c.data(), fallback, e, pv, delta);
@@ -698,6 +707,13 @@ TEST(Quadrature, FallbackReGHasNoSpikes)
                         1e-13 * scale);
         }
         EXPECT_NEAR(sum, freg[w], 1e-13 * scale);
+        double g = 0.0;
+        for (int cc = 0; cc < 8; ++cc) {
+            g += delta[cc * n_e + w];
+            EXPECT_NEAR(pdelta[cc * n_e + w].real(),
+                        delta[cc * n_e + w], 1e-13 * g_scale);
+        }
+        EXPECT_NEAR(g, fdos[w], 1e-13 * g_scale);
     }
 }
 

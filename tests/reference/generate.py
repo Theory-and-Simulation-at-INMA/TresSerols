@@ -150,6 +150,19 @@ History of the stored tests/reference/<case>.npz:
   unchanged to rounding; Re G moved by up to 1.2e-2 (TiNiSn), 1.1e-2 (Si),
   3.0e-3 (CsCl), 2.5e-3 (tetragonal) and 9.5e-9 (flexural) of its maximum;
   sixband is unchanged.
+- cscl, flexural, silicon, tetragonal and tinisn re-baselined when the
+  uncertified leaves' N and g came from the same density as their Re G
+  (its exact integral and value) instead of the samples' count below W and
+  in a window of their typical spacing (about one sample: on the linear
+  band of the test, g was off by up to 9 times its maximum, now within
+  4 %), and that density's end nodes moved inside the samples' range (zero
+  at the extreme values, so that g does not reach beyond them). Checked
+  against max_depth = 7: the largest deviation of g fell from 3.2e-4 to
+  1.6e-5 (Si), 9.2e-4 to 2.0e-4 (TiNiSn), 2.4e-3 to 1.0e-3 (CsCl) and
+  8.7e-4 to 6.8e-4 (tetragonal) of its maximum; N and Re G stayed as near
+  as before. g moved by up to 2.3e-3 (CsCl), 1.6e-3 (tetragonal), 9.2e-4
+  (TiNiSn) and 3.1e-4 (Si), Re G by up to 6.8e-5 and N by up to 3.4e-8 of
+  their maxima; flexural moved by 3.3e-9 (Re G), sixband is unchanged.
 
     python tests/reference/generate.py [repository root] [case ...]
 
