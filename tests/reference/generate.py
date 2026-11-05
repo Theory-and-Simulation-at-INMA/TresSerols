@@ -163,6 +163,19 @@ History of the stored tests/reference/<case>.npz:
   as before. g moved by up to 2.3e-3 (CsCl), 1.6e-3 (tetragonal), 9.2e-4
   (TiNiSn) and 3.1e-4 (Si), Re G by up to 6.8e-5 and N by up to 3.4e-8 of
   their maxima; flexural moved by 3.3e-9 (Re G), sixband is unchanged.
+- cscl, flexural, silicon, tetragonal and tinisn re-baselined when the
+  uncertified leaves' 24^3 samples moved to the centres of equal cells
+  (the midpoint rule) from a lattice that included the leaf's faces with
+  the same weight as its interior. On the linear band of the test the
+  errors fell from 6.0 % to 0.68 % (Re G), 4.3 % to 0.45 % (g) and 1.2 %
+  to 0.026 % of the volume (N). Checked against max_depth = 7: every case
+  moved nearer, the largest deviation falling from 1.6e-6 to 6.9e-8 (CsCl,
+  N), 1.0e-3 to 1.1e-4 (CsCl, g), 1.5e-3 to 3.2e-4 (CsCl, Re G), 6.8e-4 to
+  1.2e-4 and 4.3e-4 to 4.3e-5 (tetragonal, g and Re G), 4.8e-5 to 5.3e-6
+  (Si, Re G), 2.0e-4 to 3.3e-5 and 7.2e-4 to 6.4e-5 (TiNiSn, g and Re G),
+  4.7e-7 to 4.4e-9 (flexural, Re G) of the maxima. The totals moved by up
+  to 1.7e-6 (N), 1.0e-3 (g) and 1.5e-3 (Re G) of their maxima; sixband is
+  unchanged.
 
     python tests/reference/generate.py [repository root] [case ...]
 

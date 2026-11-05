@@ -29,12 +29,13 @@ value-sorted bands the crossing *surfaces* never certify, so uncertified
 leaves line them down to `max_depth`. Their volume halves with each level
 of depth and falls only as $1/N$ with grid refinement.
 
-**How they are integrated.** The fallback samples the leaf's tricubic on
-$24^3$ points and spreads the samples linearly onto 47 equally spaced
-energies inside their range, each carrying a hat of the energies' spacing
-$h$ = (range)/48: a continuous, piecewise-linear density that vanishes at
-the extreme values. $N$, $g$ and $\operatorname{Re} G$ are its exact
-integral, value and principal value (for a hat, a second difference of
+**How they are integrated.** The fallback samples the leaf's tricubic at
+the centres of $24^3$ equal cells and spreads the samples linearly onto
+47 equally spaced energies inside their range, each carrying a hat of the
+energies' spacing $h$ = (range)/48: a continuous, piecewise-linear
+density that vanishes at the extreme values. $N$, $g$ and
+$\operatorname{Re} G$ are its exact integral, value and principal value
+(for a hat, a second difference of
 $x \ln\lvert x\rvert$), so they are continuous in $W$ and an exact Hilbert
 pair on every leaf. A point sum of $1/(W - w)$ over the samples, or a
 count of the samples in a window of their typical spacing, would spike
@@ -49,9 +50,9 @@ stated; 4 threads):
 | | max_depth = 3 | max_depth = 5 |
 |---|---|---|
 | uncertified share of the zone¹, $N = 8 / 12 / 16$ | 1.6% / 0.82% / 0.49% | 0.030% / 0.017% / 0.011% |
-| largest deviation from depth 5², $\operatorname{Re} G$ / $g$ | 3.3e-4 / 2.0e-4 | — |
-| direct $\operatorname{Re} G$ against the Hilbert transform of $g$³, overall / $W$ 4000–6000 | 0.62% / 0.64% | 0.62% / 0.65% |
-| runtime, 300 $W$ points | 52 s | 80 s |
+| largest deviation from depth 5², $\operatorname{Re} G$ / $g$ | 9.9e-5 / 2.2e-4 | — |
+| direct $\operatorname{Re} G$ against the Hilbert transform of $g$³, overall / $W$ 4000–6000 | 0.62% / 0.65% | 0.62% / 0.65% |
+| runtime, 300 $W$ points | 55 s | 83 s |
 
 ¹ Summed over the six bands. ² Relative to the quantity's maximum, on 300
 $W$ points. ³ Relative $L^2$, on 1200 $W$ points; the difference is the

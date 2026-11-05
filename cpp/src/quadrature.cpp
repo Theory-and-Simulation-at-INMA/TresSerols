@@ -826,8 +826,9 @@ void leaf_contribution(const double c[64], const Leaf& leaf,
                             W_query, sink, want_re_g, far_rule);
 }
 
-// The band at the fallback leaf's n_sample^3 sample points (cube-local
-// coordinates in xyz when given).
+// The band at the fallback leaf's n_sample^3 sample points, the centres of
+// as many equal cells (the midpoint rule: equal weights, unlike a lattice
+// that includes the faces); cube-local coordinates in xyz when given.
 std::vector<double> fallback_samples(const double c[64],
                                      const Leaf& leaf, int n_sample,
                                      std::vector<double>* xyz = nullptr)
@@ -842,13 +843,14 @@ std::vector<double> fallback_samples(const double c[64],
         xyz->resize(3 * static_cast<std::size_t>(total));
     int idx = 0;
     for (int a = 0; a < n_sample; ++a) {
-        const double x = dlo[0] + span[0] * a / (n_sample - 1);
+        const double x = dlo[0] + span[0] * (a + 0.5) / n_sample;
         const double xp[4] = {1.0, x, x * x, x * x * x};
         for (int b = 0; b < n_sample; ++b) {
-            const double y = dlo[1] + span[1] * b / (n_sample - 1);
+            const double y = dlo[1] + span[1] * (b + 0.5) / n_sample;
             const double yp[4] = {1.0, y, y * y, y * y * y};
             for (int cc = 0; cc < n_sample; ++cc) {
-                const double z = dlo[2] + span[2] * cc / (n_sample - 1);
+                const double z =
+                    dlo[2] + span[2] * (cc + 0.5) / n_sample;
                 const double zp[4] = {1.0, z, z * z, z * z * z};
                 double val = 0.0;
                 for (int i = 0; i < 4; ++i)

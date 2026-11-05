@@ -229,7 +229,7 @@ limitations remain, shared by $`N(W)`$ and $`\mathrm{Re}\,G(W)`$:
   rather than to rounding. The 3D sampling of uncertified leaves (step 2
   above) is coarser still, though smooth in $`W`$; the default `max_depth`
   makes their volume negligible, while an explicitly shallow `max_depth`
-  leaves a visible error (on Si at depth 3, a few $`10^{-4}`$ of
+  leaves a visible error (on Si at depth 3, up to $`2 \times 10^{-4}`$ of
   $`\mathrm{Re}\,G`$ and $`g`$; see
   [docs/re_g_ripple.md](docs/re_g_ripple.md)).
 - **Genuine non-smoothness at a true critical point.** Near a 3D band

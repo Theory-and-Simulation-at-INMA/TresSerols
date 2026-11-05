@@ -661,7 +661,8 @@ TEST(Quadrature, FallbackIsSmooth)
     // whole cube (many equal sample values; energies at the extremes and on
     // the nodes too). The samples' count in a window of their spacing was
     // off by up to 9 times g's maximum and their sum of 1 / (W - w) by 8
-    // times Re G's; their spread density is within 4 % and 6 %.
+    // times Re G's; their spread density is within 0.5 % and 0.7 % (N within
+    // 3e-4 of the volume).
     std::array<double, 64> c{};
     c[0] = 1.0;
     c[16] = 0.3;
@@ -690,9 +691,9 @@ TEST(Quadrature, FallbackIsSmooth)
         eg = std::max(eg, std::abs(fdos[w] - dos[w]) / g_scale);
         en = std::max(en, std::abs(fvol[w] - vol[w]));
     }
-    EXPECT_LT(er, 0.07);
-    EXPECT_LT(eg, 0.05);
-    EXPECT_LT(en, 0.015); // (of the cube's volume, 1)
+    EXPECT_LT(er, 0.01);
+    EXPECT_LT(eg, 0.007);
+    EXPECT_LT(en, 5e-4); // (of the cube's volume, 1)
     // the corner and phase versions add up to the same Re G
     std::vector<double> pv(8 * n_e), delta(8 * n_e);
     cube_scan_corners(c.data(), fallback, e, pv, delta);
