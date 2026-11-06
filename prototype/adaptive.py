@@ -98,7 +98,9 @@ def line_integrals(A, W, ya, yb):
         for z in zs:
             if r is not None and abs(z - r) < 1e-9 * span:
                 z = complex(r)  # the crossing, as real
-                logs = np.log(abs((yb - r) / (ya - r)))
+                # (floored at rounding: a crossing on the face to rounding)
+                tiny = 1e-15 * span
+                logs = np.log(max(abs(yb - r), tiny) / max(abs(ya - r), tiny))
             elif abs(z.imag) < 1e-14 * span:
                 logs = np.log(abs((yb - z.real) / (ya - z.real)))
             else:
@@ -166,8 +168,11 @@ class Panel:
         self.f = f
 
     def split(self):
-        if self.t1 - self.t0 < 1e-6:
-            return None  # as fine as it goes: t^k would reach rounding
+        # as fine as it goes: the halves' nearest node to the breakpoint
+        # must stay clear of it beyond rounding (t^k vanishes next to it)
+        t_near = self.t0 + 0.5 * (self.t1 - self.t0) * 0.5 * (XK[0] + 1)
+        if self.L * t_near**self.k < 1e-12 * (abs(self.end) + self.L):
+            return None
         m = 0.5 * (self.t0 + self.t1)
         return (
             Panel(self.end, self.L, self.sign, self.k, self.t0, m, self.f),
@@ -261,6 +266,40 @@ class AdaptiveLeaf(Leaf):
         )
         self.lines = 0
 
+    def stationary_extrema(self, n=64):
+        """Outer positions of the extrema of the faces' stationary values
+        along the inner axis (independent of W): where a turning point
+        can appear, or two crossings merge at a saddle."""
+        if hasattr(self, "_extrema"):
+            return self._extrema
+        out = []
+        os_ = np.linspace(self.o_lo, self.o_hi, n + 1)
+        for f in (0, 1):
+            vals = [self.stationary(f, o) for o in os_]
+            for j in range(1, n):
+                l, m, r = vals[j - 1], vals[j], vals[j + 1]
+                if not len(l) == len(m) == len(r):
+                    continue
+                for k in range(len(m)):
+                    if (m[k][1] - l[k][1]) * (r[k][1] - m[k][1]) <= 0:
+                        a, b = os_[j - 1], os_[j + 1]
+                        sgn = 1.0 if m[k][1] < l[k][1] else -1.0
+                        for _ in range(80):  # golden section
+                            c1 = b - 0.618 * (b - a)
+                            c2 = a + 0.618 * (b - a)
+                            s1, s2 = self.stationary(f, c1), self.stationary(
+                                f, c2
+                            )
+                            if len(s1) != len(m) or len(s2) != len(m):
+                                break
+                            if sgn * s1[k][1] < sgn * s2[k][1]:
+                                b = c2
+                            else:
+                                a = c1
+                        out.append(0.5 * (a + b))
+        self._extrema = out
+        return out
+
     def line_at(self, o, i, W):
         self.lines += 1
         return line_integrals(self.line(o, i), W, self.y_lo, self.y_hi)
@@ -285,6 +324,9 @@ class AdaptiveLeaf(Leaf):
             for iv in (self.i_lo, self.i_hi)
         ]
         bp = dict(breakpoints(edge, self.o_lo, self.o_hi, W, 2))
+        for t in self.stationary_extrema():
+            if self.o_lo < t < self.o_hi:
+                bp.setdefault(t, 0)
         for t in self.turning_points(W):
             bp[t] = 2
         bp = sorted(bp.items())
