@@ -232,9 +232,10 @@ limitations remain, shared by $`N(W)`$ and $`\mathrm{Re}\,G(W)`$:
   removes the ripple a fixed grid produces in *either* direction. What
   remains is smooth but can be sharply curved: a leaf certified with a
   small margin next to a critical point just outside it (e.g. a cube face
-  on a mirror plane, where the band's normal derivative vanishes) gets the
-  same fixed rule as any other, and is accurate to about $`10^{-3}`$
-  rather than to rounding. The 3D sampling of uncertified leaves (step 2
+  on a mirror plane, where the band's normal derivative vanishes) is
+  graded towards its crossings but not towards that critical point, and
+  is accurate to about $`2 \times 10^{-4}`$ rather than to rounding (g on
+  $`E = (y + 0.05)^2 + (x - 1/2)^2 + (z - 1/2)^2/2`$). The 3D sampling of uncertified leaves (step 2
   above) is coarser still, though smooth in $`W`$; the default `max_depth`
   makes their volume negligible, while an explicitly shallow `max_depth`
   leaves a visible error (on Si at depth 3, up to $`2 \times 10^{-4}`$ of

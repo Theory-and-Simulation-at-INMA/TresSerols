@@ -36,11 +36,6 @@ struct Leaf
     int transverse_inner_local_axis = 0;
     std::array<double, 16> wtilde_lo_coeffs{};
     std::array<double, 16> wtilde_hi_coeffs{};
-    // The certification's margin: the smallest |dE/d(axis)| on the leaf over
-    // the largest (Bernstein bounds). A small one means a critical point
-    // just outside the leaf, whose square root its transverse integrands
-    // feel near the leaf's own edges.
-    double margin = 1.0;
 };
 
 // coeffs: 64 power-basis coefficients c_ijk for the tricubic patch on
@@ -58,8 +53,7 @@ public:
     // coordinates in the patch's [0,1]^3), preferring the largest margin;
     // -1 if no axis qualifies.
     int find_safe_axis(const double lo[3], const double hi[3],
-                       double margin_tol = 0.0,
-                       double* relative_margin = nullptr) const;
+                       double margin_tol = 0.0) const;
 
 private:
     std::array<double, 64>

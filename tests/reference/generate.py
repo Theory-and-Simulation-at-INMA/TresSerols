@@ -215,6 +215,12 @@ History of the stored tests/reference/<case>.npz:
   (CsCl), 3.2e-8 to rounding (sixband) and 6.6e-10 to rounding
   (flexural); the totals moved nearer at most energies, by up to 1.5e-7
   (N), 3.2e-6 (g) and 2.3e-5 (Re G) of their maxima.
+- cscl, flexural, silicon, tetragonal and tinisn re-baselined when the
+  own ends of leaves certified with a small margin lost the t^2
+  substitution (no effect on a closed-form leaf with margin 0.048). The
+  checks against max_depth = 7 cannot judge this: the leaves certified at
+  depth 3 are the same at depth 7. The totals moved by up to 1.5e-7 (N),
+  3.0e-6 (g) and 9.6e-6 (Re G) of their maxima; sixband is unchanged.
 
     python tests/reference/generate.py [repository root] [case ...]
 

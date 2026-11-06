@@ -7,9 +7,9 @@ of Si on a Γ-centred 12³ grid, phonopy force constants), 12 energies each,
 and algoim's N and g of each whole cube at q = 24 and q = 40 (their
 difference is algoim's own error: below 6e-8 in N and 3e-4 of the cube's
 largest g). The first 40 cubes are certified at max_depth = 6, the last 20
-have uncertified leaves there. Captured with algoim at commit da1d814 of
-github.com/algoim/algoim by math/scripts/engine/algoim_reference.py on the
-branch fold-aware-leaves (956b78f), which builds the oracle.
+have uncertified leaves there. Captured once with algoim (commit da1d814
+of github.com/algoim/algoim) through a separate C++ oracle that is not
+part of the library; the file is the only record.
 """
 
 import os

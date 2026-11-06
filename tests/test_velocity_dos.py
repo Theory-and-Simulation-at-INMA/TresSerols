@@ -174,9 +174,7 @@ def test_crossing_bands():
     old = trilinear_trace(grid, energies) / exact - 1
     smooth = [0, 3]
     assert np.all(np.abs(new[smooth]) < 1e-3)
-    # (at E = 1.6 by 4.8 times, an interpolation error that falls
-    # irregularly with n: 5.4e-4, 2.0e-4, 5.2e-5, 2.1e-6 at n = 16 to 48)
-    assert np.all(np.abs(new[smooth]) < np.abs(old[smooth]) / 4)
+    assert np.all(np.abs(new[smooth]) < np.abs(old[smooth]) / 5)
     crossing = [1, 2]
     assert np.all(np.abs(new[crossing]) < 0.05)
     assert np.all(new[crossing] < 0)

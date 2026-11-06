@@ -820,29 +820,17 @@ TEST(Quadrature, CertifiedLeafAgainstClosedForms)
     }
 }
 
-TEST(Quadrature, FaceMinimumAgainstClosedForm)
+namespace
 {
-    // E = (x - 1/2)^2 + (z - 1/2)^2 + 0.3 y, certified along y: its minimum
-    // 0 is inside the face y = 0, where the outer lines' turning curve has
-    // an extremum, so the near misses below it come from the turning
-    // curves. Re G against its closed form, (1 / 0.3) ln|(W - r^2) / (W -
-    // r^2 - 0.3)| over x and z, with z analytic: an antiderivative in v of
-    // ln|a - v^2| is v ln|a - v^2| - 2 v + sqrt(a) ln|(v + sqrt(a)) / (v -
-    // sqrt(a))| (a > 0) or v ln(v^2 - a) - 2 v + 2 sqrt(-a) atan(v /
-    // sqrt(-a)) (a < 0).
-    std::array<double, 64> c{};
-    c[0] = 0.5;   // (x - 1/2)^2 + (z - 1/2)^2
-    c[16] = -1.0; // x
-    c[32] = 1.0;  // x^2
-    c[1] = -1.0;  // z
-    c[2] = 1.0;   // z^2
-    c[4] = 0.3;   // y
-    const std::vector<Leaf> leaves =
-        build_leaf_decomposition(c.data(), 6);
-    const std::vector<double> e{-0.05, -0.02, -0.005, -0.001, 0.001,
-                                0.01,  0.1,   0.3,    0.6,    0.79,
-                                0.801, 0.81,  0.84};
-    const std::size_t n_e = e.size();
+
+// Re G of E = sign (x - x0)^2 + (z - 1/2)^2 + 0.3 y on the unit cube,
+// certified along y: (1 / 0.3) ln|(a - v^2) / (a - v^2 - 0.3)| over x and
+// v = z - 1/2, a = W - sign (x - x0)^2, with v analytic (an antiderivative
+// of ln|a - v^2| is v ln|a - v^2| - 2 v + sqrt(a) ln|(v + sqrt(a)) / (v -
+// sqrt(a))| for a > 0, v ln(v^2 - a) - 2 v + 2 sqrt(-a) atan(v / sqrt(-a))
+// for a < 0) and x by Gauss rules graded towards the x where a = 0 or 1/4.
+double face_cube_re_g(double W, double x0, double sign)
+{
     const line::GaussRule01& r = line::gauss_rule01(4);
     auto G = [](double a, double v) {
         if (a < 0.0) {
@@ -856,50 +844,101 @@ TEST(Quadrature, FaceMinimumAgainstClosedForm)
         return v * std::log(std::abs(a - v * v)) - 2.0 * v +
                s * std::log(std::abs((v + s) / (v - s)));
     };
-    auto exact_re_g = [&](double W) {
-        // the x where the z integral is singular: a = 0 or a = 1/4
-        std::vector<double> xb{0.0, 0.5, 1.0};
-        for (double k : {0.0, 0.3})
-            for (double t : {W - k, W - k - 0.25})
-                if (t > 0.0)
-                    for (double sg : {-1.0, 1.0}) {
-                        const double x = 0.5 + sg * std::sqrt(t);
-                        if (x > 0.0 && x < 1.0)
-                            xb.push_back(x);
-                    }
-        std::sort(xb.begin(), xb.end());
-        double sum = 0.0;
-        for (std::size_t i = 0; i + 1 < xb.size(); ++i) {
-            const double p = xb[i], q = xb[i + 1], d = 0.5 * (q - p);
-            for (int k = 1; k <= 45; ++k)
-                for (int side = 0; side < 2; ++side) {
-                    const double s0 = d * std::ldexp(1.0, -k),
-                                 s1 = d * std::ldexp(1.0, 1 - k);
-                    for (std::size_t j = 0; j < r.x.size(); ++j) {
-                        const double x =
-                            side ? q - s0 - (s1 - s0) * r.x[j]
-                                 : p + s0 + (s1 - s0) * r.x[j];
-                        const double a = W - (x - 0.5) * (x - 0.5);
-                        sum += (s1 - s0) * r.w[j] *
-                               ((G(a, 0.5) - G(a, -0.5)) -
-                                (G(a - 0.3, 0.5) - G(a - 0.3, -0.5))) /
-                               0.3;
-                    }
+    std::vector<double> xb{0.0, x0, 1.0};
+    for (double k : {0.0, 0.3})
+        for (double t : {W - k, W - k - 0.25})
+            if (sign * t > 0.0)
+                for (double sg : {-1.0, 1.0}) {
+                    const double x = x0 + sg * std::sqrt(sign * t);
+                    if (x > 0.0 && x < 1.0)
+                        xb.push_back(x);
                 }
-        }
-        return sum;
-    };
+    std::sort(xb.begin(), xb.end());
+    double sum = 0.0;
+    for (std::size_t i = 0; i + 1 < xb.size(); ++i) {
+        const double p = xb[i], q = xb[i + 1], d = 0.5 * (q - p);
+        for (int k = 1; k <= 45; ++k)
+            for (int side = 0; side < 2; ++side) {
+                const double s0 = d * std::ldexp(1.0, -k),
+                             s1 = d * std::ldexp(1.0, 1 - k);
+                for (std::size_t j = 0; j < r.x.size(); ++j) {
+                    const double x = side ? q - s0 - (s1 - s0) * r.x[j]
+                                          : p + s0 + (s1 - s0) * r.x[j];
+                    const double a = W - sign * (x - x0) * (x - x0);
+                    sum += (s1 - s0) * r.w[j] *
+                           ((G(a, 0.5) - G(a, -0.5)) -
+                            (G(a - 0.3, 0.5) - G(a - 0.3, -0.5))) /
+                           0.3;
+                }
+            }
+    }
+    return sum;
+}
+
+} // namespace
+
+TEST(Quadrature, FaceMinimumAgainstClosedForm)
+{
+    // E = (x - 1/2)^2 + (z - 1/2)^2 + 0.3 y: its minimum 0 is inside the
+    // face y = 0, where the outer lines' turning curve has an extremum, so
+    // the near misses below it come from the turning curves
+    std::array<double, 64> c{};
+    c[0] = 0.5;   // (x - 1/2)^2 + (z - 1/2)^2
+    c[16] = -1.0; // x
+    c[32] = 1.0;  // x^2
+    c[1] = -1.0;  // z
+    c[2] = 1.0;   // z^2
+    c[4] = 0.3;   // y
+    const std::vector<Leaf> leaves =
+        build_leaf_decomposition(c.data(), 6);
+    const std::vector<double> e{-0.05, -0.02, -0.005, -0.001, 0.001,
+                                0.01,  0.1,   0.3,    0.6,    0.79,
+                                0.801, 0.81,  0.84};
+    const std::size_t n_e = e.size();
     std::vector<double> vol(n_e), reg(n_e), dos(n_e), ex(n_e);
     cube_scan(c.data(), leaves, e, vol, reg, dos);
     double r_scale = 0.0;
     for (std::size_t w = 0; w < n_e; ++w) {
-        ex[w] = exact_re_g(e[w]);
+        ex[w] = face_cube_re_g(e[w], 0.5, 1.0);
         r_scale = std::max(r_scale, std::abs(ex[w]));
     }
     // (to 7.7e-7, the near misses to 2e-8: graded towards the conjugate
     // pairs, sinh_piece)
     for (std::size_t w = 0; w < n_e; ++w)
         EXPECT_NEAR(reg[w], ex[w], 2e-6 * r_scale)
+            << "Re G, W " << e[w];
+}
+
+TEST(Quadrature, SaddleFaceAgainstClosedForm)
+{
+    // E = (z - 1/2)^2 - (x - 0.6)^2 + 0.3 y: neither transverse axis is
+    // monotonic on the face y = 0, whose turning curve (stationary in x at
+    // 0.6) rises to 1/4 at the z ends; W just above 1/4 misses it just past
+    // them (and W just above 0.55, the leaf's maximum, at its corners)
+    std::array<double, 64> c{};
+    c[0] = -0.11; // (z - 1/2)^2 - (x - 0.6)^2
+    c[16] = 1.2;  // x
+    c[32] = -1.0; // x^2
+    c[1] = -1.0;  // z
+    c[2] = 1.0;   // z^2
+    c[4] = 0.3;   // y
+    const std::vector<Leaf> leaves =
+        build_leaf_decomposition(c.data(), 6);
+    const std::vector<double> e{0.1, 0.24, 0.249, 0.2501, 0.251, 0.26,
+                                0.3, 0.4,  0.54,  0.551,  0.6};
+    const std::size_t n_e = e.size();
+    std::vector<double> vol(n_e), reg(n_e), dos(n_e), ex(n_e);
+    cube_scan(c.data(), leaves, e, vol, reg, dos);
+    double r_scale = 0.0;
+    for (std::size_t w = 0; w < n_e; ++w) {
+        ex[w] = face_cube_re_g(e[w], 0.6, -1.0);
+        r_scale = std::max(r_scale, std::abs(ex[w]));
+    }
+    // (to 1.1e-6; without the turning curve's near misses past its ends,
+    // TurningCurves::near_misses, 3.9e-5 at W = 0.2501 and 3.5e-4 at
+    // 0.551)
+    for (std::size_t w = 0; w < n_e; ++w)
+        EXPECT_NEAR(reg[w], ex[w], 3e-6 * r_scale)
             << "Re G, W " << e[w];
 }
 

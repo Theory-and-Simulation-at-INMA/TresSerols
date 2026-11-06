@@ -755,20 +755,15 @@ line::TurningCurves face_turning(const LocalPatch& P, double t0)
 // inner lines' crossings, whose logarithm t^2 leaves at 6e-4 of the
 // segment's integral (t^3 at 4e-5, t^4 at 5e-6; and graded on a quarter of
 // the segment at 1e-6, see segment_rule); the same at a leaf end with a
-// crossing just outside, and t^2 at the ends of a tightly certified
-// leaf; none at other ends. The same on both paths: they share the nodes,
-// so g is the same on both.
+// crossing just outside; none at other ends. The same on both paths: they
+// share the nodes, so g is the same on both.
 constexpr int INNER_LOG_POWER = 4;
-inline int end_power(int kind, bool tight, bool inner)
+inline int end_power(int kind, bool inner)
 {
     if (kind == BP_END)
-        return tight ? 2 : 0;
+        return 0;
     return inner && kind != BP_TURNING ? INNER_LOG_POWER : 2;
 }
-
-// A certification margin below which a leaf's own edges get the endpoint
-// substitution too (a critical point just outside; see Leaf::margin).
-constexpr double TIGHT_MARGIN = 0.1;
 
 // Sorted, deduplicated breakpoints of [lo, hi], the ends included; of
 // coinciding ones the most singular kind and the nearest singularity are
@@ -814,14 +809,12 @@ void finish_kinded_breakpoints(std::vector<Breakpoint>& bp, double lo,
 // maximum off its closed form graded towards a real point instead (t^4
 // inner, t^2 outer), now 2e-8.
 inline int segment_rule(const Breakpoint& a, const Breakpoint& b,
-                        bool tight, bool inner,
-                        double x[line::MAX_RULE_NODES],
+                        bool inner, double x[line::MAX_RULE_NODES],
                         double w[line::MAX_RULE_NODES])
 {
     return line::endpoint_rule(
-        a.x, b.x, end_power(a.kind, tight, inner),
-        end_power(b.kind, tight, inner), x, w, a.c, b.c,
-        inner ? line::GRADED_SHARE : 1.0, a.d, b.d);
+        a.x, b.x, end_power(a.kind, inner), end_power(b.kind, inner), x,
+        w, a.c, b.c, inner ? line::GRADED_SHARE : 1.0, a.d, b.d);
 }
 
 template<class Sink>
@@ -947,15 +940,14 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
             finish_kinded_breakpoints(outer_bp, outer_lo, outer_hi);
         }
         const int n_obp = static_cast<int>(outer_bp.size());
-        const bool tight = leaf.margin < TIGHT_MARGIN;
         TSRLS_COUNT(n_leaf_energies);
 
         // inner breakpoints at every outer node
         std::vector<double> xo_all, wo_all;
         for (int oseg = 0; oseg + 1 < n_obp; ++oseg) {
             double x[line::MAX_RULE_NODES], w[line::MAX_RULE_NODES];
-            const int n = segment_rule(
-                outer_bp[oseg], outer_bp[oseg + 1], tight, false, x, w);
+            const int n = segment_rule(outer_bp[oseg],
+                                       outer_bp[oseg + 1], false, x, w);
             xo_all.insert(xo_all.end(), x, x + n);
             wo_all.insert(wo_all.end(), w, w + n);
         }
@@ -1010,7 +1002,7 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                     wi[line::MAX_RULE_NODES];
                 const int n =
                     segment_rule(breakpoints[seg], breakpoints[seg + 1],
-                                 tight, true, xi, wi);
+                                 true, xi, wi);
                 for (int ii = 0; ii < n; ++ii) {
                     const double va =
                         (inner_local == 0) ? xi[ii] : outer_val;

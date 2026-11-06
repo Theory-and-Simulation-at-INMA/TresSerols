@@ -46,9 +46,8 @@ regenerate its figures from the library).
    $k = 4$ on the first quarter of an inner segment next to a crossing, where
    $\mathrm{Re}\,G$ has a logarithm (grading the whole segment would sample
    its far end poorly); the leaf's own ends, where nothing is singular, keep
-   the plain rule, unless the leaf was certified with a small margin (a
-   critical point just outside it). A crossing just outside a segment, or
-   a pair of complex ones just off the real axis, makes the integrand
+   the plain rule. A crossing just outside a segment, or a pair of complex
+   ones just off the real axis, makes the integrand
    nearly singular there, and the rule is graded towards it as well: for a
    real crossing as above, with $\tau$ starting above 0; for a pair $c
    \pm i d$, on the first quarter of the segment, by $x = c + d \sinh u$
