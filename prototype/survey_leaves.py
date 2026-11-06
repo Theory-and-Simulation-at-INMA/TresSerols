@@ -49,14 +49,11 @@ if __name__ == "__main__":
         for li in np.unique(out["leaf"][sel]).astype(int):
             s = sel & (out["leaf"] == li)
             lo, hi, axis, _ = leaves[li]
-            size = hi[0] - lo[0]
+            size = max(h - l for l, h in zip(lo, hi))
             depth = int(round(-np.log2(size)))
-            vol = np.prod(np.array(hi) - np.array(lo))
-            eN = np.abs(out["N_lib"][s] - out["N"][s]).max() * vol
-            eg = np.abs(out["g_lib"][s] - out["g"][s]).max() * vol / g_scale
-            er = (
-                np.abs(out["reg_lib"][s] - out["reg"][s]).max() * vol / r_scale
-            )
+            eN = np.abs(out["N_lib"][s] - out["N"][s]).max()
+            eg = np.abs(out["g_lib"][s] - out["g"][s]).max() / g_scale
+            er = np.abs(out["reg_lib"][s] - out["reg"][s]).max() / r_scale
             rows.append((pid, li, depth, margin(c, lo, hi, axis), eN, eg, er))
     a = np.array(rows)
     np.save(os.path.join(work, "leaves.npy"), a)

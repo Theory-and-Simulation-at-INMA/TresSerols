@@ -3,15 +3,18 @@
 //
 // For every certified leaf of each patch it integrates N, g and Re G with
 // exact line integrals along the certified axis (its own polynomial
-// evaluation, root finder and partial fractions, in long double) and an
+// evaluation, root finder and partial fractions, in long double, and in
+// quadruple precision for lines whose roots nearly coincide) and an
 // error-controlled transverse rule: breakpoints only where the integrand
 // is singular (the face cubics' real crossings on the inner lines; the
 // edge crossings, the turning points and the extrema of the faces'
-// stationary values on the outer axis), plain breakpoints at the real
-// parts of nearby complex crossings, and 15-point Gauss-Kronrod panels
-// bisected by QUADPACK's estimate until the leaf is within tolerance. Next
-// to it, the library's cube_scan on that leaf alone. From the library it
-// uses only the leaf decomposition.
+// stationary values on the outer axis), plain breakpoints spaced
+// geometrically towards nearby singular points off the segment (complex
+// crossings, real ones past an end), and panels of two 15-point
+// Gauss-Kronrod rules, whose difference from one rule on the whole panel
+// is the error estimate, bisected until the leaf is within tolerance.
+// Next to it, the library's cube_scan on that leaf alone. From the library
+// it uses only the leaf decomposition.
 //
 //   tres_serols_oracle input output [tolerance] [max panels]
 //
@@ -50,8 +53,7 @@ using ld = long double;
 using cld = std::complex<long double>;
 using Cubic = std::array<ld, 4>; // ascending
 
-// 15-point Gauss-Kronrod on [-1, 1] and its embedded 7-point Gauss
-// rule (QUADPACK's qk15)
+// 15-point Gauss-Kronrod on [-1, 1] (QUADPACK's qk15)
 constexpr int NK = 15;
 constexpr ld XK[NK] = {-0.991455371120812639206854697526329L,
                        -0.949107912342758524526189684047851L,
@@ -83,14 +85,6 @@ constexpr ld WK[NK] = {0.022935322010529224963732008058970L,
                        0.104790010322250183839876322541518L,
                        0.063092092629978553290700663189204L,
                        0.022935322010529224963732008058970L};
-constexpr ld WG[NK] = {0.0L, 0.129484966168869693270611432679082L,
-                       0.0L, 0.279705391489276667901467771423780L,
-                       0.0L, 0.381830050505118944950369775488975L,
-                       0.0L, 0.417959183673469387755102040816327L,
-                       0.0L, 0.381830050505118944950369775488975L,
-                       0.0L, 0.279705391489276667901467771423780L,
-                       0.0L, 0.129484966168869693270611432679082L,
-                       0.0L};
 
 constexpr ld REACH = 0.25L; // complex crossings this close mark a panel
 
@@ -395,42 +389,37 @@ struct Panel
     std::array<ld, 3> err;
 };
 
+// The 15-point Kronrod rule on [t0, t1] after x = end + sign L t^k.
+template<class F>
+Q kronrod(ld end, ld L, ld sign, int k, ld t0, ld t1, const F& f)
+{
+    Q kq;
+    for (int i = 0; i < NK; ++i) {
+        const ld t = t0 + (t1 - t0) * (XK[i] + 1) / 2;
+        const ld x = end + sign * L * std::pow(t, ld(k));
+        const ld jac = (t1 - t0) / 2 * L * k * std::pow(t, ld(k - 1));
+        kq += (WK[i] * jac) * f(x);
+    }
+    return kq;
+}
+
+// A panel's value is the Kronrod rule on its two halves, its error the
+// difference from the rule on the whole: a peak near the panel (a
+// singular point just past its end) that the rule and its embedded Gauss
+// rule both miss, sampling only its tail, shows up against the halves,
+// which resolve it better (QUADPACK's |K15 - G7| was fooled that way, by
+// 4e-3 on a leaf next to a mirror face).
 template<class F>
 Panel make_panel(ld end, ld L, ld sign, int k, ld t0, ld t1, const F& f)
 {
     Panel p{end, L, sign, k, t0, t1, {}, {}};
-    Q vals[NK];
-    ld jac[NK];
-    Q kq, gq;
-    ld width = 0;
-    for (int i = 0; i < NK; ++i) {
-        const ld t = t0 + (t1 - t0) * (XK[i] + 1) / 2;
-        const ld x = end + sign * L * std::pow(t, ld(k));
-        jac[i] = (t1 - t0) / 2 * L * k * std::pow(t, ld(k - 1));
-        vals[i] = f(x);
-        kq += (WK[i] * jac[i]) * vals[i];
-        gq += (WG[i] * jac[i]) * vals[i];
-        width += WK[i] * jac[i];
-    }
-    p.value = kq;
-    // QUADPACK's estimate: |K - G| scaled by the integrand's spread
-    const ld kv[3] = {kq.n, kq.g, kq.r}, gv[3] = {gq.n, gq.g, gq.r};
-    for (int c = 0; c < 3; ++c) {
-        const ld mean = kv[c] / width;
-        ld resasc = 0;
-        for (int i = 0; i < NK; ++i) {
-            const ld v = c == 0   ? vals[i].n
-                         : c == 1 ? vals[i].g
-                                  : vals[i].r;
-            resasc += WK[i] * jac[i] * std::abs(v - mean);
-        }
-        const ld diff = std::abs(kv[c] - gv[c]);
-        p.err[c] =
-            resasc > 0
-                ? resasc * std::min<ld>(
-                               1, std::pow(200 * diff / resasc, 1.5L))
-                : diff;
-    }
+    const ld m = (t0 + t1) / 2;
+    const Q whole = kronrod(end, L, sign, k, t0, t1, f);
+    p.value = kronrod(end, L, sign, k, t0, m, f);
+    p.value += kronrod(end, L, sign, k, m, t1, f);
+    p.err = {std::abs(p.value.n - whole.n),
+             std::abs(p.value.g - whole.g),
+             std::abs(p.value.r - whole.r)};
     return p;
 }
 
@@ -521,12 +510,26 @@ std::vector<std::pair<ld, int>> breakpoints(
         q[0] -= W;
         for (const cld& z : roots(q)) {
             const ld x = z.real();
-            if (!(x > lo && x < hi))
-                continue;
-            if (std::abs(z.imag()) < 1e-12L * (hi - lo))
+            if (x > lo && x < hi &&
+                std::abs(z.imag()) < 1e-12L * (hi - lo)) {
                 bp[x] = std::max(bp[x], k_real);
-            else if (std::abs(z.imag()) < reach)
-                bp.emplace(x, 0);
+                continue;
+            }
+            // a singular point off the segment (complex, or real past an
+            // end) at distance d from its nearest point x0: plain
+            // breakpoints at x0 +- d 2^k, so that the panels shrink
+            // towards it down to its own scale (where the error estimate
+            // sees it; from much larger panels both rules can miss it)
+            const ld x0 = std::clamp(x, lo, hi),
+                     d = std::abs(z - cld(x0));
+            if (!(d < reach) || d <= 1e-12L * (hi - lo))
+                continue;
+            if (x0 > lo && x0 < hi)
+                bp.emplace(x0, 0);
+            for (ld step = d; step < hi - lo; step *= 2)
+                for (ld y : {x0 - step, x0 + step})
+                    if (y > lo && y < hi)
+                        bp.emplace(y, 0);
         }
     }
     std::vector<std::pair<ld, int>> out;
