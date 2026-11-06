@@ -382,9 +382,11 @@ std::vector<Panel> segment_panels(ld a, ld b, int ka, int kb,
     return {make_panel(a, b - a, 1, 1, 0, 1, f)};
 }
 
-// Bisect the panels with the largest normalized errors until their sum is
-// within tol; a panel whose nearest node would come within rounding of its
-// end is final.
+// Bisect the panels with the largest normalized errors until the sum of
+// the refinable ones is within tol. A panel whose nearest node would come
+// within rounding of its end (t^k vanishing next to it) is final: its
+// error is accepted, and does not hold up the others. Returns the
+// integral and the total estimate, the final panels' included.
 template<class F>
 std::pair<Q, ld> adapt(std::vector<Panel> panels, const ld scale[3],
                        ld tol, int max_panels, const F& f)
@@ -397,7 +399,7 @@ std::pair<Q, ld> adapt(std::vector<Panel> panels, const ld scale[3],
     std::priority_queue<Item> heap;
     std::vector<Panel> all = std::move(panels);
     std::vector<bool> live(all.size(), true);
-    ld total = 0;
+    ld total = 0, accepted = 0;
     for (std::size_t i = 0; i < all.size(); ++i) {
         heap.push({norm(all[i]), i});
         total += norm(all[i]);
@@ -410,8 +412,11 @@ std::pair<Q, ld> adapt(std::vector<Panel> panels, const ld scale[3],
         const ld half = (p.t1 - p.t0) / 2;
         const ld t_near = p.t0 + half * (XK[0] + 1) / 2;
         if (p.L * std::pow(t_near, ld(p.k)) <
-            1e-12L * (std::abs(p.end) + p.L))
-            continue; // final: stays live, no longer refined
+            1e-15L * (std::abs(p.end) + p.L)) {
+            total -= e;
+            accepted += e;
+            continue;
+        }
         live[i] = false;
         total -= e;
         const ld m = p.t0 + half;
@@ -429,7 +434,7 @@ std::pair<Q, ld> adapt(std::vector<Panel> panels, const ld scale[3],
     for (std::size_t i = 0; i < all.size(); ++i)
         if (live[i])
             sum += ld(1) * all[i].value;
-    return {sum, total};
+    return {sum, total + accepted};
 }
 
 // The ends (kind 0), real crossings of W (kind k_real) and real parts of

@@ -586,8 +586,9 @@ build/cpp/cpp/tests/tres_serols_oracle input output [tolerance] [max panels]
 The input holds the number of patches, then for each its id, leaf depth and
 number of energies, its 64 coefficients and its energies; the comment at
 the top of `cpp/tests/transverse_oracle.cpp` gives the output's columns. It
-is slow (up to millions of lines per energy where the integrand is nearly
-singular) and meant for analysis only.
+takes some $`10^4`$ to $`10^5`$ lines per leaf and energy (at tolerance
+$`10^{-6}`$, Re G within $`10^{-9}`$ of its maximum on the closed-form
+cubes) and is meant for analysis only.
 
 ## References
 
