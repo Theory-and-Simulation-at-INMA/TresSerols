@@ -221,6 +221,14 @@ History of the stored tests/reference/<case>.npz:
   checks against max_depth = 7 cannot judge this: the leaves certified at
   depth 3 are the same at depth 7. The totals moved by up to 1.5e-7 (N),
   3.0e-6 (g) and 9.6e-6 (Re G) of their maxima; sixband is unchanged.
+- All six cases re-baselined for a CORRECTION: a line's crossing is
+  decided by the sign change of E - W between its ends (once, the leaf
+  being certified monotonic), not by the imaginary parts of the roots: a
+  real crossing next to a second real root just outside the leaf comes
+  out as a pair ~1e-8 off the axis, and |Im| < 1e-9 lost it (on an Si
+  cube, against the oracle tres_serols_oracle, N 1.75e-3 and g 1 % low).
+  The totals moved by up to 1.2e-7 (N) and 2.1e-4 (g, tetragonal; TiNiSn
+  6.8e-6, Si 7.3e-7) of their maxima; Re G is unchanged.
 
     python tests/reference/generate.py [repository root] [case ...]
 

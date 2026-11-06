@@ -992,6 +992,49 @@ TEST(Quadrature, NearlyTangentLinesAreNoCrossings)
     EXPECT_NEAR(dos[0], 2.0912, 1e-3);
 }
 
+TEST(Quadrature, CrossingsNextToADoubleRootCount)
+{
+    // A cube of Si (a band of the 12^3 grid) certified whole along x: at W
+    // = 1065.67 some lines cross next to a second real root just outside
+    // the leaf, and the root finder returns the two as a pair ~1e-8 off the
+    // real axis. The crossing is decided by the sign change of E - W at the
+    // line's ends; a threshold on the imaginary part (1e-9) lost it, and N
+    // and g came out 1.75e-3 and 1 % low. Against the oracle
+    // (tres_serols_oracle, tolerance 1e-9).
+    const std::array<double, 64> c{
+        1070.8628917940441,  161.65896857261393,    147.3186980760992,
+        -25.694626805611676, 440.96731144382653,    -111.29962316379988,
+        91.82554973175544,   -42.28075370380392,    97.86512249615144,
+        -83.27529781938779,  21.080476497913786,    35.17492639960896,
+        9.281739325366527,   32.915952410573766,    -48.38809785249847,
+        2.2379504144310145,  -764.2852485890544,    -147.7126540476317,
+        23.68619451852498,   20.200027815834922,    19.961962817323183,
+        -35.099806135226345, -47.30700493147681,    22.704666686303952,
+        112.0029237028445,   -23.96951029921513,    -76.36951056875097,
+        55.164528744602585,  -32.222412343342,      27.679608911218907,
+        35.99132090888682,   -30.11499236165009,    152.70797304884056,
+        -55.78462287075553,  88.8510801389191,      -49.345046258354884,
+        1.9324397677596128,  2.797557506385658,     -57.14871547457233,
+        26.30111683244303,   -69.52209059246962,    56.27175892805667,
+        118.61009158924708,  -105.61956648658213,   40.592018248119366,
+        -18.757252976019004, -70.27566097845965,    59.37628349214583,
+        5.3626391900219925,  41.83830834577333,     -80.38986496281795,
+        41.61841023372182,   -20.080329107601933,   9.834897040818419,
+        30.703619720852828,  -14.544378532766814,   28.44993501237952,
+        -18.757252976019345, -52.44476530616976,    43.416535101606314,
+        -23.01398442016655,  3.410605131648481e-13, 40.18862488153718,
+        -28.455069608081658};
+    const std::vector<Leaf> leaves =
+        build_leaf_decomposition(c.data(), 6);
+    ASSERT_EQ(leaves.size(), 1u);
+    const std::vector<double> e{1065.6695750118961};
+    std::vector<double> vol(1), reg(1), dos(1);
+    cube_scan(c.data(), leaves, e, vol, reg, dos);
+    EXPECT_NEAR(vol[0], 0.50189920228011931, 1e-8);
+    EXPECT_NEAR(dos[0], 0.0015138707219845805,
+                1e-7 * 0.0015138707219845805);
+}
+
 TEST(Quadrature, PointsReproduceTheCornerWeights)
 {
     // weighted by the corner functions, the quadrature points of delta are

@@ -165,61 +165,80 @@ inline double regf1_from_roots(C z1, C z2, C z3, double A3, double lo_k,
     return std::real((-1.0 / A3) * out);
 }
 
-// Whether a root of a line's cubic is a crossing: real and inside [lo_k,
-// hi_k] (to 1e-9). The solver returns a real root with an imaginary part
-// at rounding (~1e-15); a conjugate pair just off the real axis, which a
-// line next to a tangency has (on a leaf certified with a tiny margin, a
-// line 2e-9 from a crossing had -1e-12 +- 9e-7 i), is no crossing, and
-// counting it gives 1 / |dW/d(axis)| at a near-double root (1e12).
-inline bool is_crossing(const C& z, double lo_k, double hi_k)
+// The line's crossing of W in [lo_k, hi_k], into r; false if there is
+// none. On a certified leaf A - W is monotonic along the line, so it
+// crosses exactly when A - W changes sign between the ends, and once
+// (a crossing at an end counts). Whether the roots are real does not
+// decide it: a real crossing next to a second real root just outside the
+// leaf comes out of the solver as a pair ~sqrt(eps) off the axis (a 1e-9
+// threshold lost it: g 1 % low on an Si cube), and a conjugate pair just
+// off the axis next to a tangency is no crossing (counting it, with a 1e-6
+// threshold, gave 1 / |dW/d(axis)| ~ 1e12 on a CsCl cube). The position:
+// the root nearest the bracket, polished by Newton safeguarded by
+// bisection inside it.
+inline bool line_crossing(const double A[4], double W, double lo_k,
+                          double hi_k, const std::array<C, 3>& z,
+                          double& r)
 {
-    return std::abs(z.imag()) < 1e-9 && z.real() > lo_k - 1e-9 &&
-           z.real() < hi_k + 1e-9;
-}
-
-// Average of the roots that are (numerically) real and inside [lo_k,hi_k]
-// (normally just one root, since the axis is certified monotonic there;
-// averaging is a robustness fallback for the rare near-degenerate case).
-inline bool pick_crossing(const std::array<C, 3>& z, double lo_k,
-                          double hi_k, double& root)
-{
-    double sum = 0.0;
-    int count = 0;
+    auto f = [&](double x) {
+        return A[0] - W + x * (A[1] + x * (A[2] + x * A[3]));
+    };
+    const double fa = f(lo_k), fb = f(hi_k);
+    if (fa == 0.0) {
+        r = lo_k;
+        return true;
+    }
+    if (fb == 0.0) {
+        r = hi_k;
+        return true;
+    }
+    if ((fa < 0.0) == (fb < 0.0))
+        return false;
+    double lo = lo_k, hi = hi_k, best = HUGE_VAL;
+    r = 0.5 * (lo_k + hi_k);
     for (const C& zi : z) {
-        if (is_crossing(zi, lo_k, hi_k)) {
-            sum += zi.real();
-            ++count;
+        const double x = std::clamp(zi.real(), lo_k, hi_k);
+        const double d = std::abs(zi - C(x));
+        if (d < best) {
+            best = d;
+            r = x;
         }
     }
-    if (count == 0)
-        return false;
-    root = sum / count;
+    for (int it = 0; it < 100; ++it) {
+        const double fr = f(r);
+        if (fr == 0.0)
+            break;
+        ((fr < 0.0) == (fa < 0.0) ? lo : hi) = r;
+        const double d = A[1] + r * (2.0 * A[2] + 3.0 * r * A[3]);
+        double next = d != 0.0 ? r - fr / d : 0.5 * (lo + hi);
+        if (!(next > lo && next < hi))
+            next = 0.5 * (lo + hi);
+        if (std::abs(next - r) <= 4e-16 * (std::abs(r) + hi_k - lo_k)) {
+            r = next;
+            break;
+        }
+        r = next;
+    }
     return true;
 }
 
-// Sum of 1/|dW/d(axis)| over every real root of the cubic inside [lo_k,
-// hi_k] -- the exact surface-integral form of int delta(W - f(xi)) dxi
-// along the safe axis, evaluated at the same roots the length/regf
-// contributions already use. Normally exactly one root (the axis is
-// certified monotonic over the whole leaf), so this normally reduces to
-// the textbook single-crossing DOS formula; summing instead of picking
-// one also handles the rare near-degenerate multi-root case correctly,
-// unlike averaging a root position would.
-inline double dos_from_roots(const std::array<C, 3>& z, double A1,
-                             double A2, double A3, double lo_k,
-                             double hi_k)
+// 1 / |dW/d(axis)| at the line's crossing (line_crossing), 0 if none: the
+// exact surface-integral form of int delta(W - f(xi)) dxi along the safe
+// axis; d1 its first moment, r / |dW/d(axis)|.
+inline void dos_moments(const double A[4], double W, double lo_k,
+                        double hi_k, const std::array<C, 3>& z,
+                        double& d0, double& d1)
 {
-    double sum = 0.0;
-    for (const C& zi : z) {
-        if (is_crossing(zi, lo_k, hi_k)) {
-            const double r = zi.real();
-            const double deriv =
-                std::abs(A1 + 2.0 * A2 * r + 3.0 * A3 * r * r);
-            if (deriv > 1e-300)
-                sum += 1.0 / deriv;
-        }
+    d0 = d1 = 0.0;
+    double r;
+    if (!line_crossing(A, W, lo_k, hi_k, z, r))
+        return;
+    const double deriv =
+        std::abs(A[1] + r * (2.0 * A[2] + 3.0 * r * A[3]));
+    if (deriv > 1e-300) {
+        d0 = 1.0 / deriv;
+        d1 = r / deriv;
     }
-    return sum;
 }
 
 // The PV moments PV int {1, x} e^{i kappa x} dx / (W - A(x)) over the line,
@@ -409,25 +428,6 @@ inline void pv_phase_moments_line(const LineRoots& r,
     }
     m0 *= -1.0 / r.lead;
     m1 *= -1.0 / r.lead;
-}
-
-// dos_from_roots and its first moment, sum of r / |dW/d(axis)|.
-inline void dos_moments_from_roots(const std::array<C, 3>& z, double A1,
-                                   double A2, double A3, double lo_k,
-                                   double hi_k, double& d0, double& d1)
-{
-    d0 = d1 = 0.0;
-    for (const C& zi : z) {
-        if (is_crossing(zi, lo_k, hi_k)) {
-            const double r = zi.real();
-            const double deriv =
-                std::abs(A1 + 2.0 * A2 * r + 3.0 * A3 * r * r);
-            if (deriv > 1e-300) {
-                d0 += 1.0 / deriv;
-                d1 += r / deriv;
-            }
-        }
-    }
 }
 
 // A line's contribution at energies W outside the band's range along it,

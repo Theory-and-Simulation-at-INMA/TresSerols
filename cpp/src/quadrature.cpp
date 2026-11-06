@@ -120,7 +120,7 @@ void accumulate_line(const double A[4], double node_w, double W,
     const LineRoots lr = line_roots(A3, A2, A1, A0 - W);
     const auto& z = lr.z;
     double root = 0.0;
-    const bool has_root = pick_crossing(z, lo_k, hi_k, root);
+    const bool has_root = line_crossing(A, W, lo_k, hi_k, z, root);
     const bool inside_at_lo = Wtilde_lo < W;
     double length = has_root
                         ? (inside_at_lo ? root - lo_k : hi_k - root)
@@ -131,7 +131,12 @@ void accumulate_line(const double A[4], double node_w, double W,
     if (want_re_g)
         regf_out += node_w * regf_line(lr, lo_k, hi_k);
     TSRLS_LAP(re_g);
-    dos_out += node_w * dos_from_roots(z, A1, A2, A3, lo_k, hi_k);
+    if (has_root) {
+        const double deriv =
+            std::abs(A1 + root * (2.0 * A2 + 3.0 * root * A3));
+        if (deriv > 1e-300)
+            dos_out += node_w / deriv;
+    }
     TSRLS_LAP(rest);
 }
 
@@ -397,8 +402,7 @@ struct CornerSink
     {
         const LineRoots lr = line_roots(A[3], A[2], A[1], A[0] - W);
         double d0, d1;
-        dos_moments_from_roots(lr.z, A[1], A[2], A[3], lo_k, hi_k, d0,
-                               d1);
+        dos_moments(A, W, lo_k, hi_k, lr.z, d0, d1);
         spread(delta, w, node_w, va, vb, d0, d1);
         if (want_re_g)
             spread(pv, w, node_w, va, vb, regf_line(lr, lo_k, hi_k),
@@ -408,7 +412,7 @@ struct CornerSink
 
 // The quadrature points of delta(W - E) themselves: each real root of a
 // line in the leaf, with the transverse coordinates of the line and the
-// weight node_w / |dE/dx| (the same roots as dos_moments_from_roots).
+// weight node_w / |dE/dx| (the crossing of line_crossing).
 struct PointSink
 {
     int axis, oa, ob;
@@ -429,14 +433,12 @@ struct PointSink
               double)
     {
         const auto z = line_roots(A[3], A[2], A[1], A[0] - W).z;
-        for (const C& zi : z) {
-            if (!is_crossing(zi, lo_k, hi_k))
-                continue;
-            const double r = zi.real();
+        double r;
+        if (line_crossing(A, W, lo_k, hi_k, z, r)) {
             const double deriv =
                 std::abs(A[1] + 2.0 * A[2] * r + 3.0 * A[3] * r * r);
             if (deriv <= 1e-300)
-                continue;
+                return;
             std::array<double, 3> x;
             x[axis] = r;
             x[oa] = va;
@@ -601,18 +603,16 @@ struct PhaseCornerSink
     {
         const LineRoots lr = line_roots(A[3], A[2], A[1], A[0] - W);
         const auto& z = lr.z;
-        // the crossings (the criterion of dos_from_roots)
-        double cr[3], inv[3];
+        // the crossing (line_crossing)
+        double cr[1], inv[1];
         int n_cr = 0;
-        for (const C& zi : z) {
-            if (is_crossing(zi, lo_k, hi_k)) {
-                const double r = zi.real();
-                const double deriv = std::abs(A[1] + 2.0 * A[2] * r +
-                                              3.0 * A[3] * r * r);
-                if (deriv > 1e-300) {
-                    cr[n_cr] = r;
-                    inv[n_cr++] = 1.0 / deriv;
-                }
+        double r;
+        if (line_crossing(A, W, lo_k, hi_k, z, r)) {
+            const double deriv =
+                std::abs(A[1] + 2.0 * A[2] * r + 3.0 * A[3] * r * r);
+            if (deriv > 1e-300) {
+                cr[n_cr] = r;
+                inv[n_cr++] = 1.0 / deriv;
             }
         }
         const std::size_t nk = kappas.size();
