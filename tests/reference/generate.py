@@ -191,6 +191,21 @@ History of the stored tests/reference/<case>.npz:
   (tests/test_algoim_reference.py) N moved from 2.0e-4 to 4.1e-5 of a
   cube's volume. The totals moved by up to 2.6e-6 (N), 5.6e-4 (g) and
   3.9e-3 (Re G) of their maxima.
+- All six cases re-baselined when the certified leaves' transverse rule
+  was graded towards every nearby crossing (x = s + (b - s) tau^k: k = 2
+  on the outer segments, k = 4 on the first quarter of the inner ones;
+  towards crossings just past a segment's end, conjugate pairs just off
+  the real axis and the turning curves' near misses too, replacing the
+  near-miss grid) and, a CORRECTION, a line's root counted as real only
+  for |Im| < 1e-9 (1e-6 counted a conjugate pair next to a tangency as two
+  crossings: CsCl's g 26 % high at one energy). Checked against max_depth
+  = 7: every case moved nearer, the largest deviation falling from 4.1e-7
+  to 6.9e-8 (CsCl, N), 3.0e-4 to 1.2e-4 and 2.9e-4 to 4.2e-5 (tetragonal,
+  g and Re G), 2.8e-5 to 8.9e-6 and 4.2e-5 to 5.1e-6 (Si, g and Re G),
+  1.2e-4 to 6.5e-5 (TiNiSn, Re G), 1.2e-5 to 4.4e-9 (flexural, Re G) and
+  7.3e-4 to rounding (sixband, Re G) of the maxima; TiNiSn's g stayed as
+  near (3.3e-5). The totals moved by up to 8.3e-7 (N), 3.0e-4 (g) and
+  7.3e-4 (Re G) of their maxima.
 
     python tests/reference/generate.py [repository root] [case ...]
 

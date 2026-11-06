@@ -40,17 +40,22 @@ regenerate its figures from the library).
    *turning points*, where the band on a face is stationary along the inner
    axis -- Saye's branch points one level down). The turning points are
    traced once per leaf, independently of $W$, so each energy only locates
-   its crossings. Each end of a segment at such a point is integrated after
-   the substitution $x = a + h t^2$, which absorbs the square-root ($N$,
-   $g$) and logarithmic ($\mathrm{Re}\,G$) behaviour there and keeps a
-   polynomial integrand exact for six Gauss points up to degree 5; the
-   leaf's own ends, where nothing is singular, keep the plain rule, unless
-   the leaf was certified with a small margin (a critical point just
-   outside it). An energy just outside a leaf's range, where the band comes
-   close to it at the leaf's boundary, is integrated on a transverse grid
-   graded towards that point: the plain rule resolves the nearly singular
-   integrand poorly there, and shrinking the leaves does not help, a near
-   miss being always next to the energy's level set.
+   its crossings. The rule is graded towards each such point $s$, $x = s +
+   (b - s)\tau^k$ with Gauss nodes in $\tau$: $k = 2$ on the outer segments,
+   which absorbs the square roots of $N$ and $g$ at a turning point, and
+   $k = 4$ on the first quarter of an inner segment next to a crossing, where
+   $\mathrm{Re}\,G$ has a logarithm (grading the whole segment would sample
+   its far end poorly); the leaf's own ends, where nothing is singular, keep
+   the plain rule, unless the leaf was certified with a small margin (a
+   critical point just outside it). A crossing just outside a segment, or
+   a pair of complex ones just off the real axis, makes the integrand
+   nearly singular there, and the rule is graded towards it as well, with
+   $\tau$ starting above 0; so is the outer rule where a turning curve
+   comes close to $W$ without reaching it, at an extremum inside the face
+   or just past its end. This covers the energies just outside a leaf's
+   range, where the band comes close to them on the leaf's boundary: the
+   plain rule resolves them poorly, and shrinking the leaves does not help,
+   a near miss being always next to the energy's level set.
 
 4. **Scan and assembly** (`cpp/src/bands.cpp`). Steps 1–3 for every (band,
    cube) pair, parallelized with OpenMP, then the volume, prefactor and

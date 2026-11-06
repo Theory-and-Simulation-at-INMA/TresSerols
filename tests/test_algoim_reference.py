@@ -38,8 +38,8 @@ def _errors(rows):
 def test_certified_cubes_match_algoim():
     # N in units of the cube's volume, g of the cube's largest g
     eN, eg = _errors(slice(0, 40))
-    assert eN < 1e-4
-    assert eg < 2e-3
+    assert eN < 2e-5
+    assert eg < 5e-4
 
 
 def test_cubes_with_uncertified_leaves_match_algoim():

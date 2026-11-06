@@ -197,13 +197,16 @@ Mathematics of TresSerols*, LuaLaTeX; see `math/README.md` to build it).
    outer one where those crossings meet the leaf's inner edges and where the
    crossing curves turn back (the *turning points*, where $`\widetilde W`$
    is stationary along the inner axis: Saye's branch points one level down,
-   traced once per leaf independently of $`W`$). Each end of a segment at
-   such a point is integrated after the substitution $`x = a + h t^2`$,
-   which absorbs the square-root ($`N`$, $`g`$) and logarithmic
-   ($`\mathrm{Re}\,G`$) behaviour there, while the leaf's own ends keep
-   the plain rule. Energies just outside a leaf's range, where the band
-   comes close to them at the leaf's boundary, take a transverse grid graded
-   towards that point. So no $`W`$-dependent feature moves underneath a
+   traced once per leaf independently of $`W`$). The rule is graded towards
+   each such point, $`x = s + (b - s)\tau^k`$: $`k = 2`$ on the outer
+   segments (square roots in $`N`$ and $`g`$), $`k = 4`$ on the first
+   quarter of the inner ones (the logarithm in $`\mathrm{Re}\,G`$), the
+   plain rule elsewhere. A crossing just outside a segment or just off the
+   real axis grades it too, towards the crossing, and so does a turning
+   curve that comes close to an energy without reaching it (towards the
+   complex crossings of its extremum, or of its tangent past a leaf's end):
+   this covers the energies just outside a leaf's range, where the band
+   comes close to them. So no $`W`$-dependent feature moves underneath a
    fixed grid (see "Known limitations" for what is still approximate).
 4. **Scan and assembly** (`cpp/src/bands.cpp`, `band_dos` / `band_greens`):
    steps 1–3 for every (band, cube) pair, parallelized over OpenMP threads,

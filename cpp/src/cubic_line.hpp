@@ -165,6 +165,18 @@ inline double regf1_from_roots(C z1, C z2, C z3, double A3, double lo_k,
     return std::real((-1.0 / A3) * out);
 }
 
+// Whether a root of a line's cubic is a crossing: real and inside [lo_k,
+// hi_k] (to 1e-9). The solver returns a real root with an imaginary part
+// at rounding (~1e-15); a conjugate pair just off the real axis, which a
+// line next to a tangency has (on a leaf certified with a tiny margin, a
+// line 2e-9 from a crossing had -1e-12 +- 9e-7 i), is no crossing, and
+// counting it gives 1 / |dW/d(axis)| at a near-double root (1e12).
+inline bool is_crossing(const C& z, double lo_k, double hi_k)
+{
+    return std::abs(z.imag()) < 1e-9 && z.real() > lo_k - 1e-9 &&
+           z.real() < hi_k + 1e-9;
+}
+
 // Average of the roots that are (numerically) real and inside [lo_k,hi_k]
 // (normally just one root, since the axis is certified monotonic there;
 // averaging is a robustness fallback for the rare near-degenerate case).
@@ -174,10 +186,7 @@ inline bool pick_crossing(const std::array<C, 3>& z, double lo_k,
     double sum = 0.0;
     int count = 0;
     for (const C& zi : z) {
-        const bool real_ok = std::abs(zi.imag()) < 1e-6;
-        const bool in_box =
-            zi.real() > lo_k - 1e-9 && zi.real() < hi_k + 1e-9;
-        if (real_ok && in_box) {
+        if (is_crossing(zi, lo_k, hi_k)) {
             sum += zi.real();
             ++count;
         }
@@ -202,10 +211,7 @@ inline double dos_from_roots(const std::array<C, 3>& z, double A1,
 {
     double sum = 0.0;
     for (const C& zi : z) {
-        const bool real_ok = std::abs(zi.imag()) < 1e-6;
-        const bool in_box =
-            zi.real() > lo_k - 1e-9 && zi.real() < hi_k + 1e-9;
-        if (real_ok && in_box) {
+        if (is_crossing(zi, lo_k, hi_k)) {
             const double r = zi.real();
             const double deriv =
                 std::abs(A1 + 2.0 * A2 * r + 3.0 * A3 * r * r);
@@ -412,10 +418,7 @@ inline void dos_moments_from_roots(const std::array<C, 3>& z, double A1,
 {
     d0 = d1 = 0.0;
     for (const C& zi : z) {
-        const bool real_ok = std::abs(zi.imag()) < 1e-6;
-        const bool in_box =
-            zi.real() > lo_k - 1e-9 && zi.real() < hi_k + 1e-9;
-        if (real_ok && in_box) {
+        if (is_crossing(zi, lo_k, hi_k)) {
             const double r = zi.real();
             const double deriv =
                 std::abs(A1 + 2.0 * A2 * r + 3.0 * A3 * r * r);

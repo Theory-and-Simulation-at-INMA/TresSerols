@@ -48,9 +48,33 @@ public:
             if (l.size() != m.size() || m.size() != r.size())
                 continue;
             for (std::size_t k = 0; k < m.size(); ++k)
-                if ((m[k] - l[k]) * (r[k] - m[k]) < 0.0)
-                    extra.push_back(extremum(xs[j - 1], xs[j + 1], k,
-                                             m.size(), m[k] < l[k]));
+                if ((m[k] - l[k]) * (r[k] - m[k]) < 0.0) {
+                    const double x0 = extremum(xs[j - 1], xs[j + 1], k,
+                                               m.size(), m[k] < l[k]);
+                    extra.push_back(x0);
+                    // its value and curvature, for the near misses
+                    std::vector<double> wl, w0, wr;
+                    const double d = 1e-3;
+                    slice_(x0 - d, wl);
+                    slice_(x0, w0);
+                    slice_(x0 + d, wr);
+                    if (wl.size() == m.size() &&
+                        w0.size() == m.size() && wr.size() == m.size())
+                        extrema_.push_back(
+                            {x0, w0[k],
+                             (wl[k] - 2.0 * w0[k] + wr[k]) / (d * d)});
+                }
+        }
+        // each branch's value and slope at the two ends, for the near
+        // misses just past them
+        for (double x0 : {0.0, 1.0}) {
+            std::vector<double> w0, w1;
+            const double d = x0 == 0.0 ? 1e-3 : -1e-3;
+            slice_(x0, w0);
+            slice_(x0 + d, w1);
+            if (w0.size() == w1.size())
+                for (std::size_t k = 0; k < w0.size(); ++k)
+                    ends_.push_back({x0, w0[k], (w1[k] - w0[k]) / d});
         }
         x_ = xs;
         x_.insert(x_.end(), extra.begin(), extra.end());
@@ -59,6 +83,35 @@ public:
         w_.resize(x_.size());
         for (std::size_t j = 0; j < x_.size(); ++j)
             slice_(x_[j], w_[j]);
+    }
+
+    // Near misses of E: a branch that comes close to E without reaching it,
+    // at an extremum inside (W ~ h0 + h''/2 (x - x0)^2, a conjugate pair x0
+    // +- i sqrt(2 |h0 - E| / |h''|)) or just past an end (W ~ h + h' (x -
+    // x0), crossing at a distance |h - E| / |h'| outside): appends (x, how
+    // far its singular point lies beyond x) for those within `reach`.
+    void near_misses(double E, double reach,
+                     std::vector<std::pair<double, double>>& out) const
+    {
+        for (const Point& p : extrema_) {
+            // a minimum above E or a maximum below it: not reached
+            if (!((p.h - E) * p.d > 0.0))
+                continue;
+            const double s =
+                std::sqrt(2.0 * std::abs(p.h - E) / std::abs(p.d));
+            if (s < reach)
+                out.emplace_back(p.x, s);
+        }
+        for (const Point& p : ends_) {
+            if (p.d == 0.0)
+                continue;
+            // the crossing of the tangent, outside the end (x0 = 0: at
+            // negative distance from it)
+            const double t = (E - p.h) / p.d;
+            const bool outside = p.x == 0.0 ? t < 0.0 : t > 0.0;
+            if (outside && std::abs(t) < reach)
+                out.emplace_back(p.x, std::abs(t));
+        }
     }
 
     bool empty() const
@@ -128,9 +181,17 @@ private:
         return 0.5 * (a + b);
     }
 
+    // a branch's position, value h and derivative d there (the second at
+    // an extremum, the first at an end)
+    struct Point
+    {
+        double x, h, d;
+    };
+
     Slice slice_;
     std::vector<double> x_;
     std::vector<std::vector<double>> w_;
+    std::vector<Point> extrema_, ends_;
 };
 
 // The 6-point Gauss-Legendre rule after the smoothstep substitution on

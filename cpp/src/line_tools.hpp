@@ -348,36 +348,80 @@ void interior_real_roots(const double P[D + 1], double x0, double s,
             out.push_back(x0 + s * cache.z[i].real());
 }
 
-// The 6-point Gauss-Legendre rule on [a, b], with the substitution x = a +
-// h t^2 (h = b - a; x = b - h t^2 at b) at an end that is singular. It
-// turns a square-root or logarithmic behaviour at that end into a smooth or
-// mild integrand (t ln t), while the other end keeps the plain rule, and
-// it only doubles a polynomial's degree: six points stay exact up to
-// degree 5. The smoothstep, at both ends whatever they are, triples it.
-// With both ends singular, each half separately. Returns the number of
-// nodes, 6 or 12.
-inline int endpoint_rule(double a, double b, bool sing_a, bool sing_b,
-                         double x[12], double w[12])
+// The 6-point Gauss-Legendre rule on the piece from `near` to `far`,
+// graded towards the singular point s at or beyond `near`: x = s + (far -
+// s) tau^k with Gauss in tau over [tau_0, 1], tau_0 = ((near - s) / (far -
+// s))^(1/k). With s at `near` (tau_0 = 0) it is x = near + h t^k, which
+// turns a square root there into a smooth integrand and a logarithm into
+// t^(k-1) ln t; with s beyond it (a singularity just outside the segment,
+// or off the real axis) the logarithm becomes k ln tau, smooth on [tau_0,
+// 1].
+inline void graded_piece(double near, double far, double s, int k,
+                         double x[6], double w[6])
 {
-    if (sing_a && sing_b) {
-        const double m = 0.5 * (a + b);
-        endpoint_rule(a, m, true, false, x, w);
-        endpoint_rule(m, b, false, true, x + 6, w + 6);
-        return 12;
-    }
-    const double h = b - a;
+    const double sign = far > near ? 1.0 : -1.0, L = std::abs(far - s);
+    const double tau0 = std::pow(std::abs(near - s) / L, 1.0 / k);
     for (int i = 0; i < 6; ++i) {
-        const double t = 0.5 * (GL6_X[i] + 1.0), wt = 0.5 * GL6_W[i];
-        if (sing_a || sing_b) {
-            x[i] = sing_a ? a + h * t * t : b - h * t * t;
-            w[i] = 2.0 * h * t * wt;
-        }
-        else {
-            x[i] = a + h * t;
-            w[i] = h * wt;
-        }
+        const double tau = tau0 + (1.0 - tau0) * 0.5 * (GL6_X[i] + 1.0);
+        const double tk1 = std::pow(tau, k - 1);
+        x[i] = s + sign * L * tk1 * tau;
+        w[i] = (1.0 - tau0) * 0.5 * GL6_W[i] * k * L * tk1;
     }
-    return 6;
+}
+
+// The share of a segment next to a singular end that is graded; the rest
+// takes the plain rule. Grading the whole segment samples its far end
+// poorly, the more so the higher the power: on [0, 1], with a singularity
+// at 1.3, t^4 over all of it errs by 7e-3, t^4 on [0, 1/4] and the plain
+// rule on the rest by 1e-6, which also integrates ln x to 1e-6.
+constexpr double GRADED_SHARE = 0.25;
+
+// The 6-point Gauss-Legendre rule on [a, b], with graded_piece of power k_a
+// > 0 towards the singular point s_a <= a on the first GRADED_SHARE of the
+// segment (and likewise k_b, s_b >= b at the other end), the plain rule on
+// the rest. Returns the number of nodes: 6, 12 or 18.
+inline int endpoint_rule(double a, double b, int k_a, int k_b,
+                         double x[18], double w[18], double s_a,
+                         double s_b, double share = GRADED_SHARE)
+{
+    const double h = b - a;
+    if (share >= 1.0 && (k_a > 0 || k_b > 0)) {
+        // graded over the whole segment (each half if both ends are)
+        if (k_a > 0 && k_b > 0) {
+            const double m = 0.5 * (a + b);
+            graded_piece(a, m, s_a, k_a, x, w);
+            graded_piece(b, m, s_b, k_b, x + 6, w + 6);
+            return 12;
+        }
+        if (k_a > 0)
+            graded_piece(a, b, s_a, k_a, x, w);
+        else
+            graded_piece(b, a, s_b, k_b, x, w);
+        return 6;
+    }
+    double lo = a, hi = b;
+    int n = 0;
+    if (k_a > 0) {
+        lo = a + GRADED_SHARE * h;
+        graded_piece(a, lo, s_a, k_a, x, w);
+        n += 6;
+    }
+    if (k_b > 0) {
+        hi = b - GRADED_SHARE * h;
+        graded_piece(b, hi, s_b, k_b, x + n, w + n);
+        n += 6;
+    }
+    for (int i = 0; i < 6; ++i) {
+        x[n + i] = lo + (hi - lo) * 0.5 * (GL6_X[i] + 1.0);
+        w[n + i] = (hi - lo) * 0.5 * GL6_W[i];
+    }
+    return n + 6;
+}
+
+inline int endpoint_rule(double a, double b, int k_a, int k_b,
+                         double x[18], double w[18])
+{
+    return endpoint_rule(a, b, k_a, k_b, x, w, a, b);
 }
 
 // Sorted, deduplicated breakpoints of [lo,hi] (endpoints included).

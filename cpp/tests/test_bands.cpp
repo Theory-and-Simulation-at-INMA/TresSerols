@@ -722,9 +722,9 @@ TEST(Quadrature, CertifiedLeafAgainstClosedForms)
 {
     // E = (x - 1/2)^2 + 0.3 y + 0.1 z is certified along y, where the
     // crossing a = (W - u^2) / 0.3 - z / 3 (u = x - 1/2) is a polynomial of
-    // the transverse coordinates: N and g are integrated exactly (the
-    // endpoint substitution only at the face crossings, of degree 2, keeps
-    // a quartic exact under six Gauss points). Re G against its closed
+    // the transverse coordinates: N and g are polynomials between the face
+    // crossings, which the graded rule there (t^4 on the inner lines)
+    // integrates to ~1e-10 rather than exactly. Re G against its closed
     // form: along y, ln|t / (t - 0.3)| / 0.3 with t = a - 0.1 z, a = W -
     // u^2; over z, (F(v) - F(v - 0.1)) / 0.1 with F(v) = v ln|v| - v; over x
     // a graded Gauss rule towards the x where F' is singular.
@@ -811,12 +811,148 @@ TEST(Quadrature, CertifiedLeafAgainstClosedForms)
     for (std::size_t w = 0; w < n_e; ++w) {
         double n, g;
         exact(e[w], n, g);
-        EXPECT_NEAR(vol[w], n, 1e-13) << "N, W " << e[w];
-        EXPECT_NEAR(dos[w], g, 1e-12 * g_scale) << "g, W " << e[w];
-        // (the lines' transverse rule next to logarithms: ~1e-3)
-        EXPECT_NEAR(reg[w], exact_re_g(e[w]), 2e-3 * r_scale)
+        EXPECT_NEAR(vol[w], n, 1e-9) << "N, W " << e[w];
+        EXPECT_NEAR(dos[w], g, 1e-9 * g_scale) << "g, W " << e[w];
+        // (also at W = -0.02, 2 % below the band's minimum on the cube, a
+        // near miss: the graded rule towards the complex crossings)
+        EXPECT_NEAR(reg[w], exact_re_g(e[w]), 1e-5 * r_scale)
             << "Re G, W " << e[w];
     }
+}
+
+TEST(Quadrature, FaceMinimumAgainstClosedForm)
+{
+    // E = (x - 1/2)^2 + (z - 1/2)^2 + 0.3 y, certified along y: its minimum
+    // 0 is inside the face y = 0, where the outer lines' turning curve has
+    // an extremum, so the near misses below it come from the turning
+    // curves. Re G against its closed form, (1 / 0.3) ln|(W - r^2) / (W -
+    // r^2 - 0.3)| over x and z, with z analytic: an antiderivative in v of
+    // ln|a - v^2| is v ln|a - v^2| - 2 v + sqrt(a) ln|(v + sqrt(a)) / (v -
+    // sqrt(a))| (a > 0) or v ln(v^2 - a) - 2 v + 2 sqrt(-a) atan(v /
+    // sqrt(-a)) (a < 0).
+    std::array<double, 64> c{};
+    c[0] = 0.5;   // (x - 1/2)^2 + (z - 1/2)^2
+    c[16] = -1.0; // x
+    c[32] = 1.0;  // x^2
+    c[1] = -1.0;  // z
+    c[2] = 1.0;   // z^2
+    c[4] = 0.3;   // y
+    const std::vector<Leaf> leaves =
+        build_leaf_decomposition(c.data(), 6);
+    const std::vector<double> e{-0.05, -0.02, -0.005, -0.001, 0.001,
+                                0.01,  0.1,   0.3,    0.6,    0.79,
+                                0.801, 0.81,  0.84};
+    const std::size_t n_e = e.size();
+    const line::GaussRule01& r = line::gauss_rule01(4);
+    auto G = [](double a, double v) {
+        if (a < 0.0) {
+            const double s = std::sqrt(-a);
+            return v * std::log(v * v - a) - 2.0 * v +
+                   2.0 * s * std::atan(v / s);
+        }
+        if (a == 0.0)
+            return v == 0.0 ? 0.0 : v * std::log(v * v) - 2.0 * v;
+        const double s = std::sqrt(a);
+        return v * std::log(std::abs(a - v * v)) - 2.0 * v +
+               s * std::log(std::abs((v + s) / (v - s)));
+    };
+    auto exact_re_g = [&](double W) {
+        // the x where the z integral is singular: a = 0 or a = 1/4
+        std::vector<double> xb{0.0, 0.5, 1.0};
+        for (double k : {0.0, 0.3})
+            for (double t : {W - k, W - k - 0.25})
+                if (t > 0.0)
+                    for (double sg : {-1.0, 1.0}) {
+                        const double x = 0.5 + sg * std::sqrt(t);
+                        if (x > 0.0 && x < 1.0)
+                            xb.push_back(x);
+                    }
+        std::sort(xb.begin(), xb.end());
+        double sum = 0.0;
+        for (std::size_t i = 0; i + 1 < xb.size(); ++i) {
+            const double p = xb[i], q = xb[i + 1], d = 0.5 * (q - p);
+            for (int k = 1; k <= 45; ++k)
+                for (int side = 0; side < 2; ++side) {
+                    const double s0 = d * std::ldexp(1.0, -k),
+                                 s1 = d * std::ldexp(1.0, 1 - k);
+                    for (std::size_t j = 0; j < r.x.size(); ++j) {
+                        const double x =
+                            side ? q - s0 - (s1 - s0) * r.x[j]
+                                 : p + s0 + (s1 - s0) * r.x[j];
+                        const double a = W - (x - 0.5) * (x - 0.5);
+                        sum += (s1 - s0) * r.w[j] *
+                               ((G(a, 0.5) - G(a, -0.5)) -
+                                (G(a - 0.3, 0.5) - G(a - 0.3, -0.5))) /
+                               0.3;
+                    }
+                }
+        }
+        return sum;
+    };
+    std::vector<double> vol(n_e), reg(n_e), dos(n_e), ex(n_e);
+    cube_scan(c.data(), leaves, e, vol, reg, dos);
+    double r_scale = 0.0;
+    for (std::size_t w = 0; w < n_e; ++w) {
+        ex[w] = exact_re_g(e[w]);
+        r_scale = std::max(r_scale, std::abs(ex[w]));
+    }
+    for (std::size_t w = 0; w < n_e; ++w) {
+        // the near misses below the face's minimum to 1.3e-4 (graded
+        // towards a real point standing in for the conjugate pair), the
+        // rest to 2e-5
+        const double tol = e[w] < 0.0 ? 3e-4 : 5e-5;
+        EXPECT_NEAR(reg[w], ex[w], tol * r_scale) << "Re G, W " << e[w];
+    }
+}
+
+TEST(Quadrature, NearlyTangentLinesAreNoCrossings)
+{
+    // A cube of CsCl's top band (6^3 nodes) whose leaf [0, 1/2]^3 is
+    // certified along y with a tiny margin: at its face the lines next to a
+    // crossing have a conjugate pair just off the real axis (-1e-12 +- 9e-7
+    // i on a line 2e-9 from it), which is no crossing. g of the cube at W =
+    // 7.9957 against the derivative of the volume below W on a 1024^3
+    // midpoint grid (2.0912 - 2.0913 for h = 1e-3, 5e-4); counting the pair
+    // as two real roots gave 12.9.
+    const std::array<double, 64> c{
+        7.91390937390148,        0.17991089952340716,
+        0.0710346619213844,      -0.04202324891051168,
+        -2.122542882195451e-12,  -3.715637544695798e-12,
+        9.998931989639148e-12,   -4.16074148494485e-12,
+        -2.103122016681377,      -1.8962892840333412,
+        4.918201497728222,       -2.3892523130610166,
+        1.1953492268302437,      1.0961820316394895,
+        -3.1116117060662014,     1.524337176035113,
+        0.1799108995269661,      -0.35808556214881593,
+        -0.31156545350701464,    0.22669312178198747,
+        -2.2644604683819825e-12, 4.970785068281192e-13,
+        8.257345580085367e-12,   -6.044604591097026e-12,
+        -1.896289284032065,      -0.32069096547307896,
+        2.511688196447178,       -1.3976440070082266,
+        1.096182031635034,       0.17474405446292596,
+        -1.6985548657074312,     0.9654577872321626,
+        0.07103466192014521,     -0.3115654534922527,
+        0.5828339107327436,      -0.3791101187357298,
+        6.1062812474562686e-12,  5.057803223639757e-12,
+        -8.239808109691883e-11,  5.261754569406195e-11,
+        4.918201497752856,       2.4926083348240833,
+        -8.632153622917642,      4.1827252163644495,
+        -3.1116117060950135,     -1.6794750040970912,
+        4.711516904781902,       -2.034011858189731,
+        -0.042023248912839026,   0.22669312177228246,
+        -0.3791101187234445,     0.2406146505402859,
+        -1.7194762463048888e-12, -3.825318974197648e-12,
+        4.946733142124105e-11,   -3.15802085202241e-11,
+        -2.389252313067546,      -1.3785641453890043,
+        4.475564630867826,       -2.11065800436102,
+        1.5243371760490145,      0.9463779256205975,
+        -2.3268512727125485,     0.9216440903166598};
+    const std::vector<Leaf> leaves =
+        build_leaf_decomposition(c.data(), 3);
+    const std::vector<double> e{7.9957};
+    std::vector<double> vol(1), reg(1), dos(1);
+    cube_scan(c.data(), leaves, e, vol, reg, dos);
+    EXPECT_NEAR(dos[0], 2.0912, 1e-3);
 }
 
 TEST(Quadrature, PointsReproduceTheCornerWeights)
