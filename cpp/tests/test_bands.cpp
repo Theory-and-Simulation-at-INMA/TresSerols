@@ -896,13 +896,11 @@ TEST(Quadrature, FaceMinimumAgainstClosedForm)
         ex[w] = exact_re_g(e[w]);
         r_scale = std::max(r_scale, std::abs(ex[w]));
     }
-    for (std::size_t w = 0; w < n_e; ++w) {
-        // the near misses below the face's minimum to 1.3e-4 (graded
-        // towards a real point standing in for the conjugate pair), the
-        // rest to 2e-5
-        const double tol = e[w] < 0.0 ? 3e-4 : 5e-5;
-        EXPECT_NEAR(reg[w], ex[w], tol * r_scale) << "Re G, W " << e[w];
-    }
+    // (to 7.7e-7, the near misses to 2e-8: graded towards the conjugate
+    // pairs, sinh_piece)
+    for (std::size_t w = 0; w < n_e; ++w)
+        EXPECT_NEAR(reg[w], ex[w], 2e-6 * r_scale)
+            << "Re G, W " << e[w];
 }
 
 TEST(Quadrature, NearlyTangentLinesAreNoCrossings)

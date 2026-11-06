@@ -169,69 +169,113 @@ enum BreakpointKind
     BP_TURNING = 3
 };
 
-// A transverse breakpoint, and how far beyond it its singular point lies:
-// 0 for a real crossing, |Im| for a crossing off the real axis, the
-// distance to the crossing outside for a leaf end of kind BP_NEAR. The
-// segments next to it are graded towards that point (line::endpoint_rule).
+// A transverse breakpoint, and the singular point c + i d (d >= 0) that the
+// segments next to it are graded towards (line::endpoint_rule): the
+// breakpoint itself for a real crossing, a conjugate pair just off the real
+// axis at it, or the crossing just outside a leaf end of kind BP_NEAR.
 struct Breakpoint
 {
     double x;
     int kind;
-    double shift;
+    double c, d;
 };
 
-// A crossing (real or complex) within NEAR_END of a segment's length of
-// it makes the integrand nearly singular there (a logarithm in Re G just
-// past an end, or just off the real axis), which then gets the endpoint
-// substitution too, graded towards the crossing. This also covers the
-// near misses, energies just outside the band's range on the leaf: on E
-// = (x - 1/2)^2 + 0.3 y + 0.1 z, W = -0.02 (2 % below its minimum, in the
-// middle of an edge) puts the edge cubics' roots 0.14 off the real axis
-// and the inner lines' crossings up to 0.2 beyond their ends; 0.1 left Re G
-// off by 7e-3, 0.25 by 3e-7.
+// How far the singular point lies from its breakpoint (a plain end has
+// none).
+inline double distance(const Breakpoint& p)
+{
+    return p.kind == BP_END ? HUGE_VAL : std::abs(p.x - p.c) + p.d;
+}
+
+// A crossing (real or complex) near a segment makes the integrand nearly
+// singular there (a logarithm in Re G just past an end, or just off the
+// real axis), which then gets the endpoint substitution too, graded towards
+// the crossing. Near means inside the Bernstein ellipse that a real
+// crossing NEAR_END of the segment's length past an end lies on: the
+// 6-point rule's error goes as rho^-12, and a conjugate pair over the
+// middle of the segment, a distance D off it, lies on that ellipse for D =
+// 0.56 of the length (D = 0.25 left a logarithm off by 1e-3 of the
+// segment's integral; plain beyond the ellipse, 3e-6). This also covers the
+// near misses, energies just outside the band's range on the leaf: on E =
+// (x - 1/2)^2 + 0.3 y + 0.1 z, W = -0.02 (2 % below its minimum, in the
+// middle of an edge) puts the edge cubics' roots 0.14 off the real axis and
+// the inner lines' crossings up to 0.2 beyond their ends; 0.1 for NEAR_END
+// left Re G off by 7e-3, 0.25 by 3e-7.
 constexpr double NEAR_END = 0.25;
 
+// A conjugate pair closer to the real axis than this share of the range is
+// taken for a double root split by rounding, and graded as a real point.
+constexpr double DOUBLE_ROOT = 1e-6;
+
+// The Bernstein ellipse parameter of z on [lo, hi], and the one of a real
+// point NEAR_END past an end.
+inline double bernstein_rho(C z, double lo, double hi)
+{
+    const C t = (2.0 * z - lo - hi) / (hi - lo);
+    const C r = std::sqrt(t - 1.0) * std::sqrt(t + 1.0);
+    return std::max(std::abs(t + r), std::abs(t - r));
+}
+const double NEAR_RHO =
+    1.0 + 2.0 * NEAR_END +
+    std::sqrt((1.0 + 2.0 * NEAR_END) * (1.0 + 2.0 * NEAR_END) - 1.0);
+// Its semi-axes in units of the half-length, for the cheap test.
+constexpr double NEAR_A = 1.0 + 2.0 * NEAR_END;
+const double NEAR_B = std::sqrt(NEAR_A * NEAR_A - 1.0);
+
 // Breakpoints along [lo,hi] where any of `cubics` crosses W, also off the
-// real axis or outside [lo, hi] within NEAR_END of its length, plus the
-// range endpoints (BP_NEAR if a crossing lies just beyond them), sorted
-// and deduplicated. `out` must have capacity >= 2 + 3*n_cubics. Used both
-// for the inner-axis split (2 boundary cubics: wtilde_lo/hi at the current
-// outer value) and the outer-axis split (4 boundary cubics: wtilde_lo/hi
-// at each of the leaf's two inner-axis edges) -- see
-// leaf_contribution_exact.
+// real axis or outside [lo, hi] when near it (NEAR_RHO), plus the range
+// endpoints (BP_NEAR if a crossing lies just beyond them, the nearest one
+// by the ellipse), sorted and deduplicated. `out` must have capacity >= 2 +
+// 3*n_cubics. Used both for the inner-axis split (2 boundary cubics:
+// wtilde_lo/hi at the current outer value) and the outer-axis split (4
+// boundary cubics: wtilde_lo/hi at each of the leaf's two inner-axis edges)
+// -- see leaf_contribution_exact.
 int breakpoints_from_cubics(const double* const cubics[], int n_cubics,
                             double lo, double hi, double W,
                             Breakpoint out[])
 {
-    const double reach = NEAR_END * (hi - lo);
-    double beyond_lo = reach, beyond_hi = reach;
+    Breakpoint near_lo{lo, BP_END, lo, 0.0},
+        near_hi{hi, BP_END, hi, 0.0};
+    double rho_lo = NEAR_RHO, rho_hi = NEAR_RHO;
     int n = 1;
     for (int ci = 0; ci < n_cubics; ++ci) {
         const double* cubic = cubics[ci];
         const auto z =
             line_roots(cubic[3], cubic[2], cubic[1], cubic[0] - W).z;
         for (const auto& zi : z) {
-            const double x = zi.real(), im = std::abs(zi.imag()) < 1e-9
-                                                 ? 0.0
-                                                 : std::abs(zi.imag());
-            if (x > lo + 1e-9 && x < hi - 1e-9) {
-                if (im < reach)
-                    out[n++] = {x, BP_EDGE, im};
+            // a double root comes out as a pair ~sqrt(eps) off the axis,
+            // which the rule for pairs (sinh_piece) would resolve as one
+            const double x = zi.real(),
+                         im = std::abs(zi.imag()) <
+                                      DOUBLE_ROOT * (hi - lo)
+                                  ? 0.0
+                                  : std::abs(zi.imag());
+            // inside the ellipse (rho < NEAR_RHO)?
+            const double tr = (2.0 * x - lo - hi) / (hi - lo) / NEAR_A,
+                         ti = 2.0 * im / (hi - lo) / NEAR_B;
+            if (!(tr * tr + ti * ti < 1.0))
+                continue;
+            const double rho = bernstein_rho(C(x, im), lo, hi);
+            if (x > lo + 1e-9 && x < hi - 1e-9)
+                out[n++] = {x, BP_EDGE, x, im};
+            else if (x <= lo + 1e-9) {
+                if (rho < rho_lo) {
+                    rho_lo = rho;
+                    near_lo = {lo, BP_NEAR, std::min(x, lo), im};
+                }
             }
-            else if (x <= lo + 1e-9)
-                beyond_lo =
-                    std::min(beyond_lo, std::max(lo - x, 0.0) + im);
-            else
-                beyond_hi =
-                    std::min(beyond_hi, std::max(x - hi, 0.0) + im);
+            else if (rho < rho_hi) {
+                rho_hi = rho;
+                near_hi = {hi, BP_NEAR, std::max(x, hi), im};
+            }
         }
     }
     std::sort(out + 1, out + n,
               [](const Breakpoint& p, const Breakpoint& q) {
                   return p.x < q.x;
               });
-    out[0] = {lo, beyond_lo < reach ? BP_NEAR : BP_END, beyond_lo};
-    out[n++] = {hi, beyond_hi < reach ? BP_NEAR : BP_END, beyond_hi};
+    out[0] = near_lo;
+    out[n++] = near_hi;
     int m = 1;
     for (int i = 1; i < n; ++i)
         if (out[i].x - out[m - 1].x > 1e-9)
@@ -239,14 +283,22 @@ int breakpoints_from_cubics(const double* const cubics[], int n_cubics,
         else {
             // coinciding: the most singular kind, the nearest singularity
             Breakpoint& p = out[m - 1];
-            p.kind = std::max(p.kind, out[i].kind);
-            p.shift = std::min(p.shift, out[i].shift);
+            const Breakpoint q = out[i];
+            p.kind = std::max(p.kind, q.kind);
+            if (distance(q) < distance(p)) {
+                p.c = q.c;
+                p.d = q.d;
+            }
             if (i + 1 == n)
                 p.x = hi;
+            // a real crossing merged into an end lies at it, not inside
+            if (p.d == 0.0 && m == 1)
+                p.c = std::min(p.c, lo);
+            else if (p.d == 0.0 && i + 1 == n)
+                p.c = std::max(p.c, hi);
         }
     return m;
 }
-
 
 // Exact transverse treatment: for each outer-axis GL node and each
 // W_query, the inner axis is split exactly at the transverse "clip
@@ -734,8 +786,12 @@ void finish_kinded_breakpoints(std::vector<Breakpoint>& bp, double lo,
         if (p.x < lo - tol || p.x > hi + tol)
             continue;
         if (!out.empty() && p.x - out.back().x <= tol) {
-            out.back().kind = std::max(out.back().kind, p.kind);
-            out.back().shift = std::min(out.back().shift, p.shift);
+            Breakpoint& q = out.back();
+            q.kind = std::max(q.kind, p.kind);
+            if (distance(p) < distance(q)) {
+                q.c = p.c;
+                q.d = p.d;
+            }
         }
         else
             out.push_back(p);
@@ -751,15 +807,21 @@ void finish_kinded_breakpoints(std::vector<Breakpoint>& bp, double lo,
 // over the whole segment would sample its far end poorly); on an outer
 // segment over all of it (t^2, 6 nodes), which keeps the outer integrals'
 // errors at ~1e-5 of Re G's maximum on the closed-form cube while the
-// split there would make the Green's path ~15 % slower for ~3x less.
+// split there would make the Green's path ~15 % slower for ~3x less. A
+// conjugate pair takes line::sinh_piece on the first GRADED_SHARE on
+// both: on E = (x - 1/2)^2 + (z - 1/2)^2 + 0.3 y, whose minimum is inside
+// the face y = 0, the near misses below it were up to 1.3e-4 of Re G's
+// maximum off its closed form graded towards a real point instead (t^4
+// inner, t^2 outer), now 2e-8.
 inline int segment_rule(const Breakpoint& a, const Breakpoint& b,
-                        bool tight, bool inner, double x[18],
-                        double w[18])
+                        bool tight, bool inner,
+                        double x[line::MAX_RULE_NODES],
+                        double w[line::MAX_RULE_NODES])
 {
     return line::endpoint_rule(
         a.x, b.x, end_power(a.kind, tight, inner),
-        end_power(b.kind, tight, inner), x, w, a.x - a.shift,
-        b.x + b.shift, inner ? line::GRADED_SHARE : 1.0);
+        end_power(b.kind, tight, inner), x, w, a.c, b.c,
+        inner ? line::GRADED_SHARE : 1.0, a.d, b.d);
 }
 
 template<class Sink>
@@ -863,20 +925,25 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
             for (double x : tp)
                 outer_bp.push_back(
                     {outer_lo + x * (outer_hi - outer_lo), BP_TURNING,
-                     0.0});
+                     outer_lo + x * (outer_hi - outer_lo), 0.0});
             // where the band comes close to W inside a face (an extremum
             // of a turning curve) or just past the leaf's outer ends,
             // without reaching it: graded towards that point, as for the
-            // edge cubics' complex roots
+            // edge cubics' complex roots (a conjugate pair at an
+            // extremum, the tangent's real crossing past an end)
             std::vector<std::pair<double, double>> near;
             for (const line::TurningCurves& t : turning)
                 t.near_misses(W, NEAR_END, near);
             const double L = outer_hi - outer_lo;
-            for (const auto& [x, s] : near)
-                outer_bp.push_back(
-                    {outer_lo + x * L,
-                     x == 0.0 || x == 1.0 ? BP_NEAR : BP_TURNING,
-                     s * L});
+            for (const auto& [x, s] : near) {
+                const double xb = outer_lo + x * L;
+                if (x == 0.0)
+                    outer_bp.push_back({xb, BP_NEAR, xb - s * L, 0.0});
+                else if (x == 1.0)
+                    outer_bp.push_back({xb, BP_NEAR, xb + s * L, 0.0});
+                else
+                    outer_bp.push_back({xb, BP_TURNING, xb, s * L});
+            }
             finish_kinded_breakpoints(outer_bp, outer_lo, outer_hi);
         }
         const int n_obp = static_cast<int>(outer_bp.size());
@@ -886,7 +953,7 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
         // inner breakpoints at every outer node
         std::vector<double> xo_all, wo_all;
         for (int oseg = 0; oseg + 1 < n_obp; ++oseg) {
-            double x[18], w[18];
+            double x[line::MAX_RULE_NODES], w[line::MAX_RULE_NODES];
             const int n = segment_rule(
                 outer_bp[oseg], outer_bp[oseg + 1], tight, false, x, w);
             xo_all.insert(xo_all.end(), x, x + n);
@@ -939,7 +1006,8 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
             for (int seg = 0; seg + 1 < n_bp; ++seg) {
                 // the inner breakpoints are face crossings: a kink in N,
                 // a jump in g, a log in Re G
-                double xi[18], wi[18];
+                double xi[line::MAX_RULE_NODES],
+                    wi[line::MAX_RULE_NODES];
                 const int n =
                     segment_rule(breakpoints[seg], breakpoints[seg + 1],
                                  tight, true, xi, wi);

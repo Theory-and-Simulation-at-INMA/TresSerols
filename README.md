@@ -201,13 +201,15 @@ Mathematics of TresSerols*, LuaLaTeX; see `math/README.md` to build it).
    each such point, $`x = s + (b - s)\tau^k`$: $`k = 2`$ on the outer
    segments (square roots in $`N`$ and $`g`$), $`k = 4`$ on the first
    quarter of the inner ones (the logarithm in $`\mathrm{Re}\,G`$), the
-   plain rule elsewhere. A crossing just outside a segment or just off the
-   real axis grades it too, towards the crossing, and so does a turning
-   curve that comes close to an energy without reaching it (towards the
-   complex crossings of its extremum, or of its tangent past a leaf's end):
-   this covers the energies just outside a leaf's range, where the band
-   comes close to them. So no $`W`$-dependent feature moves underneath a
-   fixed grid (see "Known limitations" for what is still approximate).
+   plain rule elsewhere. A crossing just outside a segment grades it too,
+   towards the crossing; a conjugate pair $`c \pm i d`$ just off the real
+   axis grades the first quarter of the segment by $`x = c + d\sinh u`$,
+   which makes its logarithm analytic in $`u`$. A turning curve that comes
+   close to an energy without reaching it is treated alike (the complex
+   crossings of its extremum, or of its tangent past a leaf's end). This
+   covers the energies just outside a leaf's range, where the band comes
+   close to them. So no $`W`$-dependent feature moves underneath a fixed
+   grid (see "Known limitations" for what is still approximate).
 4. **Scan and assembly** (`cpp/src/bands.cpp`, `band_dos` / `band_greens`):
    steps 1–3 for every (band, cube) pair, parallelized over OpenMP threads,
    then the volume, prefactor and degeneracy scaling, with no numerical

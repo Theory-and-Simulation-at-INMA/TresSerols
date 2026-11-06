@@ -376,50 +376,113 @@ inline void graded_piece(double near, double far, double s, int k,
 // rule on the rest by 1e-6, which also integrates ln x to 1e-6.
 constexpr double GRADED_SHARE = 0.25;
 
-// The 6-point Gauss-Legendre rule on [a, b], with graded_piece of power k_a
-// > 0 towards the singular point s_a <= a on the first GRADED_SHARE of the
-// segment (and likewise k_b, s_b >= b at the other end), the plain rule on
-// the rest. Returns the number of nodes: 6, 12 or 18.
-inline int endpoint_rule(double a, double b, int k_a, int k_b,
-                         double x[18], double w[18], double s_a,
-                         double s_b, double share = GRADED_SHARE)
+// The two 6-point Gauss-Legendre rules on the piece from `near` to
+// `far` after x = c + d sinh(u), d > 0, split at the midpoint in u: for a
+// conjugate pair c +- i d at or beyond `near`, which the substitution
+// turns into ln((x - c)^2 + d^2) dx = 2 d cosh(u) (ln d + ln cosh(u)) du,
+// analytic in u (and 1 / sqrt((x - c)^2 + d^2) dx into du). Next to a
+// pair 0 +- i d on [0, 1/8] and the plain rule on [1/8, 1/2] it
+// integrates a logarithm to <= 1.3e-6 for d from 1e-5 to 1/2, an inverse
+// square root to 8e-7 relative; graded_piece towards the real point d
+// beyond the end (t^4) errs by up to 2.7e-5 and 1.7e-2. Over the whole
+// piece it would sample the far end poorly.
+inline void sinh_piece(double near, double far, double c, double d,
+                       double x[12], double w[12])
 {
-    const double h = b - a;
+    const double u0 = std::asinh((near - c) / d),
+                 u2 = std::asinh((far - c) / d), u1 = 0.5 * (u0 + u2);
+    for (int half = 0; half < 2; ++half) {
+        const double ua = half ? u1 : u0, ub = half ? u2 : u1;
+        for (int i = 0; i < 6; ++i) {
+            const double u = ua + (ub - ua) * 0.5 * (GL6_X[i] + 1.0);
+            const double e = std::exp(u), ie = 1.0 / e;
+            x[6 * half + i] = c + d * 0.5 * (e - ie);
+            w[6 * half + i] =
+                std::abs(ub - ua) * 0.25 * GL6_W[i] * d * (e + ie);
+        }
+    }
+}
+
+// The plain 6-point Gauss-Legendre rule on [lo, hi].
+inline void plain_piece(double lo, double hi, double x[6], double w[6])
+{
+    for (int i = 0; i < 6; ++i) {
+        x[i] = lo + (hi - lo) * 0.5 * (GL6_X[i] + 1.0);
+        w[i] = (hi - lo) * 0.5 * GL6_W[i];
+    }
+}
+
+// The most nodes endpoint_rule returns.
+constexpr int MAX_RULE_NODES = 36;
+
+// The 6-point Gauss-Legendre rule on [a, b], graded towards the singular
+// point s_a + i d_a at or beyond a when k_a > 0 (and likewise k_b, s_b + i
+// d_b at or beyond b). A conjugate pair (d_a > 0) takes sinh_piece on the
+// first GRADED_SHARE of the segment and the plain rule on the rest. A real
+// point takes graded_piece of power k_a: with share < 1 on the first share
+// of the segment and the plain rule on the rest, with share >= 1 over the
+// whole segment (each half if both ends are singular, the pairs' too).
+// Returns the number of nodes, 6 to 36.
+inline int endpoint_rule(double a, double b, int k_a, int k_b,
+                         double x[MAX_RULE_NODES],
+                         double w[MAX_RULE_NODES], double s_a,
+                         double s_b, double share = GRADED_SHARE,
+                         double d_a = 0.0, double d_b = 0.0)
+{
     if (share >= 1.0 && (k_a > 0 || k_b > 0)) {
-        // graded over the whole segment (each half if both ends are)
+        // the piece from `near` to `far` graded towards s + i d, at x + n
+        auto graded = [&](double near, double far, double s, double d,
+                          int k, int n) {
+            if (d == 0.0) {
+                graded_piece(near, far, s, k, x + n, w + n);
+                return n + 6;
+            }
+            const double mid = near + GRADED_SHARE * (far - near);
+            sinh_piece(near, mid, s, d, x + n, w + n);
+            plain_piece(std::min(mid, far), std::max(mid, far),
+                        x + n + 12, w + n + 12);
+            return n + 18;
+        };
         if (k_a > 0 && k_b > 0) {
             const double m = 0.5 * (a + b);
-            graded_piece(a, m, s_a, k_a, x, w);
-            graded_piece(b, m, s_b, k_b, x + 6, w + 6);
-            return 12;
+            return graded(b, m, s_b, d_b, k_b,
+                          graded(a, m, s_a, d_a, k_a, 0));
         }
-        if (k_a > 0)
-            graded_piece(a, b, s_a, k_a, x, w);
-        else
-            graded_piece(b, a, s_b, k_b, x, w);
-        return 6;
+        return k_a > 0 ? graded(a, b, s_a, d_a, k_a, 0)
+                       : graded(b, a, s_b, d_b, k_b, 0);
     }
+    const double h = b - a;
     double lo = a, hi = b;
     int n = 0;
     if (k_a > 0) {
-        lo = a + GRADED_SHARE * h;
-        graded_piece(a, lo, s_a, k_a, x, w);
-        n += 6;
+        lo = a + share * h;
+        if (d_a > 0.0) {
+            sinh_piece(a, lo, s_a, d_a, x, w);
+            n += 12;
+        }
+        else {
+            graded_piece(a, lo, s_a, k_a, x, w);
+            n += 6;
+        }
     }
     if (k_b > 0) {
-        hi = b - GRADED_SHARE * h;
-        graded_piece(b, hi, s_b, k_b, x + n, w + n);
-        n += 6;
+        hi = b - share * h;
+        if (d_b > 0.0) {
+            sinh_piece(b, hi, s_b, d_b, x + n, w + n);
+            n += 12;
+        }
+        else {
+            graded_piece(b, hi, s_b, k_b, x + n, w + n);
+            n += 6;
+        }
     }
-    for (int i = 0; i < 6; ++i) {
-        x[n + i] = lo + (hi - lo) * 0.5 * (GL6_X[i] + 1.0);
-        w[n + i] = (hi - lo) * 0.5 * GL6_W[i];
-    }
+    plain_piece(lo, hi, x + n, w + n);
     return n + 6;
 }
 
 inline int endpoint_rule(double a, double b, int k_a, int k_b,
-                         double x[18], double w[18])
+                         double x[MAX_RULE_NODES],
+                         double w[MAX_RULE_NODES])
 {
     return endpoint_rule(a, b, k_a, k_b, x, w, a, b);
 }

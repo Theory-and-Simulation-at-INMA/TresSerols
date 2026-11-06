@@ -49,13 +49,18 @@ regenerate its figures from the library).
    the plain rule, unless the leaf was certified with a small margin (a
    critical point just outside it). A crossing just outside a segment, or
    a pair of complex ones just off the real axis, makes the integrand
-   nearly singular there, and the rule is graded towards it as well, with
-   $\tau$ starting above 0; so is the outer rule where a turning curve
-   comes close to $W$ without reaching it, at an extremum inside the face
-   or just past its end. This covers the energies just outside a leaf's
-   range, where the band comes close to them on the leaf's boundary: the
-   plain rule resolves them poorly, and shrinking the leaves does not help,
-   a near miss being always next to the energy's level set.
+   nearly singular there, and the rule is graded towards it as well: for a
+   real crossing as above, with $\tau$ starting above 0; for a pair $c
+   \pm i d$, on the first quarter of the segment, by $x = c + d \sinh u$
+   with Gauss nodes in $u$, which turns $\ln((x - c)^2 + d^2)$ into an
+   analytic function. Near means inside the Bernstein ellipse of a real
+   crossing a quarter of the segment past its end, on which the 6-point
+   rule's error is ~$10^{-6}$. The outer rule is graded the same way where
+   a turning curve comes close to $W$ without reaching it, at an extremum
+   inside the face or just past its end. This covers the energies just
+   outside a leaf's range, where the band comes close to them: the plain
+   rule resolves them poorly, and shrinking the leaves does not help, a
+   near miss being always next to the energy's level set.
 
 4. **Scan and assembly** (`cpp/src/bands.cpp`). Steps 1–3 for every (band,
    cube) pair, parallelized with OpenMP, then the volume, prefactor and

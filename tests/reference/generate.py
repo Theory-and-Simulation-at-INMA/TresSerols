@@ -206,6 +206,15 @@ History of the stored tests/reference/<case>.npz:
   7.3e-4 to rounding (sixband, Re G) of the maxima; TiNiSn's g stayed as
   near (3.3e-5). The totals moved by up to 8.3e-7 (N), 3.0e-4 (g) and
   7.3e-4 (Re G) of their maxima.
+- All six cases re-baselined when the transverse rule took the sinh map x
+  = c + d sinh(u) towards conjugate pairs c +- i d (instead of the power
+  map towards a real point d beyond) and counted a crossing as near by its
+  Bernstein ellipse (a pair over a segment's middle up to 0.56 of its
+  length off the axis, not 0.25). Checked against max_depth = 7: the
+  largest deviations stayed as near or fell, N's from 1.5e-7 to 6.9e-8
+  (CsCl), 3.2e-8 to rounding (sixband) and 6.6e-10 to rounding
+  (flexural); the totals moved nearer at most energies, by up to 1.5e-7
+  (N), 3.2e-6 (g) and 2.3e-5 (Re G) of their maxima.
 
     python tests/reference/generate.py [repository root] [case ...]
 
