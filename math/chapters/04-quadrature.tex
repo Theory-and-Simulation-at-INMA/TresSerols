@@ -536,9 +536,10 @@ integrand smooth.
   $\phi'(t) = 2t$ cancels the singular part, or turns $\sqrt{x}$ into $t$.
 \end{example}
 
-In general, the library does not know which end of an interval carries a
-singularity, or whether both do, and requires a substitution that treats
-both ends simultaneously. It uses the \emph{smoothstep}, the cubic
+Where it does not know which end of an interval carries a singularity, or
+whether both do (the two-dimensional engine), the library needs a
+substitution that treats both ends simultaneously. It uses the
+\emph{smoothstep}, the cubic
 \begin{equation}
   x = a + (b - a)\, \phi(t), \qquad
   \phi(t) = t^2 (3 - 2t), \qquad

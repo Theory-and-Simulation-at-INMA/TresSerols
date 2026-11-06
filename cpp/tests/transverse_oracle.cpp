@@ -1,0 +1,790 @@
+// An independent reference for the certified leaves' transverse
+// quadrature, for analysis (not a test, not part of the library).
+//
+// For every certified leaf of each patch it integrates N, g and Re G with
+// exact line integrals along the certified axis (its own polynomial
+// evaluation, root finder and partial fractions, in long double) and an
+// error-controlled transverse rule: breakpoints only where the integrand
+// is singular (the face cubics' real crossings on the inner lines; the
+// edge crossings, the turning points and the extrema of the faces'
+// stationary values on the outer axis), plain breakpoints at the real
+// parts of nearby complex crossings, and 15-point Gauss-Kronrod panels
+// bisected by QUADPACK's estimate until the leaf is within tolerance. Next
+// to it, the library's cube_scan on that leaf alone. From the library it
+// uses only the leaf decomposition.
+//
+//   tres_serols_oracle input output [tolerance] [max panels]
+//
+// input: the number of patches, then per patch "id depth n_energies", its
+// 64 coefficients (c[16 i + 4 j + k] of x^i y^j z^k) and its energies.
+// output: per certified leaf and energy, "id leaf axis volume range W" and
+// N, g, Re G of the library and of the oracle, the oracle's error
+// estimate (relative to the leaf's scales) and its number of lines.
+
+#include "bernstein_bridge.hpp"
+#include "quadrature.hpp"
+
+#include <Eigen/Dense>
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <queue>
+#include <string>
+#include <vector>
+
+using namespace tres_serols;
+
+namespace
+{
+
+using ld = long double;
+using cld = std::complex<long double>;
+using Cubic = std::array<ld, 4>; // ascending
+
+// 15-point Gauss-Kronrod on [-1, 1] and its embedded 7-point Gauss
+// rule (QUADPACK's qk15)
+constexpr int NK = 15;
+constexpr ld XK[NK] = {-0.991455371120812639206854697526329L,
+                       -0.949107912342758524526189684047851L,
+                       -0.864864423359769072789712788640926L,
+                       -0.741531185599394439863864773280788L,
+                       -0.586087235467691130294144845693013L,
+                       -0.405845151377397166906606412076961L,
+                       -0.207784955007898467600689403773245L,
+                       0.0L,
+                       0.207784955007898467600689403773245L,
+                       0.405845151377397166906606412076961L,
+                       0.586087235467691130294144845693013L,
+                       0.741531185599394439863864773280788L,
+                       0.864864423359769072789712788640926L,
+                       0.949107912342758524526189684047851L,
+                       0.991455371120812639206854697526329L};
+constexpr ld WK[NK] = {0.022935322010529224963732008058970L,
+                       0.063092092629978553290700663189204L,
+                       0.104790010322250183839876322541518L,
+                       0.140653259715525918745189590510238L,
+                       0.169004726639267902826583426598550L,
+                       0.190350578064785409913256402421014L,
+                       0.204432940075298892414161999234649L,
+                       0.209482141084727828012999174891714L,
+                       0.204432940075298892414161999234649L,
+                       0.190350578064785409913256402421014L,
+                       0.169004726639267902826583426598550L,
+                       0.140653259715525918745189590510238L,
+                       0.104790010322250183839876322541518L,
+                       0.063092092629978553290700663189204L,
+                       0.022935322010529224963732008058970L};
+constexpr ld WG[NK] = {0.0L, 0.129484966168869693270611432679082L,
+                       0.0L, 0.279705391489276667901467771423780L,
+                       0.0L, 0.381830050505118944950369775488975L,
+                       0.0L, 0.417959183673469387755102040816327L,
+                       0.0L, 0.381830050505118944950369775488975L,
+                       0.0L, 0.279705391489276667901467771423780L,
+                       0.0L, 0.129484966168869693270611432679082L,
+                       0.0L};
+
+constexpr ld REACH = 0.25L; // complex crossings this close mark a panel
+
+ld value(const Cubic& p, ld x)
+{
+    return p[0] + x * (p[1] + x * (p[2] + x * p[3]));
+}
+
+cld value(const Cubic& p, cld x)
+{
+    return p[0] + x * (p[1] + x * (p[2] + x * p[3]));
+}
+
+ld deriv(const Cubic& p, ld x)
+{
+    return p[1] + x * (2 * p[2] + 3 * x * p[3]);
+}
+
+cld deriv(const Cubic& p, cld x)
+{
+    return p[1] + x * (ld(2) * p[2] + ld(3) * x * p[3]);
+}
+
+int degree(const Cubic& p)
+{
+    ld scale = 0;
+    for (ld v : p)
+        scale = std::max(scale, std::abs(v));
+    int d = 3;
+    while (d > 0 && std::abs(p[d]) <= 1e-14L * scale)
+        --d;
+    return d;
+}
+
+// All roots, from the companion matrix, polished by Newton.
+std::vector<cld> roots(const Cubic& p)
+{
+    const int d = degree(p);
+    if (d == 0)
+        return {};
+    Eigen::MatrixXd C = Eigen::MatrixXd::Zero(d, d);
+    for (int i = 0; i < d; ++i)
+        C(0, i) = double(-p[d - 1 - i] / p[d]);
+    for (int i = 1; i < d; ++i)
+        C(i, i - 1) = 1.0;
+    const Eigen::VectorXcd ev = C.eigenvalues();
+    std::vector<cld> out;
+    for (int i = 0; i < d; ++i) {
+        cld z(ev[i].real(), ev[i].imag());
+        for (int it = 0; it < 8; ++it) {
+            const cld dp = deriv(p, z);
+            if (std::abs(dp) == 0)
+                break;
+            const cld step = value(p, z) / dp;
+            if (!(std::abs(step) < 1e-3L * (1 + std::abs(z))))
+                break; // a near-multiple root: keep the eigenvalue
+            z -= step;
+        }
+        out.push_back(z);
+    }
+    return out;
+}
+
+std::vector<ld> real_roots_in(const Cubic& p, ld lo, ld hi, bool strict)
+{
+    std::vector<ld> out;
+    const ld tol = 1e-12L * std::max<ld>(1, hi - lo);
+    for (const cld& z : roots(p))
+        if (std::abs(z.imag()) < tol) {
+            const ld x = z.real();
+            if (strict ? (x > lo && x < hi)
+                       : (x >= lo - tol && x <= hi + tol))
+                out.push_back(std::clamp(x, lo, hi));
+        }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+struct Q
+{
+    ld n = 0, g = 0, r = 0;
+    Q& operator+=(const Q& o)
+    {
+        n += o.n;
+        g += o.g;
+        r += o.r;
+        return *this;
+    }
+};
+Q operator*(ld w, const Q& q)
+{
+    return {w * q.n, w * q.g, w * q.r};
+}
+
+// PV int_ya^yb dy / (W - E) by adaptive Gauss-Kronrod on the integrand
+// with the crossing's pole subtracted, for nearly coincident roots.
+ld pv_adaptive(const Cubic& p, ld ya, ld yb, bool crossing, ld r)
+{
+    const ld dr = crossing ? deriv(p, r) : 0;
+    auto f = [&](ld y) {
+        ld v = -1 / value(p, y);
+        if (crossing)
+            v += 1 / (dr * (y - r));
+        return v;
+    };
+    struct Seg
+    {
+        ld a, b, k, e;
+    };
+    auto eval = [&](ld a, ld b) {
+        ld k = 0, g = 0;
+        for (int i = 0; i < NK; ++i) {
+            const ld v = f(a + (b - a) * (XK[i] + 1) / 2);
+            k += WK[i] * v;
+            g += WG[i] * v;
+        }
+        return Seg{a, b, k * (b - a) / 2,
+                   std::abs(k - g) * (b - a) / 2};
+    };
+    std::vector<ld> cuts{ya, yb};
+    if (crossing)
+        cuts.push_back(r);
+    for (const cld& z : roots(p))
+        if (z.real() > ya && z.real() < yb)
+            cuts.push_back(z.real());
+    std::sort(cuts.begin(), cuts.end());
+    std::vector<Seg> segs;
+    for (std::size_t i = 0; i + 1 < cuts.size(); ++i)
+        if (cuts[i + 1] - cuts[i] > 1e-18L * (yb - ya))
+            segs.push_back(eval(cuts[i], cuts[i + 1]));
+    for (int it = 0; it < 4000; ++it) {
+        ld total = 0, emax = 0;
+        std::size_t worst = 0;
+        for (std::size_t i = 0; i < segs.size(); ++i) {
+            total += std::abs(segs[i].k);
+            if (segs[i].e > emax) {
+                emax = segs[i].e;
+                worst = i;
+            }
+        }
+        ld esum = 0;
+        for (const Seg& s : segs)
+            esum += s.e;
+        if (esum < 1e-14L * (total + 1e-300L))
+            break;
+        const Seg s = segs[worst];
+        const ld m = (s.a + s.b) / 2;
+        segs[worst] = eval(s.a, m);
+        segs.push_back(eval(m, s.b));
+    }
+    ld out = 0;
+    for (const Seg& s : segs)
+        out += s.k;
+    if (crossing)
+        out -= std::log(std::abs((yb - r) / (ya - r))) / dr;
+    return out;
+}
+
+// The line integrals on the line with cubic A (ascending, in the certified
+// coordinate) over [ya, yb]: N the length where E < W, g = 1 / |E'| at the
+// crossing, Re G = PV int dy / (W - E).
+Q line_integrals(Cubic p, ld W, ld ya, ld yb)
+{
+    p[0] -= W;
+    const ld span = yb - ya, fa = value(p, ya), fb = value(p, yb);
+    Q q;
+    bool crossing = false;
+    ld r = 0;
+    if (fa < 0 && fb < 0)
+        q.n = span;
+    else if ((fa < 0) != (fb < 0)) {
+        crossing = true;
+        ld lo = ya, hi = yb;
+        r = (lo + hi) / 2;
+        for (int it = 0; it < 200; ++it) {
+            const ld f = value(p, r);
+            ((f < 0) == (fa < 0) ? lo : hi) = r;
+            const ld d = deriv(p, r);
+            ld nr = d != 0 ? r - f / d : (lo + hi) / 2;
+            if (!(nr > lo && nr < hi))
+                nr = (lo + hi) / 2;
+            if (std::abs(nr - r) <= 1e-19L * (1 + std::abs(r))) {
+                r = nr;
+                break;
+            }
+            r = nr;
+        }
+        q.n = fa < 0 ? r - ya : yb - r;
+        q.g = 1 / std::abs(deriv(p, r));
+    }
+    const int d = degree(p);
+    if (d == 0) {
+        q.r = -span / p[0];
+        return q;
+    }
+    const std::vector<cld> z = roots(p);
+    ld sep = HUGE_VALL;
+    for (std::size_t i = 0; i < z.size(); ++i)
+        for (std::size_t j = i + 1; j < z.size(); ++j)
+            sep = std::min(sep, std::abs(z[i] - z[j]));
+    if (sep < 1e-7L * span) {
+        q.r = pv_adaptive(p, ya, yb, crossing, r);
+        return q;
+    }
+    const ld tiny = 1e-18L * span;
+    ld s = 0;
+    for (const cld& zk : z) {
+        if (crossing && std::abs(zk - cld(r)) < 1e-9L * span) {
+            s += std::log(std::max(std::abs(yb - r), tiny) /
+                          std::max(std::abs(ya - r), tiny)) /
+                 deriv(p, r);
+        }
+        else if (std::abs(zk.imag()) < 1e-15L * span) {
+            const ld x = zk.real();
+            s += std::log(std::max(std::abs(yb - x), tiny) /
+                          std::max(std::abs(ya - x), tiny)) /
+                 deriv(p, x);
+        }
+        else
+            s += ((std::log(cld(yb) - zk) - std::log(cld(ya) - zk)) /
+                  deriv(p, zk))
+                     .real();
+    }
+    q.r = -s;
+    return q;
+}
+
+// --- the transverse rule --------------------------------------------------
+
+struct Panel
+{
+    ld end, L, sign;
+    int k;
+    ld t0, t1;
+    Q value;
+    std::array<ld, 3> err;
+};
+
+template<class F>
+Panel make_panel(ld end, ld L, ld sign, int k, ld t0, ld t1, const F& f)
+{
+    Panel p{end, L, sign, k, t0, t1, {}, {}};
+    Q vals[NK];
+    ld jac[NK];
+    Q kq, gq;
+    ld width = 0;
+    for (int i = 0; i < NK; ++i) {
+        const ld t = t0 + (t1 - t0) * (XK[i] + 1) / 2;
+        const ld x = end + sign * L * std::pow(t, ld(k));
+        jac[i] = (t1 - t0) / 2 * L * k * std::pow(t, ld(k - 1));
+        vals[i] = f(x);
+        kq += (WK[i] * jac[i]) * vals[i];
+        gq += (WG[i] * jac[i]) * vals[i];
+        width += WK[i] * jac[i];
+    }
+    p.value = kq;
+    // QUADPACK's estimate: |K - G| scaled by the integrand's spread
+    const ld kv[3] = {kq.n, kq.g, kq.r}, gv[3] = {gq.n, gq.g, gq.r};
+    for (int c = 0; c < 3; ++c) {
+        const ld mean = kv[c] / width;
+        ld resasc = 0;
+        for (int i = 0; i < NK; ++i) {
+            const ld v = c == 0   ? vals[i].n
+                         : c == 1 ? vals[i].g
+                                  : vals[i].r;
+            resasc += WK[i] * jac[i] * std::abs(v - mean);
+        }
+        const ld diff = std::abs(kv[c] - gv[c]);
+        p.err[c] =
+            resasc > 0
+                ? resasc * std::min<ld>(
+                               1, std::pow(200 * diff / resasc, 1.5L))
+                : diff;
+    }
+    return p;
+}
+
+// [a, b] with substitutions of power ka at a, kb at b (0: none)
+template<class F>
+std::vector<Panel> segment_panels(ld a, ld b, int ka, int kb,
+                                  const F& f)
+{
+    if (ka && kb) {
+        const ld m = (a + b) / 2;
+        return {make_panel(a, m - a, 1, ka, 0, 1, f),
+                make_panel(b, b - m, -1, kb, 0, 1, f)};
+    }
+    if (ka)
+        return {make_panel(a, b - a, 1, ka, 0, 1, f)};
+    if (kb)
+        return {make_panel(b, b - a, -1, kb, 0, 1, f)};
+    return {make_panel(a, b - a, 1, 1, 0, 1, f)};
+}
+
+// Bisect the panels with the largest normalized errors until their sum is
+// within tol; a panel whose nearest node would come within rounding of its
+// end is final.
+template<class F>
+std::pair<Q, ld> adapt(std::vector<Panel> panels, const ld scale[3],
+                       ld tol, int max_panels, const F& f)
+{
+    auto norm = [&](const Panel& p) {
+        return std::max({p.err[0] / scale[0], p.err[1] / scale[1],
+                         p.err[2] / scale[2]});
+    };
+    using Item = std::pair<ld, std::size_t>;
+    std::priority_queue<Item> heap;
+    std::vector<Panel> all = std::move(panels);
+    std::vector<bool> live(all.size(), true);
+    ld total = 0;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        heap.push({norm(all[i]), i});
+        total += norm(all[i]);
+    }
+    int count = int(all.size());
+    while (!heap.empty() && total > tol && count < max_panels) {
+        const auto [e, i] = heap.top();
+        heap.pop();
+        const Panel p = all[i];
+        const ld half = (p.t1 - p.t0) / 2;
+        const ld t_near = p.t0 + half * (XK[0] + 1) / 2;
+        if (p.L * std::pow(t_near, ld(p.k)) <
+            1e-12L * (std::abs(p.end) + p.L))
+            continue; // final: stays live, no longer refined
+        live[i] = false;
+        total -= e;
+        const ld m = p.t0 + half;
+        for (const auto& [u0, u1] :
+             {std::pair{p.t0, m}, std::pair{m, p.t1}}) {
+            all.push_back(
+                make_panel(p.end, p.L, p.sign, p.k, u0, u1, f));
+            live.push_back(true);
+            heap.push({norm(all.back()), all.size() - 1});
+            total += norm(all.back());
+            ++count;
+        }
+    }
+    Q sum;
+    for (std::size_t i = 0; i < all.size(); ++i)
+        if (live[i])
+            sum += ld(1) * all[i].value;
+    return {sum, total};
+}
+
+// The ends (kind 0), real crossings of W (kind k_real) and real parts of
+// complex crossings near [lo, hi] (kind 0) of the cubics.
+std::vector<std::pair<ld, int>> breakpoints(
+    const std::vector<Cubic>& cubics, ld lo, ld hi, ld W, int k_real)
+{
+    std::map<ld, int> bp{{lo, 0}, {hi, 0}};
+    const ld reach = REACH * (hi - lo);
+    for (Cubic q : cubics) {
+        q[0] -= W;
+        for (const cld& z : roots(q)) {
+            const ld x = z.real();
+            if (!(x > lo && x < hi))
+                continue;
+            if (std::abs(z.imag()) < 1e-12L * (hi - lo))
+                bp[x] = std::max(bp[x], k_real);
+            else if (std::abs(z.imag()) < reach)
+                bp.emplace(x, 0);
+        }
+    }
+    std::vector<std::pair<ld, int>> out;
+    for (const auto& [x, k] : bp) {
+        if (!out.empty() && x - out.back().first < 1e-12L * (hi - lo))
+            out.back().second = std::max(out.back().second, k);
+        else
+            out.push_back({x, k});
+    }
+    out.back().first = hi;
+    return out;
+}
+
+class OracleLeaf
+{
+public:
+    OracleLeaf(const double c[64], const Leaf& leaf, ld tol,
+               int max_panels)
+        : c_(c), tol_(tol), max_panels_(max_panels)
+    {
+        a_ = leaf.axis;
+        int oa, ob;
+        if (a_ == 0) {
+            oa = 1;
+            ob = 2;
+        }
+        else if (a_ == 1) {
+            oa = 0;
+            ob = 2;
+        }
+        else {
+            oa = 0;
+            ob = 1;
+        }
+        inner_ = leaf.transverse_inner_local_axis == 0 ? oa : ob;
+        outer_ = leaf.transverse_inner_local_axis == 0 ? ob : oa;
+        for (int d = 0; d < 3; ++d) {
+            lo_[d] = leaf.lo[d];
+            hi_[d] = leaf.hi[d];
+        }
+        volume_ =
+            (hi_[0] - lo_[0]) * (hi_[1] - lo_[1]) * (hi_[2] - lo_[2]);
+        ld emin = HUGE_VALL, emax = -HUGE_VALL;
+        for (int i = 0; i <= 4; ++i)
+            for (int j = 0; j <= 4; ++j)
+                for (int k = 0; k <= 4; ++k) {
+                    const ld q[3] = {lo_[0] + (hi_[0] - lo_[0]) * i / 4,
+                                     lo_[1] + (hi_[1] - lo_[1]) * j / 4,
+                                     lo_[2] +
+                                         (hi_[2] - lo_[2]) * k / 4};
+                    const ld e = value(along(a_, q), q[a_]);
+                    emin = std::min(emin, e);
+                    emax = std::max(emax, e);
+                }
+        range_ = std::max<ld>(emax - emin, 1e-300L);
+        scale_[0] = volume_;
+        scale_[1] = scale_[2] = volume_ / range_;
+    }
+
+    ld volume() const
+    {
+        return volume_;
+    }
+    ld range() const
+    {
+        return range_;
+    }
+
+    // N, g, Re G at W; the error estimate (normalized) and the line count
+    Q integrate(ld W, ld& err, long& lines)
+    {
+        lines_ = 0;
+        const ld olo = lo_[outer_], ohi = hi_[outer_];
+        std::vector<Cubic> edges;
+        for (int f = 0; f < 2; ++f)
+            for (ld iv : {lo_[inner_], hi_[inner_]})
+                edges.push_back(edge_cubic(f, iv));
+        std::map<ld, int> bp;
+        for (const auto& [x, k] : breakpoints(edges, olo, ohi, W, 2))
+            bp[x] = std::max(bp[x], k);
+        for (ld t : stationary_extrema())
+            if (t > olo && t < ohi)
+                bp.emplace(t, 0);
+        for (ld t : turning_points(W))
+            bp[t] = 2;
+        std::vector<std::pair<ld, int>> v(bp.begin(), bp.end());
+        auto f = [&](ld o) { return inner_integral(o, W); };
+        std::vector<Panel> panels;
+        for (std::size_t i = 0; i + 1 < v.size(); ++i)
+            if (v[i + 1].first - v[i].first > 1e-14L * (ohi - olo))
+                for (Panel& p :
+                     segment_panels(v[i].first, v[i + 1].first,
+                                    v[i].second, v[i + 1].second, f))
+                    panels.push_back(p);
+        const auto [q, e] = adapt(panels, scale_, tol_, max_panels_, f);
+        err = e;
+        lines = lines_;
+        return q;
+    }
+
+private:
+    // the cubic along axis d through the point q (q[d] ignored)
+    Cubic along(int d, const ld q[3]) const
+    {
+        Cubic A{};
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j)
+                for (int k = 0; k < 4; ++k) {
+                    const int e[3] = {i, j, k};
+                    ld t = c_[16 * i + 4 * j + k];
+                    for (int m = 0; m < 3; ++m)
+                        if (m != d)
+                            t *= std::pow(q[m], ld(e[m]));
+                    A[e[d]] += t;
+                }
+        return A;
+    }
+
+    // face f (0: lo, 1: hi along the certified axis) along the inner axis at
+    // outer o, and along the outer axis at inner iv
+    Cubic face_cubic(int f, ld o) const
+    {
+        ld q[3];
+        q[a_] = f ? hi_[a_] : lo_[a_];
+        q[outer_] = o;
+        q[inner_] = 0;
+        return along(inner_, q);
+    }
+    Cubic edge_cubic(int f, ld iv) const
+    {
+        ld q[3];
+        q[a_] = f ? hi_[a_] : lo_[a_];
+        q[inner_] = iv;
+        q[outer_] = 0;
+        return along(outer_, q);
+    }
+
+    Q line_at(ld o, ld i, ld W)
+    {
+        ++lines_;
+        ld q[3];
+        q[outer_] = o;
+        q[inner_] = i;
+        q[a_] = 0;
+        return line_integrals(along(a_, q), W, lo_[a_], hi_[a_]);
+    }
+
+    Q inner_integral(ld o, ld W)
+    {
+        const std::vector<Cubic> faces{face_cubic(0, o),
+                                       face_cubic(1, o)};
+        const auto bp =
+            breakpoints(faces, lo_[inner_], hi_[inner_], W, 4);
+        auto f = [&](ld i) { return line_at(o, i, W); };
+        std::vector<Panel> panels;
+        for (std::size_t k = 0; k + 1 < bp.size(); ++k)
+            for (Panel& p :
+                 segment_panels(bp[k].first, bp[k + 1].first,
+                                bp[k].second, bp[k + 1].second, f))
+                panels.push_back(p);
+        const ld L = hi_[outer_] - lo_[outer_];
+        const ld scale[3] = {scale_[0] / L, scale_[1] / L,
+                             scale_[2] / L};
+        return adapt(panels, scale, tol_ / 10, max_panels_, f).first;
+    }
+
+    // face f's stationary points along the inner axis at outer o, inside:
+    // (position, value)
+    std::vector<std::pair<ld, ld>> stationary(int f, ld o) const
+    {
+        const Cubic q = face_cubic(f, o);
+        const Cubic d{q[1], 2 * q[2], 3 * q[3], 0};
+        std::vector<std::pair<ld, ld>> out;
+        for (ld r : real_roots_in(d, lo_[inner_], hi_[inner_], true))
+            out.push_back({r, value(q, r)});
+        return out;
+    }
+
+    std::vector<ld> turning_points(ld W) const
+    {
+        std::vector<ld> out;
+        const int n = 64;
+        const ld olo = lo_[outer_], ohi = hi_[outer_];
+        for (int f = 0; f < 2; ++f) {
+            std::vector<std::vector<std::pair<ld, ld>>> vals;
+            for (int j = 0; j <= n; ++j)
+                vals.push_back(
+                    stationary(f, olo + (ohi - olo) * j / n));
+            for (int j = 0; j < n; ++j) {
+                const auto &va = vals[j], &vb = vals[j + 1];
+                if (va.size() != vb.size())
+                    continue;
+                for (std::size_t k = 0; k < va.size(); ++k) {
+                    if (!((va[k].second - W) * (vb[k].second - W) < 0))
+                        continue;
+                    ld a = olo + (ohi - olo) * j / n,
+                       b = olo + (ohi - olo) * (j + 1) / n;
+                    for (int it = 0; it < 80; ++it) {
+                        const ld m = (a + b) / 2;
+                        const auto sm = stationary(f, m);
+                        if (sm.size() != va.size())
+                            break;
+                        ((va[k].second - W) * (sm[k].second - W) < 0
+                             ? b
+                             : a) = m;
+                    }
+                    out.push_back((a + b) / 2);
+                }
+            }
+        }
+        return out;
+    }
+
+    const std::vector<ld>& stationary_extrema()
+    {
+        if (extrema_done_)
+            return extrema_;
+        extrema_done_ = true;
+        const int n = 64;
+        const ld olo = lo_[outer_], ohi = hi_[outer_];
+        for (int f = 0; f < 2; ++f) {
+            std::vector<std::vector<std::pair<ld, ld>>> vals;
+            for (int j = 0; j <= n; ++j)
+                vals.push_back(
+                    stationary(f, olo + (ohi - olo) * j / n));
+            for (int j = 1; j < n; ++j) {
+                const auto &l = vals[j - 1], &m = vals[j],
+                           &r = vals[j + 1];
+                if (l.size() != m.size() || m.size() != r.size())
+                    continue;
+                for (std::size_t k = 0; k < m.size(); ++k) {
+                    if ((m[k].second - l[k].second) *
+                            (r[k].second - m[k].second) >
+                        0)
+                        continue;
+                    const ld sgn = m[k].second < l[k].second ? 1 : -1;
+                    ld a = olo + (ohi - olo) * (j - 1) / n,
+                       b = olo + (ohi - olo) * (j + 1) / n;
+                    const ld gr = 0.6180339887498948482L;
+                    for (int it = 0; it < 100; ++it) {
+                        const ld c1 = b - gr * (b - a),
+                                 c2 = a + gr * (b - a);
+                        const auto s1 = stationary(f, c1),
+                                   s2 = stationary(f, c2);
+                        if (s1.size() != m.size() ||
+                            s2.size() != m.size())
+                            break;
+                        (sgn * s1[k].second < sgn * s2[k].second ? b
+                                                                 : a) =
+                            sgn * s1[k].second < sgn * s2[k].second
+                                ? c2
+                                : c1;
+                    }
+                    extrema_.push_back((a + b) / 2);
+                }
+            }
+        }
+        return extrema_;
+    }
+
+    const double* c_;
+    ld tol_;
+    int max_panels_;
+    int a_, inner_, outer_;
+    ld lo_[3], hi_[3], volume_, range_, scale_[3];
+    long lines_ = 0;
+    std::vector<ld> extrema_;
+    bool extrema_done_ = false;
+};
+
+struct Patch
+{
+    long id;
+    int depth;
+    std::array<double, 64> c;
+    std::vector<double> W;
+};
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc < 3) {
+        fmt::print(stderr,
+                   "usage: {} input output [tolerance] [max panels]\n",
+                   argv[0]);
+        return 1;
+    }
+    const ld tol = argc > 3 ? std::stold(argv[3]) : 1e-6L;
+    const int max_panels = argc > 4 ? std::stoi(argv[4]) : 4000;
+    std::ifstream in(argv[1]);
+    long n_patches;
+    in >> n_patches;
+    std::vector<Patch> patches(n_patches);
+    for (Patch& p : patches) {
+        std::size_t n_e;
+        in >> p.id >> p.depth >> n_e;
+        for (double& v : p.c)
+            in >> v;
+        p.W.resize(n_e);
+        for (double& v : p.W)
+            in >> v;
+    }
+    std::vector<std::string> lines(patches.size());
+#pragma omp parallel for schedule(dynamic)
+    for (long pi = 0; pi < n_patches; ++pi) {
+        const Patch& p = patches[pi];
+        const std::vector<Leaf> leaves =
+            build_leaf_decomposition(p.c.data(), p.depth);
+        std::string out;
+        for (std::size_t li = 0; li < leaves.size(); ++li) {
+            const Leaf& leaf = leaves[li];
+            if (leaf.axis < 0)
+                continue;
+            const std::size_t n = p.W.size();
+            std::vector<double> vol(n), reg(n), dos(n);
+            cube_scan(p.c.data(), {leaf}, p.W, vol, reg, dos);
+            OracleLeaf oracle(p.c.data(), leaf, tol, max_panels);
+            for (std::size_t w = 0; w < n; ++w) {
+                ld err;
+                long count;
+                const Q q = oracle.integrate(p.W[w], err, count);
+                out += fmt::format(
+                    "{} {} {} {:.17g} {:.17g} {:.17g} {:.17g} {:.17g} "
+                    "{:.17g} {:.17g} {:.17g} {:.17g} {:.3g} {}\n",
+                    p.id, li, leaf.axis, double(oracle.volume()),
+                    double(oracle.range()), p.W[w], vol[w], dos[w],
+                    reg[w], double(q.n), double(q.g), double(q.r),
+                    double(err), count);
+            }
+        }
+        lines[pi] = out;
+    }
+    std::FILE* fp = std::fopen(argv[2], "w");
+    for (const std::string& s : lines)
+        fmt::print(fp, "{}", s);
+    std::fclose(fp);
+    return 0;
+}

@@ -95,9 +95,10 @@ coordinates are split at every point where the integrand stops being
 smooth, including the turning points of the crossing curves. What remains
 is smooth but can be sharply curved: a leaf certified with a tiny margin
 next to a critical point just outside it (for instance, a cube face on a
-mirror plane, where the band's normal derivative vanishes) is integrated
-with the same fixed rule as any other, and is accurate to about $10^{-3}$
-rather than to rounding.
+mirror plane, where the band's normal derivative vanishes) is graded
+towards its crossings but not towards that critical point, and is
+accurate to about $2 \times 10^{-4}$ rather than to rounding ($g$ on
+$E = (y + 0.05)^2 + (x - 1/2)^2 + (z - 1/2)^2/2$).
 
 **Cubes with no certified axis.** Below `max_depth`, a cube where no axis
 can be certified (only at a true critical point of a band) falls back to a

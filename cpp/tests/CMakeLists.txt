@@ -25,3 +25,14 @@ target_link_libraries(tres_serols_tests PRIVATE
 target_compile_definitions(tres_serols_tests PRIVATE
     TRES_SEROLS_TEST_VERSION="${PROJECT_VERSION}")
 gtest_discover_tests(tres_serols_tests)
+
+# An independent reference for the certified leaves' transverse quadrature
+# (an analysis tool, not a test): see transverse_oracle.cpp.
+add_executable(tres_serols_oracle transverse_oracle.cpp)
+target_include_directories(tres_serols_oracle PRIVATE
+    ${PROJECT_SOURCE_DIR}/cpp/src)
+target_link_libraries(tres_serols_oracle PRIVATE
+    tres_serols tres_serols_eigen fmt::fmt)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(tres_serols_oracle PRIVATE OpenMP::OpenMP_CXX)
+endif()
