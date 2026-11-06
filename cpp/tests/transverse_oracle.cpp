@@ -26,6 +26,8 @@
 #include "quadrature.hpp"
 
 #include <Eigen/Dense>
+#include <boost/multiprecision/cpp_bin_float.hpp>
+#include <boost/multiprecision/cpp_complex.hpp>
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -35,7 +37,6 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
-#include <quadmath.h>
 #include <queue>
 #include <string>
 #include <vector>
@@ -261,39 +262,33 @@ Q line_integrals(Cubic p, ld W, ld ya, ld yb, bool& ill)
 // Next to a double root (a mirror face, where dE/dy = 0 on the whole face,
 // makes every line along the face crossing curve one) the line integrals
 // are large but determined by the patch's coefficients, which are exact
-// doubles: the line's cubic, its roots and its partial fractions in
-// __float128 (34 digits) resolve roots down to ~1e-15 apart.
+// doubles: the line's cubic, its roots and its partial fractions in 113-bit
+// binary floating point (34 digits; Boost.Multiprecision's pure C++
+// cpp_bin_float_quad) resolve roots down to ~1e-15 apart.
 
-using qd = __float128;
-using cqd = __complex128;
+using qd = boost::multiprecision::cpp_bin_float_quad;
+using cqd = boost::multiprecision::cpp_complex_quad;
 using CubicQ = std::array<qd, 4>;
 
-cqd make_cqd(qd re, qd im)
-{
-    cqd z;
-    __real__ z = re;
-    __imag__ z = im;
-    return z;
-}
-
-qd value_q(const CubicQ& p, qd x)
+qd value_q(const CubicQ& p, const qd& x)
 {
     return p[0] + x * (p[1] + x * (p[2] + x * p[3]));
 }
 
-cqd value_q(const CubicQ& p, cqd x)
+cqd value_q(const CubicQ& p, const cqd& x)
 {
-    return p[0] + x * (p[1] + x * (p[2] + x * p[3]));
+    return cqd(p[0]) +
+           x * (cqd(p[1]) + x * (cqd(p[2]) + x * cqd(p[3])));
 }
 
-qd deriv_q(const CubicQ& p, qd x)
+qd deriv_q(const CubicQ& p, const qd& x)
 {
     return p[1] + x * (2 * p[2] + 3 * x * p[3]);
 }
 
-cqd deriv_q(const CubicQ& p, cqd x)
+cqd deriv_q(const CubicQ& p, const cqd& x)
 {
-    return p[1] + x * (2 * p[2] + 3 * x * p[3]);
+    return cqd(p[1]) + x * (cqd(2 * p[2]) + x * cqd(3 * p[3]));
 }
 
 // the cubic along axis d through q (q[d] ignored), in quad
@@ -314,73 +309,78 @@ CubicQ along_q(const double c[64], int d, const ld q[3])
     return A;
 }
 
-Q line_integrals_quad(CubicQ p, qd W, qd ya, qd yb)
+Q line_integrals_quad(CubicQ p, const qd& W, const qd& ya, const qd& yb)
 {
+    using boost::multiprecision::abs;
+    using boost::multiprecision::log;
     p[0] -= W;
     const qd span = yb - ya, fa = value_q(p, ya), fb = value_q(p, yb);
     Q out;
     bool crossing = false;
     qd r = 0;
     if (fa < 0 && fb < 0)
-        out.n = ld(span);
+        out.n = static_cast<ld>(span);
     else if ((fa < 0) != (fb < 0)) {
         crossing = true;
         qd lo = ya, hi = yb;
         r = (lo + hi) / 2;
         for (int it = 0; it < 400; ++it) {
             const qd f = value_q(p, r);
-            ((f < 0) == (fa < 0) ? lo : hi) = r;
+            if ((f < 0) == (fa < 0))
+                lo = r;
+            else
+                hi = r;
             const qd dv = deriv_q(p, r);
-            qd nr = dv != 0 ? r - f / dv : (lo + hi) / 2;
+            qd nr = dv != 0 ? qd(r - f / dv) : qd((lo + hi) / 2);
             if (!(nr > lo && nr < hi))
                 nr = (lo + hi) / 2;
-            if (fabsq(nr - r) <= qd(1e-33) * (1 + fabsq(r))) {
+            if (abs(nr - r) <= qd(1e-33) * (1 + abs(r))) {
                 r = nr;
                 break;
             }
             r = nr;
         }
-        out.n = ld(fa < 0 ? r - ya : yb - r);
-        out.g = ld(1 / fabsq(deriv_q(p, r)));
+        out.n = static_cast<ld>(fa < 0 ? qd(r - ya) : qd(yb - r));
+        out.g = static_cast<ld>(1 / abs(deriv_q(p, r)));
     }
     // the roots: the double-precision ones, polished by Newton in quad
     Cubic pl;
     for (int k = 0; k < 4; ++k)
-        pl[k] = ld(p[k]);
+        pl[k] = static_cast<ld>(p[k]);
     std::vector<cqd> z;
     for (const cld& z0 : roots(pl)) {
-        cqd zq = make_cqd(z0.real(), z0.imag());
+        cqd zq(qd(z0.real()), qd(z0.imag()));
         for (int it = 0; it < 400; ++it) {
             const cqd dv = deriv_q(p, zq);
-            if (cabsq(dv) == 0)
+            if (abs(dv) == 0)
                 break;
             const cqd step = value_q(p, zq) / dv;
             zq -= step;
-            if (cabsq(step) <= qd(1e-33) * (1 + cabsq(zq)))
+            if (abs(step) <= qd(1e-33) * (1 + abs(zq)))
                 break;
         }
         z.push_back(zq);
     }
     // PV int dy / (W - E) = -sum_k [ln(y - z_k)]_ya^yb / p'(z_k)
     const qd tiny = qd(1e-33) * span;
+    auto log_ratio = [&](const qd& x) {
+        const qd b = abs(yb - x), a = abs(ya - x);
+        return qd(log((b > tiny ? b : tiny) / (a > tiny ? a : tiny)));
+    };
     qd s = 0;
     for (const cqd& zk : z) {
-        if (crossing && cabsq(zk - make_cqd(r, 0)) < qd(1e-20) * span)
-            s += logq(fmaxq(fabsq(yb - r), tiny) /
-                      fmaxq(fabsq(ya - r), tiny)) /
-                 deriv_q(p, r);
-        else if (fabsq(__imag__ zk) < qd(1e-30) * span) {
-            const qd x = __real__ zk;
-            s += logq(fmaxq(fabsq(yb - x), tiny) /
-                      fmaxq(fabsq(ya - x), tiny)) /
-                 deriv_q(p, x);
+        if (crossing && abs(zk - cqd(r)) < qd(1e-20) * span)
+            s += log_ratio(r) / deriv_q(p, r);
+        else if (abs(zk.imag()) < qd(1e-30) * span) {
+            const qd x = zk.real();
+            s += log_ratio(x) / deriv_q(p, x);
         }
         else
-            s += __real__((clogq(make_cqd(yb, 0) - zk) -
-                           clogq(make_cqd(ya, 0) - zk)) /
-                          deriv_q(p, zk));
+            s += ((log(cqd(yb) - zk) - log(cqd(ya) - zk)) /
+                  deriv_q(p, zk))
+                     .real();
     }
-    out.r = ld(-s);
+    out.r = static_cast<ld>(-s);
     return out;
 }
 

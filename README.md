@@ -577,7 +577,7 @@ transverse quadrature, for checking it on patches that have no closed form.
 For every certified leaf of each patch it integrates $`N`$, $`g`$ and
 $`\mathrm{Re}\,G`$ with its own exact line integrals (in long double, and in
 quadruple precision for lines whose roots nearly coincide, which is why it
-needs GCC's `__float128` and libquadmath) and an error-controlled
+needs the header-only Boost.Multiprecision) and an error-controlled
 transverse rule (15-point Gauss–Kronrod panels bisected by their error
 estimates, split only where the integrand is singular), and writes them
 next to the library's result for that leaf:

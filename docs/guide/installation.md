@@ -24,6 +24,7 @@ system-wide:
 | [OpenBLAS](https://www.openblas.net) | 0.3.34 | behind Eigen; built from source without Fortran, single-threaded, with locking |
 | [fmt](https://fmt.dev) | 12.2.0 | string formatting |
 | [GoogleTest](https://github.com/google/googletest) | 1.18.0 | C++ tests only |
+| [Boost.Multiprecision](https://www.boost.org/libs/multiprecision) | ≥ 1.71, installed | `tres_serols_oracle` only (`-DTRES_SEROLS_BUILD_ORACLE=ON`) |
 
 OpenMP is used if the compiler supports it: the library parallelizes over
 cubes, which is why OpenBLAS stays single-threaded (for reproducible
@@ -83,8 +84,8 @@ uv run pytest tests/                                   # Python, end to end
 ctest --test-dir build/cpp                             # C++ (and Fortran)
 ```
 
-With `-DTRES_SEROLS_BUILD_ORACLE=ON` (off by default; it needs GCC's
-`__float128` and libquadmath) the C++ build also makes
+With `-DTRES_SEROLS_BUILD_ORACLE=ON` (off by default; it needs the
+header-only Boost.Multiprecision, 1.71 or later) the C++ build also makes
 `tres_serols_oracle`, an independent and slow reference for the certified
 leaves' transverse quadrature (not run by `ctest`; see the README's
 Testing section).
