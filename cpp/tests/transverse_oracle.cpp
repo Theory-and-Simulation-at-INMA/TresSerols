@@ -18,6 +18,9 @@
 //
 //   tres_serols_oracle input output [tolerance] [max panels]
 //
+// With TRES_SEROLS_ORACLE_LOG set, a line per patch on stderr as it
+// finishes: its leaves, lines and time.
+//
 // input: the number of patches, then per patch "id depth n_energies", its
 // 64 coefficients (c[16 i + 4 j + k] of x^i y^j z^k) and its energies.
 // output: per certified leaf and energy, "id leaf axis volume range W" and
@@ -37,7 +40,9 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <queue>
@@ -846,8 +851,11 @@ int main(int argc, char** argv)
             in >> v;
     }
     std::vector<std::string> lines(patches.size());
+    const bool log = std::getenv("TRES_SEROLS_ORACLE_LOG") != nullptr;
 #pragma omp parallel for schedule(dynamic)
     for (long pi = 0; pi < n_patches; ++pi) {
+        const auto start = std::chrono::steady_clock::now();
+        long patch_lines = 0;
         const Patch& p = patches[pi];
         const std::vector<Leaf> leaves =
             build_leaf_decomposition(p.c.data(), p.depth);
@@ -864,6 +872,7 @@ int main(int argc, char** argv)
                 ld err;
                 long count, bad;
                 const Q q = oracle.integrate(p.W[w], err, count, bad);
+                patch_lines += count;
                 out += fmt::format(
                     "{} {} {} {:.17g} {:.17g} {:.17g} {:.17g} {:.17g} "
                     "{:.17g} {:.17g} {:.17g} {:.17g} {:.3g} {} {}\n",
@@ -874,6 +883,13 @@ int main(int argc, char** argv)
             }
         }
         lines[pi] = out;
+        if (log)
+            fmt::print(stderr,
+                       "patch {}: {} leaves, {} lines, {:.1f} s\n",
+                       p.id, leaves.size(), patch_lines,
+                       std::chrono::duration<double>(
+                           std::chrono::steady_clock::now() - start)
+                           .count());
     }
     std::FILE* fp = std::fopen(argv[2], "w");
     for (const std::string& s : lines)
