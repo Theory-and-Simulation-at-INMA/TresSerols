@@ -230,12 +230,16 @@ limitations remain, shared by $`N(W)`$ and $`\mathrm{Re}\,G(W)`$:
   smooth (step 3 above): the crossings of the boundary-value polynomials,
   their meetings with the inner edges, and their turning points. This
   removes the ripple a fixed grid produces in *either* direction. What
-  remains is smooth but can be sharply curved: a leaf certified with a
-  small margin next to a critical point just outside it (e.g. a cube face
-  on a mirror plane, where the band's normal derivative vanishes) is
-  graded towards its crossings but not towards that critical point, and
-  is accurate to about $`2 \times 10^{-4}`$ rather than to rounding (g on
-  $`E = (y + 0.05)^2 + (x - 1/2)^2 + (z - 1/2)^2/2`$). The 3D sampling of uncertified leaves (step 2
+  remains is smooth but can be sharply curved, and the fixed rule on each
+  piece resolves it the worse the larger the leaf. Against an independent
+  error-controlled reference (`tres_serols_oracle`, see Testing) on cubes
+  of Si, TiNiSn, CsCl and a tetragonal crystal and on random tricubics,
+  a cube's $`g`$ and $`\mathrm{Re}\,G`$ are within a few $`10^{-6}`$ of
+  their maxima at the 99th percentile (medians $`10^{-7}`$ to
+  $`10^{-10}`$), and within about $`10^{-4}`$ at worst: on cubes
+  certified whole, and on half-cube leaves next to a mirror face (where
+  the band's normal derivative vanishes); cut into eight, such a leaf's
+  error falls by two to three orders. The 3D sampling of uncertified leaves (step 2
   above) is coarser still, though smooth in $`W`$; the default `max_depth`
   makes their volume negligible, while an explicitly shallow `max_depth`
   leaves a visible error (on Si at depth 3, up to $`2 \times 10^{-4}`$ of

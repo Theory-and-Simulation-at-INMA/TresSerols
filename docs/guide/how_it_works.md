@@ -93,12 +93,15 @@ Aberth–Ehrlich iteration. See {doc}`../change_of_basis` and
 **The transverse quadrature within each leaf.** Both transverse
 coordinates are split at every point where the integrand stops being
 smooth, including the turning points of the crossing curves. What remains
-is smooth but can be sharply curved: a leaf certified with a tiny margin
-next to a critical point just outside it (for instance, a cube face on a
-mirror plane, where the band's normal derivative vanishes) is graded
-towards its crossings but not towards that critical point, and is
-accurate to about $2 \times 10^{-4}$ rather than to rounding ($g$ on
-$E = (y + 0.05)^2 + (x - 1/2)^2 + (z - 1/2)^2/2$).
+is smooth but can be sharply curved, and the fixed rule on each piece
+resolves it the worse the larger the leaf. Against an independent
+error-controlled reference (`tres_serols_oracle`) on cubes of real
+crystals and random tricubics, a cube's $g$ and $\mathrm{Re}\,G$ are
+within a few $10^{-6}$ of their maxima at the 99th percentile (medians
+$10^{-7}$ to $10^{-10}$), and within about $10^{-4}$ at worst: on cubes
+certified whole, and on half-cube leaves next to a mirror face (where the
+band's normal derivative vanishes). Cut into eight, such a leaf's error
+falls by two to three orders.
 
 **Cubes with no certified axis.** Below `max_depth`, a cube where no axis
 can be certified (only at a true critical point of a band) falls back to a
