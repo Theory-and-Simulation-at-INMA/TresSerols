@@ -208,10 +208,6 @@ inline double distance(const Breakpoint& p)
 // left Re G off by 7e-3, 0.25 by 3e-7.
 constexpr double NEAR_END = 0.25;
 
-// A conjugate pair closer to the real axis than this share of the range is
-// taken for a double root split by rounding, and graded as a real point.
-constexpr double DOUBLE_ROOT = 1e-6;
-
 // The Bernstein ellipse parameter of z on [lo, hi], and the one of a real
 // point NEAR_END past an end.
 inline double bernstein_rho(C z, double lo, double hi)
@@ -252,7 +248,7 @@ int breakpoints_from_cubics(const double* const cubics[], int n_cubics,
             // which the rule for pairs (sinh_piece) would resolve as one
             const double x = zi.real(),
                          im = std::abs(zi.imag()) <
-                                      DOUBLE_ROOT * (hi - lo)
+                                      line::DOUBLE_ROOT * (hi - lo)
                                   ? 0.0
                                   : std::abs(zi.imag());
             // inside the ellipse (rho < NEAR_RHO)?

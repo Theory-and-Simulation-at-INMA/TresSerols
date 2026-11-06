@@ -826,9 +826,10 @@ namespace
 // Re G of E = sign (x - x0)^2 + (z - 1/2)^2 + 0.3 y on the unit cube,
 // certified along y: (1 / 0.3) ln|(a - v^2) / (a - v^2 - 0.3)| over x and
 // v = z - 1/2, a = W - sign (x - x0)^2, with v analytic (an antiderivative
-// of ln|a - v^2| is v ln|a - v^2| - 2 v + sqrt(a) ln|(v + sqrt(a)) / (v -
-// sqrt(a))| for a > 0, v ln(v^2 - a) - 2 v + 2 sqrt(-a) atan(v / sqrt(-a))
-// for a < 0) and x by Gauss rules graded towards the x where a = 0 or 1/4.
+// of ln|a - v^2| is (v + s) ln|v + s| + (v - s) ln|v - s| - 2 v, s =
+// sqrt(a), for a >= 0, finite also at v = s; v ln(v^2 - a) - 2 v + 2
+// sqrt(-a) atan(v / sqrt(-a)) for a < 0) and x by Gauss rules graded
+// towards the x where a = 0 or 1/4.
 double face_cube_re_g(double W, double x0, double sign)
 {
     const line::GaussRule01& r = line::gauss_rule01(4);
@@ -838,11 +839,11 @@ double face_cube_re_g(double W, double x0, double sign)
             return v * std::log(v * v - a) - 2.0 * v +
                    2.0 * s * std::atan(v / s);
         }
-        if (a == 0.0)
-            return v == 0.0 ? 0.0 : v * std::log(v * v) - 2.0 * v;
+        auto xlogx = [](double t) {
+            return t == 0.0 ? 0.0 : t * std::log(std::abs(t));
+        };
         const double s = std::sqrt(a);
-        return v * std::log(std::abs(a - v * v)) - 2.0 * v +
-               s * std::log(std::abs((v + s) / (v - s)));
+        return xlogx(v + s) + xlogx(v - s) - 2.0 * v;
     };
     std::vector<double> xb{0.0, x0, 1.0};
     for (double k : {0.0, 0.3})
@@ -875,6 +876,39 @@ double face_cube_re_g(double W, double x0, double sign)
     return sum;
 }
 
+// The energies e with, for each special value of a cube in `special`,
+// that value and the doubles just below and above it: at an exact
+// coincidence of thresholds (a level curve tangent to an edge, a double
+// root that rounding makes exact) the result must match its neighbours.
+std::vector<double> with_neighbours(std::vector<double> e,
+                                    const std::vector<double>& special)
+{
+    for (double v : special)
+        for (double x : {std::nextafter(v, -HUGE_VAL), v,
+                         std::nextafter(v, HUGE_VAL)})
+            e.push_back(x);
+    return e;
+}
+
+// g of E = (x - 1/2)^2 + (z - 1/2)^2 + 0.3 y on the unit cube: (H(W) -
+// H(W - 0.3)) / 0.3, H(t) the area of u^2 + v^2 < t in the centred unit
+// square (pi t up to t = 1/4, then less four circular segments).
+double face_minimum_g(double W)
+{
+    auto H = [](double t) {
+        if (t <= 0.0)
+            return 0.0;
+        if (t <= 0.25)
+            return M_PI * t;
+        if (t < 0.5) {
+            const double r = std::sqrt(t - 0.25);
+            return M_PI * t - 4.0 * t * std::atan(2.0 * r) + 2.0 * r;
+        }
+        return 1.0;
+    };
+    return (H(W) - H(W - 0.3)) / 0.3;
+}
+
 } // namespace
 
 TEST(Quadrature, FaceMinimumAgainstClosedForm)
@@ -891,22 +925,30 @@ TEST(Quadrature, FaceMinimumAgainstClosedForm)
     c[4] = 0.3;   // y
     const std::vector<Leaf> leaves =
         build_leaf_decomposition(c.data(), 6);
-    const std::vector<double> e{-0.05, -0.02, -0.005, -0.001, 0.001,
-                                0.01,  0.1,   0.3,    0.6,    0.79,
-                                0.801, 0.81,  0.84};
+    // and the special values: the minimum, the lower face's level circle
+    // tangent to the edges (0.25) and through the corners (0.5), the same
+    // for the upper face (0.3, 0.55, 0.8)
+    const std::vector<double> e =
+        with_neighbours({-0.05, -0.02, -0.005, -0.001, 0.001, 0.01, 0.1,
+                         0.6, 0.79, 0.801, 0.81, 0.84},
+                        {0.0, 0.25, 0.3, 0.5, 0.55, 0.8});
     const std::size_t n_e = e.size();
-    std::vector<double> vol(n_e), reg(n_e), dos(n_e), ex(n_e);
+    std::vector<double> vol(n_e), reg(n_e), dos(n_e), ex(n_e), exg(n_e);
     cube_scan(c.data(), leaves, e, vol, reg, dos);
-    double r_scale = 0.0;
+    double r_scale = 0.0, g_scale = 0.0;
     for (std::size_t w = 0; w < n_e; ++w) {
         ex[w] = face_cube_re_g(e[w], 0.5, 1.0);
+        exg[w] = face_minimum_g(e[w]);
         r_scale = std::max(r_scale, std::abs(ex[w]));
+        g_scale = std::max(g_scale, std::abs(exg[w]));
     }
     // (to 7.7e-7, the near misses to 2e-8: graded towards the conjugate
     // pairs, sinh_piece)
-    for (std::size_t w = 0; w < n_e; ++w)
+    for (std::size_t w = 0; w < n_e; ++w) {
         EXPECT_NEAR(reg[w], ex[w], 2e-6 * r_scale)
             << "Re G, W " << e[w];
+        EXPECT_NEAR(dos[w], exg[w], 2e-6 * g_scale) << "g, W " << e[w];
+    }
 }
 
 TEST(Quadrature, SaddleFaceAgainstClosedForm)
@@ -924,8 +966,11 @@ TEST(Quadrature, SaddleFaceAgainstClosedForm)
     c[4] = 0.3;   // y
     const std::vector<Leaf> leaves =
         build_leaf_decomposition(c.data(), 6);
-    const std::vector<double> e{0.1, 0.24, 0.249, 0.2501, 0.251, 0.26,
-                                0.3, 0.4,  0.54,  0.551,  0.6};
+    // and the special values (the faces' corner, edge and saddle values)
+    const std::vector<double> e = with_neighbours(
+        {0.1, 0.24, 0.249, 0.2501, 0.251, 0.26, 0.4, 0.54, 0.551, 0.6},
+        {-0.36, -0.16, -0.11, -0.06, 0.0, 0.09, 0.14, 0.19, 0.25, 0.3,
+         0.39, 0.55});
     const std::size_t n_e = e.size();
     std::vector<double> vol(n_e), reg(n_e), dos(n_e), ex(n_e);
     cube_scan(c.data(), leaves, e, vol, reg, dos);

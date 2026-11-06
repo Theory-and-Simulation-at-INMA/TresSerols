@@ -89,16 +89,22 @@ public:
     // at an extremum inside (W ~ h0 + h''/2 (x - x0)^2, a conjugate pair x0
     // +- i sqrt(2 |h0 - E| / |h''|)) or just past an end (W ~ h + h' (x -
     // x0), crossing at a distance |h - E| / |h'| outside): appends (x, how
-    // far its singular point lies beyond x) for those within `reach`.
+    // far its singular point lies beyond x) for those within `reach`. A
+    // branch that reaches E exactly at an extremum or at an end gives (x,
+    // 0), a turning point there.
     void near_misses(double E, double reach,
                      std::vector<std::pair<double, double>>& out) const
     {
         for (const Point& p : extrema_) {
-            // a minimum above E or a maximum below it: not reached
-            if (!((p.h - E) * p.d > 0.0))
+            // a minimum above E or a maximum below it: not reached (and
+            // reached exactly, or missed by a pair at rounding distance:
+            // a double turning point at x0, s = 0)
+            if (!((p.h - E) * p.d >= 0.0))
                 continue;
-            const double s =
+            double s =
                 std::sqrt(2.0 * std::abs(p.h - E) / std::abs(p.d));
+            if (s < DOUBLE_ROOT)
+                s = 0.0;
             if (s < reach)
                 out.emplace_back(p.x, s);
         }
@@ -106,9 +112,10 @@ public:
             if (p.d == 0.0)
                 continue;
             // the crossing of the tangent, outside the end (x0 = 0: at
-            // negative distance from it)
+            // negative distance from it), or at it (a turning point at the
+            // end, which the sign changes of breakpoints do not see)
             const double t = (E - p.h) / p.d;
-            const bool outside = p.x == 0.0 ? t < 0.0 : t > 0.0;
+            const bool outside = p.x == 0.0 ? t <= 0.0 : t >= 0.0;
             if (outside && std::abs(t) < reach)
                 out.emplace_back(p.x, std::abs(t));
         }
@@ -131,6 +138,12 @@ public:
             if (a.size() != b.size())
                 continue;
             for (std::size_t k = 0; k < a.size(); ++k) {
+                // a sample on E exactly (an exact coincidence: a level
+                // curve tangent to an edge) is a turning point itself
+                if (a[k] == E)
+                    out.push_back(x_[j]);
+                if (j + 2 == x_.size() && b[k] == E)
+                    out.push_back(x_[j + 1]);
                 if (!((a[k] - E) * (b[k] - E) < 0.0))
                     continue;
                 double lo = x_[j], hi = x_[j + 1];

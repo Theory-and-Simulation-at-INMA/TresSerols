@@ -376,6 +376,13 @@ inline void graded_piece(double near, double far, double s, int k,
 // rule on the rest by 1e-6, which also integrates ln x to 1e-6.
 constexpr double GRADED_SHARE = 0.25;
 
+// A conjugate pair closer to the real axis than this share of the range
+// (of a line's cubic, or of a turning curve's near miss) is taken for a
+// double root split by rounding, and graded as a real point: at a double
+// root the solver's imaginary parts are ~sqrt(eps), and the map for pairs
+// (sinh_piece) would resolve the pair as one.
+constexpr double DOUBLE_ROOT = 1e-6;
+
 // The two 6-point Gauss-Legendre rules on the piece from `near` to
 // `far` after x = c + d sinh(u), d > 0, split at the midpoint in u: for a
 // conjugate pair c +- i d at or beyond `near`, which the substitution
