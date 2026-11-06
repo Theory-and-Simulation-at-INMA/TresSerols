@@ -22,6 +22,7 @@ COLUMNS = (
     "reg",
     "err",
     "lines",
+    "bad",
 )
 
 

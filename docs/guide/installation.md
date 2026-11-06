@@ -83,9 +83,11 @@ uv run pytest tests/                                   # Python, end to end
 ctest --test-dir build/cpp                             # C++ (and Fortran)
 ```
 
-The C++ build also makes `tres_serols_oracle`, an independent and slow
-reference for the certified leaves' transverse quadrature (not run by
-`ctest`; see the README's Testing section).
+With `-DTRES_SEROLS_BUILD_ORACLE=ON` (off by default; it needs GCC's
+`__float128` and libquadmath) the C++ build also makes
+`tres_serols_oracle`, an independent and slow reference for the certified
+leaves' transverse quadrature (not run by `ctest`; see the README's
+Testing section).
 
 ## This documentation
 

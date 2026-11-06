@@ -468,6 +468,7 @@ cpp/
     tests/                GoogleTest unit tests (ctest), and
                           transverse_oracle.cpp: tres_serols_oracle, an
                           independent reference for the certified leaves
+                          (TRES_SEROLS_BUILD_ORACLE)
 fortran/                the Fortran interface (TRES_SEROLS_BUILD_FORTRAN)
     src/tres_serols.f90   module tres_serols: natural-order arrays, options,
                           results, stat/errmsg
@@ -570,16 +571,20 @@ cmake -S . -B build/cpp -G Ninja && ninja -C build/cpp && ctest --test-dir build
 
 With `-DTRES_SEROLS_BUILD_FORTRAN=ON`, `ctest` also runs the Fortran tests.
 
-`tres_serols_oracle` (built with the C++ tests, not run by `ctest`) is an
-independent reference for the certified leaves' transverse quadrature, for
-checking it on patches that have no closed form. For every certified leaf
-of each patch it integrates $`N`$, $`g`$ and $`\mathrm{Re}\,G`$ with its own
-exact line integrals (long double) and an error-controlled transverse rule
-(15-point Gauss–Kronrod panels bisected by their error estimates, split
-only where the integrand is singular), and writes them next to the
-library's result for that leaf:
+`tres_serols_oracle` (with `-DTRES_SEROLS_BUILD_ORACLE=ON`, off by default;
+not run by `ctest`) is an independent reference for the certified leaves'
+transverse quadrature, for checking it on patches that have no closed form.
+For every certified leaf of each patch it integrates $`N`$, $`g`$ and
+$`\mathrm{Re}\,G`$ with its own exact line integrals (in long double, and in
+quadruple precision for lines whose roots nearly coincide, which is why it
+needs GCC's `__float128` and libquadmath) and an error-controlled
+transverse rule (15-point Gauss–Kronrod panels bisected by their error
+estimates, split only where the integrand is singular), and writes them
+next to the library's result for that leaf:
 
 ```
+cmake -S . -B build/cpp -G Ninja -DTRES_SEROLS_BUILD_ORACLE=ON
+ninja -C build/cpp tres_serols_oracle
 build/cpp/cpp/tests/tres_serols_oracle input output [tolerance] [max panels]
 ```
 

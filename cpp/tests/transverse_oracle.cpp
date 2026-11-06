@@ -19,7 +19,8 @@
 // 64 coefficients (c[16 i + 4 j + k] of x^i y^j z^k) and its energies.
 // output: per certified leaf and energy, "id leaf axis volume range W" and
 // N, g, Re G of the library and of the oracle, the oracle's error
-// estimate (relative to the leaf's scales) and its number of lines.
+// estimate (relative to the leaf's scales), its number of lines and the
+// number of non-finite line values (0 unless the cap in adapt failed).
 
 #include "bernstein_bridge.hpp"
 #include "quadrature.hpp"
@@ -34,6 +35,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <quadmath.h>
 #include <queue>
 #include <string>
 #include <vector>
@@ -182,75 +184,14 @@ Q operator*(ld w, const Q& q)
     return {w * q.n, w * q.g, w * q.r};
 }
 
-// PV int_ya^yb dy / (W - E) by adaptive Gauss-Kronrod on the integrand
-// with the crossing's pole subtracted, for nearly coincident roots.
-ld pv_adaptive(const Cubic& p, ld ya, ld yb, bool crossing, ld r)
-{
-    const ld dr = crossing ? deriv(p, r) : 0;
-    auto f = [&](ld y) {
-        ld v = -1 / value(p, y);
-        if (crossing)
-            v += 1 / (dr * (y - r));
-        return v;
-    };
-    struct Seg
-    {
-        ld a, b, k, e;
-    };
-    auto eval = [&](ld a, ld b) {
-        ld k = 0, g = 0;
-        for (int i = 0; i < NK; ++i) {
-            const ld v = f(a + (b - a) * (XK[i] + 1) / 2);
-            k += WK[i] * v;
-            g += WG[i] * v;
-        }
-        return Seg{a, b, k * (b - a) / 2,
-                   std::abs(k - g) * (b - a) / 2};
-    };
-    std::vector<ld> cuts{ya, yb};
-    if (crossing)
-        cuts.push_back(r);
-    for (const cld& z : roots(p))
-        if (z.real() > ya && z.real() < yb)
-            cuts.push_back(z.real());
-    std::sort(cuts.begin(), cuts.end());
-    std::vector<Seg> segs;
-    for (std::size_t i = 0; i + 1 < cuts.size(); ++i)
-        if (cuts[i + 1] - cuts[i] > 1e-18L * (yb - ya))
-            segs.push_back(eval(cuts[i], cuts[i + 1]));
-    for (int it = 0; it < 4000; ++it) {
-        ld total = 0, emax = 0;
-        std::size_t worst = 0;
-        for (std::size_t i = 0; i < segs.size(); ++i) {
-            total += std::abs(segs[i].k);
-            if (segs[i].e > emax) {
-                emax = segs[i].e;
-                worst = i;
-            }
-        }
-        ld esum = 0;
-        for (const Seg& s : segs)
-            esum += s.e;
-        if (esum < 1e-14L * (total + 1e-300L))
-            break;
-        const Seg s = segs[worst];
-        const ld m = (s.a + s.b) / 2;
-        segs[worst] = eval(s.a, m);
-        segs.push_back(eval(m, s.b));
-    }
-    ld out = 0;
-    for (const Seg& s : segs)
-        out += s.k;
-    if (crossing)
-        out -= std::log(std::abs((yb - r) / (ya - r))) / dr;
-    return out;
-}
-
 // The line integrals on the line with cubic A (ascending, in the certified
 // coordinate) over [ya, yb]: N the length where E < W, g = 1 / |E'| at the
-// crossing, Re G = PV int dy / (W - E).
-Q line_integrals(Cubic p, ld W, ld ya, ld yb)
+// crossing, Re G = PV int dy / (W - E). With two roots closer than 1e-7 of
+// the line (ill) the partial fractions cancel; line_integrals_quad redoes
+// the line.
+Q line_integrals(Cubic p, ld W, ld ya, ld yb, bool& ill)
 {
+    ill = false;
     p[0] -= W;
     const ld span = yb - ya, fa = value(p, ya), fb = value(p, yb);
     Q q;
@@ -289,7 +230,7 @@ Q line_integrals(Cubic p, ld W, ld ya, ld yb)
         for (std::size_t j = i + 1; j < z.size(); ++j)
             sep = std::min(sep, std::abs(z[i] - z[j]));
     if (sep < 1e-7L * span) {
-        q.r = pv_adaptive(p, ya, yb, crossing, r);
+        ill = true; // the partial fractions cancel: line_integrals_quad
         return q;
     }
     const ld tiny = 1e-18L * span;
@@ -313,6 +254,134 @@ Q line_integrals(Cubic p, ld W, ld ya, ld yb)
     }
     q.r = -s;
     return q;
+}
+
+// --- nearly coincident roots in quadruple precision ------------------------
+//
+// Next to a double root (a mirror face, where dE/dy = 0 on the whole face,
+// makes every line along the face crossing curve one) the line integrals
+// are large but determined by the patch's coefficients, which are exact
+// doubles: the line's cubic, its roots and its partial fractions in
+// __float128 (34 digits) resolve roots down to ~1e-15 apart.
+
+using qd = __float128;
+using cqd = __complex128;
+using CubicQ = std::array<qd, 4>;
+
+cqd make_cqd(qd re, qd im)
+{
+    cqd z;
+    __real__ z = re;
+    __imag__ z = im;
+    return z;
+}
+
+qd value_q(const CubicQ& p, qd x)
+{
+    return p[0] + x * (p[1] + x * (p[2] + x * p[3]));
+}
+
+cqd value_q(const CubicQ& p, cqd x)
+{
+    return p[0] + x * (p[1] + x * (p[2] + x * p[3]));
+}
+
+qd deriv_q(const CubicQ& p, qd x)
+{
+    return p[1] + x * (2 * p[2] + 3 * x * p[3]);
+}
+
+cqd deriv_q(const CubicQ& p, cqd x)
+{
+    return p[1] + x * (2 * p[2] + 3 * x * p[3]);
+}
+
+// the cubic along axis d through q (q[d] ignored), in quad
+CubicQ along_q(const double c[64], int d, const ld q[3])
+{
+    CubicQ A{};
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            for (int k = 0; k < 4; ++k) {
+                const int e[3] = {i, j, k};
+                qd t = c[16 * i + 4 * j + k];
+                for (int m = 0; m < 3; ++m)
+                    if (m != d)
+                        for (int r = 0; r < e[m]; ++r)
+                            t *= qd(q[m]);
+                A[e[d]] += t;
+            }
+    return A;
+}
+
+Q line_integrals_quad(CubicQ p, qd W, qd ya, qd yb)
+{
+    p[0] -= W;
+    const qd span = yb - ya, fa = value_q(p, ya), fb = value_q(p, yb);
+    Q out;
+    bool crossing = false;
+    qd r = 0;
+    if (fa < 0 && fb < 0)
+        out.n = ld(span);
+    else if ((fa < 0) != (fb < 0)) {
+        crossing = true;
+        qd lo = ya, hi = yb;
+        r = (lo + hi) / 2;
+        for (int it = 0; it < 400; ++it) {
+            const qd f = value_q(p, r);
+            ((f < 0) == (fa < 0) ? lo : hi) = r;
+            const qd dv = deriv_q(p, r);
+            qd nr = dv != 0 ? r - f / dv : (lo + hi) / 2;
+            if (!(nr > lo && nr < hi))
+                nr = (lo + hi) / 2;
+            if (fabsq(nr - r) <= qd(1e-33) * (1 + fabsq(r))) {
+                r = nr;
+                break;
+            }
+            r = nr;
+        }
+        out.n = ld(fa < 0 ? r - ya : yb - r);
+        out.g = ld(1 / fabsq(deriv_q(p, r)));
+    }
+    // the roots: the double-precision ones, polished by Newton in quad
+    Cubic pl;
+    for (int k = 0; k < 4; ++k)
+        pl[k] = ld(p[k]);
+    std::vector<cqd> z;
+    for (const cld& z0 : roots(pl)) {
+        cqd zq = make_cqd(z0.real(), z0.imag());
+        for (int it = 0; it < 400; ++it) {
+            const cqd dv = deriv_q(p, zq);
+            if (cabsq(dv) == 0)
+                break;
+            const cqd step = value_q(p, zq) / dv;
+            zq -= step;
+            if (cabsq(step) <= qd(1e-33) * (1 + cabsq(zq)))
+                break;
+        }
+        z.push_back(zq);
+    }
+    // PV int dy / (W - E) = -sum_k [ln(y - z_k)]_ya^yb / p'(z_k)
+    const qd tiny = qd(1e-33) * span;
+    qd s = 0;
+    for (const cqd& zk : z) {
+        if (crossing && cabsq(zk - make_cqd(r, 0)) < qd(1e-20) * span)
+            s += logq(fmaxq(fabsq(yb - r), tiny) /
+                      fmaxq(fabsq(ya - r), tiny)) /
+                 deriv_q(p, r);
+        else if (fabsq(__imag__ zk) < qd(1e-30) * span) {
+            const qd x = __real__ zk;
+            s += logq(fmaxq(fabsq(yb - x), tiny) /
+                      fmaxq(fabsq(ya - x), tiny)) /
+                 deriv_q(p, x);
+        }
+        else
+            s += __real__((clogq(make_cqd(yb, 0) - zk) -
+                           clogq(make_cqd(ya, 0) - zk)) /
+                          deriv_q(p, zk));
+    }
+    out.r = ld(-s);
+    return out;
 }
 
 // --- the transverse rule --------------------------------------------------
@@ -384,9 +453,13 @@ std::vector<Panel> segment_panels(ld a, ld b, int ka, int kb,
 
 // Bisect the panels with the largest normalized errors until the sum of
 // the refinable ones is within tol. A panel whose nearest node would come
-// within rounding of its end (t^k vanishing next to it) is final: its
-// error is accepted, and does not hold up the others. Returns the
-// integral and the total estimate, the final panels' included.
+// within 1e-11 of its end (relative to the coordinates) is final: next to
+// a singular point (a double root at a line's end, where the line's PV
+// integral diverges) the lines' values depend on E - W at the end, which
+// the rounding of their coefficients (1e-16) no longer determines closer
+// than that. Its error estimate is accepted, reported in the total, and
+// does not hold up the others. Returns the integral and the total
+// estimate, the final panels' included.
 template<class F>
 std::pair<Q, ld> adapt(std::vector<Panel> panels, const ld scale[3],
                        ld tol, int max_panels, const F& f)
@@ -412,7 +485,7 @@ std::pair<Q, ld> adapt(std::vector<Panel> panels, const ld scale[3],
         const ld half = (p.t1 - p.t0) / 2;
         const ld t_near = p.t0 + half * (XK[0] + 1) / 2;
         if (p.L * std::pow(t_near, ld(p.k)) <
-            1e-15L * (std::abs(p.end) + p.L)) {
+            1e-11L * (std::abs(p.end) + p.L)) {
             total -= e;
             accepted += e;
             continue;
@@ -523,9 +596,10 @@ public:
     }
 
     // N, g, Re G at W; the error estimate (normalized) and the line count
-    Q integrate(ld W, ld& err, long& lines)
+    Q integrate(ld W, ld& err, long& lines, long& bad)
     {
         lines_ = 0;
+        bad_ = 0;
         const ld olo = lo_[outer_], ohi = hi_[outer_];
         std::vector<Cubic> edges;
         for (int f = 0; f < 2; ++f)
@@ -551,6 +625,7 @@ public:
         const auto [q, e] = adapt(panels, scale_, tol_, max_panels_, f);
         err = e;
         lines = lines_;
+        bad = bad_;
         return q;
     }
 
@@ -598,7 +673,17 @@ private:
         q[outer_] = o;
         q[inner_] = i;
         q[a_] = 0;
-        return line_integrals(along(a_, q), W, lo_[a_], hi_[a_]);
+        bool ill;
+        Q v = line_integrals(along(a_, q), W, lo_[a_], hi_[a_], ill);
+        if (ill)
+            v = line_integrals_quad(along_q(c_, a_, q), qd(W),
+                                    qd(lo_[a_]), qd(hi_[a_]));
+        // (a non-finite value would mean an exact double root on a node,
+        // and is counted)
+        for (ld x : {v.n, v.g, v.r})
+            if (!std::isfinite(x))
+                ++bad_;
+        return v;
     }
 
     Q inner_integral(ld o, ld W)
@@ -719,7 +804,7 @@ private:
     int max_panels_;
     int a_, inner_, outer_;
     ld lo_[3], hi_[3], volume_, range_, scale_[3];
-    long lines_ = 0;
+    long lines_ = 0, bad_ = 0;
     std::vector<ld> extrema_;
     bool extrema_done_ = false;
 };
@@ -774,15 +859,15 @@ int main(int argc, char** argv)
             OracleLeaf oracle(p.c.data(), leaf, tol, max_panels);
             for (std::size_t w = 0; w < n; ++w) {
                 ld err;
-                long count;
-                const Q q = oracle.integrate(p.W[w], err, count);
+                long count, bad;
+                const Q q = oracle.integrate(p.W[w], err, count, bad);
                 out += fmt::format(
                     "{} {} {} {:.17g} {:.17g} {:.17g} {:.17g} {:.17g} "
-                    "{:.17g} {:.17g} {:.17g} {:.17g} {:.3g} {}\n",
+                    "{:.17g} {:.17g} {:.17g} {:.17g} {:.3g} {} {}\n",
                     p.id, li, leaf.axis, double(oracle.volume()),
                     double(oracle.range()), p.W[w], vol[w], dos[w],
                     reg[w], double(q.n), double(q.g), double(q.r),
-                    double(err), count);
+                    double(err), count, bad);
             }
         }
         lines[pi] = out;
