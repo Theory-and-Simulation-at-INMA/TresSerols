@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "tres_serols"
-version = "0.8.4"
+version = "0.9.0"
 description = "Brillouin-zone integration of densities of states and Green's functions of band structures (phonons, electrons, ...) from tricubic interpolation on a periodic grid"
 readme = "README.md"
 license = "Apache-2.0"
