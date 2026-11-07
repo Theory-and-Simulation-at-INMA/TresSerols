@@ -159,17 +159,16 @@ private:
     double G_[4][4][4][4];
 };
 
-// P(t) = W^2 - W s(t) + (s(t)^2 - d(t)) / 4, degree 6.
+// P(t) = a(t)^2 - d(t) / 4, a = W - s / 2, degree 6. (Not W^2 - W s +
+// (s^2 - d) / 4: next to an optical pair's own energy W^2 and s^2 / 4
+// cancel, and their rounding swamps P's small coefficients.)
 void pair_polynomial(const LineData& L, double W, double P[7])
 {
+    const double a[4] = {W - 0.5 * L.s[0], -0.5 * L.s[1], -0.5 * L.s[2],
+                         -0.5 * L.s[3]};
     for (int i = 0; i < 7; ++i)
         P[i] = -0.25 * L.d[i];
-    for (int i = 0; i < 4; ++i)
-        for (int j = 0; j < 4; ++j)
-            P[i + j] += 0.25 * L.s[i] * L.s[j];
-    for (int i = 0; i < 4; ++i)
-        P[i] -= W * L.s[i];
-    P[0] += W * W;
+    add_product(a, 3, a, 3, 1.0, P);
 }
 
 using RootCache6 = RootCache<6>;

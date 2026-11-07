@@ -430,6 +430,67 @@ TEST(PairQuadrature, EnergyAtADegenerateCorner)
     }
 }
 
+TEST(PairQuadrature, ShiftedPairTouchingAtACorner)
+{
+    // Sheets E0 + c(x) +- |v(x)| / 2 touching along the x axis, c's
+    // minimum at the first corner, as at an optical doublet of BAs (E0 =
+    // 13451.77). Shifted by E0, with W, any pair must give what it gives
+    // unshifted: P assembled as W^2 - W s + (s^2 - d) / 4 lost the small
+    // coefficients to the cancellation of W^2 and s^2 / 4 (at one W, an
+    // exact double root at the corner and Re G ~ 1e272).
+    const double E0 = 13451.769998005115;
+    auto run = [](double shift, const std::vector<double>& w,
+                  int depth) {
+        std::array<double, 64> S{};
+        std::array<std::array<double, 64>, 3> V{};
+        auto at = [](int i, int j, int k) {
+            return 16 * i + 4 * j + k;
+        };
+        // s = 2 (shift + x^2 + y^2 / 2 + 0.8 z^2 + 0.3 x y)
+        S[0] = 2.0 * shift;
+        S[at(2, 0, 0)] = 2.0;
+        S[at(0, 2, 0)] = 1.0;
+        S[at(0, 0, 2)] = 1.6;
+        S[at(1, 1, 0)] = 0.6;
+        // v = 0.4 (y, z, y - z) (1 + x)
+        for (int i : {0, 1}) {
+            V[0][at(i, 1, 0)] = 0.4;
+            V[1][at(i, 0, 1)] = 0.4;
+            V[2][at(i, 1, 0)] = 0.4;
+            V[2][at(i, 0, 1)] = -0.4;
+        }
+        const PairPatch patch{S.data(),
+                              {V[0].data(), V[1].data(), V[2].data()}};
+        const auto leaves = build_pair_leaf_decomposition(patch, depth);
+        std::vector<double> W(w.size());
+        for (std::size_t i = 0; i < w.size(); ++i)
+            W[i] = shift + w[i];
+        std::array<std::vector<double>, 3> out;
+        for (auto& v : out)
+            v.assign(w.size(), 0.0);
+        pair_cube_scan(patch, leaves, W, out[0], out[1], out[2]);
+        return out;
+    };
+    // the shifted energies' offsets, exact (Sterbenz): E0 itself, its
+    // neighbouring doubles, and energies across the sheets
+    std::vector<double> w{0.0, std::nextafter(E0, 0.0) - E0,
+                          std::nextafter(E0, 2.0 * E0) - E0};
+    for (double x : {-0.5, 0.01, 0.1, 0.4, 0.9, 1.7, 2.5})
+        w.push_back((E0 + x) - E0);
+    for (int depth : {0, 1}) {
+        const auto ref = run(0.0, w, depth), got = run(E0, w, depth);
+        for (int q = 0; q < 3; ++q) {
+            double scale = 0.0;
+            for (double x : ref[q])
+                scale = std::max(scale, std::abs(x));
+            for (std::size_t i = 0; i < w.size(); ++i)
+                EXPECT_NEAR(got[q][i], ref[q][i], 1e-9 * scale)
+                    << "depth " << depth << " quantity " << q << " w "
+                    << w[i];
+        }
+    }
+}
+
 TEST(PairQuadrature, VelocityOfLinearSheets)
 {
     // S = 2 a.x and v = (2 b.x, 0, 0) on the cube, where b.x >= 0: the
