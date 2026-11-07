@@ -99,7 +99,7 @@ public:
             // a minimum above E or a maximum below it: not reached (and
             // reached exactly, or missed by a pair at rounding distance:
             // a double turning point at x0, s = 0)
-            if (!((p.h - E) * p.d >= 0.0))
+            if (p.d > 0.0 ? p.h < E : p.d < 0.0 && p.h > E)
                 continue;
             double s =
                 std::sqrt(2.0 * std::abs(p.h - E) / std::abs(p.d));
@@ -144,7 +144,9 @@ public:
                     out.push_back(x_[j]);
                 if (j + 2 == x_.size() && b[k] == E)
                     out.push_back(x_[j + 1]);
-                if (!((a[k] - E) * (b[k] - E) < 0.0))
+                // (compared, not multiplied: the product of the two
+                // differences underflows to -0 next to a subnormal E)
+                if (!((a[k] < E && b[k] > E) || (a[k] > E && b[k] < E)))
                     continue;
                 double lo = x_[j], hi = x_[j + 1];
                 const bool rising = a[k] < E;

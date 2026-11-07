@@ -909,6 +909,45 @@ double face_minimum_g(double W)
     return (H(W) - H(W - 0.3)) / 0.3;
 }
 
+// g of E = (z - 1/2)^2 - (x - 0.6)^2 + 0.3 y on the unit cube: (1 / 0.3)
+// the integral over x of L(W + (x - 0.6)^2) - L(W - 0.3 + (x - 0.6)^2), L(t)
+// = min(1, 2 sqrt(t)) the length of (z - 1/2)^2 < t in [0, 1], by Gauss
+// rules graded towards the x where the argument is 0 or 1/4.
+double saddle_face_g(double W)
+{
+    const line::GaussRule01& r = line::gauss_rule01(4);
+    auto L = [](double t) {
+        return t <= 0.0 ? 0.0 : std::min(1.0, 2.0 * std::sqrt(t));
+    };
+    std::vector<double> xb{0.0, 0.6, 1.0};
+    for (double k : {0.0, 0.3})
+        for (double t : {k - W, k + 0.25 - W})
+            if (t > 0.0)
+                for (double sg : {-1.0, 1.0}) {
+                    const double x = 0.6 + sg * std::sqrt(t);
+                    if (x > 0.0 && x < 1.0)
+                        xb.push_back(x);
+                }
+    std::sort(xb.begin(), xb.end());
+    double sum = 0.0;
+    for (std::size_t i = 0; i + 1 < xb.size(); ++i) {
+        const double p = xb[i], q = xb[i + 1], d = 0.5 * (q - p);
+        for (int k = 1; k <= 45; ++k)
+            for (int side = 0; side < 2; ++side) {
+                const double s0 = d * std::ldexp(1.0, -k),
+                             s1 = d * std::ldexp(1.0, 1 - k);
+                for (std::size_t j = 0; j < r.x.size(); ++j) {
+                    const double x = side ? q - s0 - (s1 - s0) * r.x[j]
+                                          : p + s0 + (s1 - s0) * r.x[j];
+                    const double v = (x - 0.6) * (x - 0.6);
+                    sum += (s1 - s0) * r.w[j] *
+                           (L(W + v) - L(W - 0.3 + v)) / 0.3;
+                }
+            }
+    }
+    return sum;
+}
+
 } // namespace
 
 TEST(Quadrature, FaceMinimumAgainstClosedForm)
@@ -985,6 +1024,81 @@ TEST(Quadrature, SaddleFaceAgainstClosedForm)
     for (std::size_t w = 0; w < n_e; ++w)
         EXPECT_NEAR(reg[w], ex[w], 3e-6 * r_scale)
             << "Re G, W " << e[w];
+}
+
+TEST(Quadrature, SaddleFaceInEveryOrientation)
+{
+    // The saddle cube of SaddleFaceAgainstClosedForm with its axes in each
+    // of the six orders (which transverse axis is the outer one changes),
+    // g and Re G. Its lower face's saddle value is 0, so the subnormals
+    // next to it are special values too: at W = -5e-324 the turning
+    // curves' samples differ from W by subnormals, and the product of two
+    // such differences underflowed to -0 and hid their sign change (g
+    // 2.3e-3 high with the axes in the order 120).
+    // the coefficient of x^i y^j z^k in the cube's own axes, (z - 1/2)^2 -
+    // (x - 0.6)^2 + 0.3 y
+    auto own = [](int i, int j, int k) {
+        const int n = i + j + k;
+        if (n == 0)
+            return -0.11;
+        if (n != i && n != j && n != k)
+            return 0.0;
+        if (i == 1)
+            return 1.2;
+        if (i == 2)
+            return -1.0;
+        if (j == 1)
+            return 0.3;
+        if (k == 1)
+            return -1.0;
+        if (k == 2)
+            return 1.0;
+        return 0.0;
+    };
+    const std::vector<double> e =
+        with_neighbours({-1e-320, 1e-12, -0.5, -0.37, 0.1, 0.26, 0.4},
+                        {-0.36, -0.16, -0.11, -0.06, 0.0, 0.09, 0.14,
+                         0.19, 0.25, 0.3, 0.39, 0.55});
+    const std::size_t n_e = e.size();
+    std::vector<double> exg(n_e), exr(n_e);
+    double g_scale = 0.0, r_scale = 0.0;
+    for (std::size_t w = 0; w < n_e; ++w) {
+        exg[w] = saddle_face_g(e[w]);
+        exr[w] = face_cube_re_g(e[w], 0.6, -1.0);
+        g_scale = std::max(g_scale, exg[w]);
+        r_scale = std::max(r_scale, std::abs(exr[w]));
+    }
+    std::array<int, 3> perm{0, 1, 2};
+    do {
+        std::array<double, 64> c{};
+        for (int a = 0; a < 4; ++a)
+            for (int b = 0; b < 4; ++b)
+                for (int d = 0; d < 4; ++d) {
+                    // the cube's axis perm[m] is the library's axis m
+                    const std::array<int, 3> p{a, b, d};
+                    std::array<int, 3> q{};
+                    for (int m = 0; m < 3; ++m)
+                        q[perm[m]] = p[m];
+                    c[16 * a + 4 * b + d] = own(q[0], q[1], q[2]);
+                }
+        const std::vector<Leaf> leaves =
+            build_leaf_decomposition(c.data(), 6);
+        std::vector<double> vol(n_e), reg(n_e), dos(n_e);
+        cube_scan(c.data(), leaves, e, vol, reg, dos);
+        // (Re G to 4e-5 with (z - 1/2)^2 the outer axis, at and below the
+        // minimum -0.36: the inner lines' crossing just past x = 0 lies
+        // 0.27 outside towards z = 0 and 1, beyond the graded rule's
+        // reach, NEAR_END; the plain rule's error there is the size
+        // effect of a whole-cube leaf. 3e-6 with -(x - 0.6)^2 outer.)
+        for (std::size_t w = 0; w < n_e; ++w) {
+            EXPECT_NEAR(dos[w], exg[w], 2e-6 * g_scale)
+                << "g, W " << e[w] << ", axes " << perm[0] << perm[1]
+                << perm[2];
+            EXPECT_NEAR(reg[w], exr[w], 6e-5 * r_scale)
+                << "Re G, W " << e[w] << ", axes " << perm[0] << perm[1]
+                << perm[2];
+        }
+    } while (std::next_permutation(perm.begin(), perm.end()));
 }
 
 TEST(Quadrature, NearlyTangentLinesAreNoCrossings)
