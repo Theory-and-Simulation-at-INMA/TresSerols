@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(tres_serols VERSION 0.9.1 LANGUAGES C CXX)
+project(tres_serols VERSION 0.9.2 LANGUAGES C CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
