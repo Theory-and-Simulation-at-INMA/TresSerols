@@ -229,6 +229,15 @@ History of the stored tests/reference/<case>.npz:
   cube, against the oracle tres_serols_oracle, N 1.75e-3 and g 1 % low).
   The totals moved by up to 1.2e-7 (N) and 2.1e-4 (g, tetragonal; TiNiSn
   6.8e-6, Si 7.3e-7) of their maxima; Re G is unchanged.
+- silicon and tinisn re-baselined when the pair polynomial was assembled
+  as (W - s/2)^2 - d/4 instead of W^2 - W s + (s^2 - d)/4, whose
+  cancellation left rounding noise in P's small coefficients. One energy
+  of each moved: TiNiSn at 2238.48 by 5.0e-8 (N), 1.0e-4 (g) and 6.3e-4
+  (Re G) of the maxima, the old values noise (Re G jumped by up to 8e-4
+  between neighbouring doubles; now smooth, the same alone or in the
+  batch); Si at 8113.35 by 1.6e-5 (g) and 5.2e-6 (Re G), an energy
+  sensitive to rounding either way (Re G jumps by 3e-5 at +-1e-9 relative
+  before, 7e-6 after, and its value now depends on the batch by 6e-6).
 
     python tests/reference/generate.py [repository root] [case ...]
 
