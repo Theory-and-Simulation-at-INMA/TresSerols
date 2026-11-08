@@ -23,6 +23,56 @@ def silicon():
     )
 
 
+@pytest.fixture(scope="module")
+def unstable():
+    """A chain of inverted springs (one atom, 2 x 1 x 1 supercell,
+    translational sum rule exact): every mode away from Gamma is
+    unstable, and no two bands are degenerate."""
+    phonopy = pytest.importorskip("phonopy")
+    from phonopy.structure.atoms import PhonopyAtoms
+
+    cell = PhonopyAtoms(
+        symbols=["Si"], cell=np.eye(3), scaled_positions=[[0, 0, 0]]
+    )
+    ph = phonopy.Phonopy(
+        cell, supercell_matrix=np.diag([2, 1, 1]), log_level=0
+    )
+    K = np.diag([1.0, 2.0, 3.0])
+    ph.force_constants = np.array([[-K, K], [K, -K]])
+    return ph
+
+
+@pytest.mark.parametrize("modes", [False, True])
+@pytest.mark.parametrize("chunk", [1, 3, 4096])
+def test_unstable_modes_keep_their_sign(unstable, modes, chunk):
+    ph = unstable
+    scale = (2.0 * np.pi * ph.unit_conversion_factor) ** 2
+
+    def W_at(q):
+        ph.dynamical_matrix.run(q)
+        return np.linalg.eigvalsh(ph.dynamical_matrix.dynamical_matrix) * scale
+
+    g = phonopy_grid(ph, (4, 2, 2), modes=modes, chunk=chunk)
+    # node (1, 0, 0): q = (1/4, 0, 0), where the slope along u_1 is largest
+    q = np.array([0.25, 0.0, 0.0])
+    ph.run_qpoints([q])
+    f = ph.qpoints.frequencies[0]
+    assert np.all(f < 0)
+    W = g.values[:, 1, 0, 0]
+    assert np.allclose(W, -((2.0 * np.pi * f) ** 2), rtol=1e-12)
+    h = 1e-5
+    fd = np.stack(
+        [(W_at(q + h * e) - W_at(q - h * e)) / (2 * h) for e in np.eye(3)],
+        axis=-1,
+    )
+    grad = g.gradients[:, 1, 0, 0]
+    assert np.abs(grad[:, 0]).min() > 0.1 * np.abs(W).max()
+    assert np.allclose(grad, fd, atol=1e-6 * np.abs(fd).max())
+    if modes:
+        diag = np.einsum("ann->na", g.velocity_matrices[1, 0, 0]).real
+        assert np.allclose(diag, grad, atol=1e-10 * np.abs(grad).max())
+
+
 def test_bands_only(silicon):
     g = phonopy_grid(silicon, 4, modes=False)
     assert isinstance(g, PhononGrid)
