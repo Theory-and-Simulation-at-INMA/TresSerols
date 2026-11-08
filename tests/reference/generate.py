@@ -261,7 +261,7 @@ ROOT = os.path.abspath(
     if __name__ == "__main__" and len(sys.argv) > 1
     else os.path.join(OUT, "..", "..")
 )
-sys.path[:0] = [os.path.join(ROOT, "tests"), os.path.join(ROOT, "examples")]
+sys.path[:0] = [os.path.join(ROOT, "tests")]
 
 from fixtures import (  # noqa: E402
     FlexuralModel,
@@ -326,32 +326,52 @@ def tetragonal():
 
 
 def _phonopy_case(ph, grid, radius, W_low_max):
-    from phonopy_silicon_demo import (
-        grid_eigenvectors_and_velocity_matrices,
-        sample_bands_on_grid,
-    )
+    from tres_serols import phonopy_grid
 
-    W, gW = sample_bands_on_grid(ph, grid)
-    U, V = grid_eigenvectors_and_velocity_matrices(ph, grid)
+    g = phonopy_grid(ph, grid)
+    W = g.values
     Wq = np.concatenate(
         [
             np.geomspace(1e-4, W_low_max, 30),
             np.linspace(0.0, W.max() * 1.05, 120),
         ]
     )
-    return _auto(W, gW, U, V, Wq, gamma_acoustic_radius=radius)
+    return _auto(
+        W,
+        g.gradients,
+        g.eigenvectors,
+        g.velocity_matrices,
+        Wq,
+        gamma_acoustic_radius=radius,
+    )
 
 
 def silicon():
-    from phonopy_silicon_demo import load_silicon_calculator
+    import phonopy
 
-    return _phonopy_case(load_silicon_calculator(), 12, 2, 25.0)
+    data = os.path.join(ROOT, "examples", "si_phonopy_data")
+    ph = phonopy.load(
+        unitcell_filename=os.path.join(data, "POSCAR-unitcell"),
+        supercell_matrix=[2, 2, 2],
+        primitive_matrix="auto",
+        force_sets_filename=os.path.join(data, "FORCE_SETS"),
+        is_nac=False,
+        log_level=0,
+    )
+    return _phonopy_case(ph, 12, 2, 25.0)
 
 
 def tinisn():
-    from phonopy_tinisn_demo import load_tinisn_calculator
+    import phonopy
 
-    return _phonopy_case(load_tinisn_calculator(), 12, 2, 25.0)
+    path = os.path.join(
+        ROOT, "examples", "tinisn_data", "phonopy_params.yaml.xz"
+    )
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"TiNiSn data not found ({path})")
+    return _phonopy_case(
+        phonopy.load(path, is_nac=False, log_level=0), 12, 2, 25.0
+    )
 
 
 CASES = dict(

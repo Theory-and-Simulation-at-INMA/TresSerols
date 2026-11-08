@@ -31,6 +31,7 @@ directly from C and C++.
 
 from ._degeneracy import ChannelPlan, DegeneracyReport, diagnose_degeneracies
 from ._pairs import remove_position_phases, velocity_matrices_to_periodic_gauge
+from ._phonopy import phonopy_grid
 from ._validation import hilbert_transform_re
 from .exceptions import (
     GammaIsolationError,
@@ -90,6 +91,7 @@ __all__ = [
     "DegeneracyReport",
     "diagnose_degeneracies",
     "hilbert_transform_re",
+    "phonopy_grid",
     "remove_position_phases",
     "velocity_matrices_to_periodic_gauge",
     "BandGrid",
