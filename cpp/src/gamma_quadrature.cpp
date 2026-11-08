@@ -510,13 +510,12 @@ double panel_pv_integral(const Poly& Pp, const Poly& Np, const C* z,
 void panel_contribution(const Poly& Pp, const Poly& Np, const Poly& P,
                         const Poly& PW, const Poly& Q2, double a,
                         double h, double node_w, RootCache& cache,
-                        GammaScanStats& st, line::Lap& lap, double& vol,
-                        double& regf, double& dos, bool want_re_g)
+                        GammaScanStats& st, double& vol, double& regf,
+                        double& dos, bool want_re_g)
 {
     ++st.n_panels;
     const int n = roots_of(Pp, cache);
     const C* z = cache.z;
-    lap.to(&st.seconds_panel_roots);
     // --- Re G: h * PV int_0^1 Np/Pp dt. At W = 0 exactly, the apex is a
     // root of Pp of high multiplicity (every block entry starts at rho^2,
     // so the low-order coefficients are exact zeros): the common power of t
@@ -586,7 +585,6 @@ void panel_contribution(const Poly& Pp, const Poly& Np, const Poly& P,
         }
         prev = next;
     }
-    lap.to(&st.seconds_panel_rest);
 }
 
 // Integrals along one ray (rho in [0, 1], Jacobian rho^2), all W-independent
@@ -601,12 +599,11 @@ void accumulate_ray(const Invariants& inv, double W,
     characteristic(inv, W, P, PW, Q2);
     Poly N; // rho^2 P_W
     add_product(PW, Poly{0.0, 0.0, 1.0}, 1.0, N);
-    line::Lap lap(true);
     for (std::size_t k = 0; k + 1 < edges.size(); ++k) {
         const double a = edges[k], h = edges[k + 1] - a;
         panel_contribution(affine_substitute(P, a, h),
                            affine_substitute(N, a, h), P, PW, Q2, a, h,
-                           node_w, caches[k], st, lap, vol, regf, dos,
+                           node_w, caches[k], st, vol, regf, dos,
                            want_re_g);
     }
 }
@@ -816,14 +813,12 @@ struct FixedRay
     {
         Poly P, PW, Q2;
         characteristic(inv, W, P, PW, Q2);
-        line::Lap lap(true);
         Poly Pp, Np;
         for (std::size_t k = 0; k + 1 < edges.size(); ++k) {
             const auto& q = panel[k];
             if (W != 0.0 &&
                 far[k].add(W, q, weight, vol, regf, want_re_g)) {
                 ++st.n_far_panels;
-                lap.to(&st.seconds_far_panels);
                 continue;
             }
             // P = W^3 - W^2 c1 + W c2 - c3, N = rho^2 (3W^2 - 2W c1 + c2)
@@ -849,8 +844,8 @@ struct FixedRay
             // warm start for the next energy, so kept out of the caches
             RootCache at_zero;
             panel_contribution(Pp, Np, P, PW, Q2, a, h, weight,
-                               W == 0.0 ? at_zero : caches[k], st, lap,
-                               vol, regf, dos, want_re_g);
+                               W == 0.0 ? at_zero : caches[k], st, vol,
+                               regf, dos, want_re_g);
         }
     }
 };
@@ -1751,7 +1746,6 @@ bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
     line::other_axes(a, b, c);
     std::vector<double> sbp, tbp;
     RootCache edge_cache[2], face_cache;
-    line::Lap lap(true);
     // outer breakpoints: the isosurface crossing the base face's edges t = 0, 1
     for (int e = 0; e < 2; ++e) {
         double base[3], dir[3];
@@ -1774,7 +1768,6 @@ bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
     if (fold)
         folds->outer(W, sbp);
     line::finish_breakpoints(sbp, 0.0, 1.0);
-    lap.to(&st.seconds_breakpoints);
     // inner breakpoints at every outer node: the isosurface crossing the
     // base face along t
     std::vector<double> xs_all, ws_all;
@@ -1812,7 +1805,6 @@ bool pyramid_rays(const GammaModel& m, const int sigma[3], int a,
             tbp_all.push_back(tbp);
         }
     }
-    lap.to(&st.seconds_breakpoints);
     if (plain && defer_plain)
         return true;
     for (std::size_t node = 0; node < xs_all.size(); ++node) {
@@ -1848,16 +1840,12 @@ bool pyramid_contribution(const GammaModel& m, const int sigma[3],
     if (pyramid_rays(m, sigma, a, turning, folds, W, st, defer_plain,
                      rays))
         return true;
-    line::Lap lap(true);
     const double base[3] = {0.0, 0.0, 0.0};
     for (const Ray& r : rays) {
         const Invariants inv =
             invariants(model_on_line(m, base, r.dir.data()));
-        lap.to(&st.seconds_ray_setup);
         accumulate_ray(inv, W, edges, r.weight, ray_caches, st, vol,
                        regf, dos, want_re_g);
-        double counted_inside = 0.0; // (timed by the ray)
-        lap.to(&counted_inside);
         ++n_rays;
     }
     return false;
@@ -1912,14 +1900,6 @@ void add_cproduct(const CPoly& a, const CPoly& b, CPoly& out)
     for (std::size_t i = 0; i < a.size(); ++i)
         for (std::size_t j = 0; j < b.size(); ++j)
             out[i + j] += a[i] * b[j];
-}
-
-template<class Z> C eval_cpoly(const CPoly& a, Z z)
-{
-    C r = 0.0;
-    for (int i = static_cast<int>(a.size()) - 1; i >= 0; --i)
-        r = r * z + a[i];
-    return r;
 }
 
 // B = H - c1 and A0 = H B + c2 along a line, entries e = 3 i + j.
@@ -2119,7 +2099,6 @@ struct MomentRay
 
     void add(double W, bool want_re_g, GammaScanStats& st, C* md, C* mp)
     {
-        line::Lap lap(true);
         for (std::size_t k = 0; k < panels.size(); ++k) {
             MomentPanel& pn = panels[k];
             if (!far.empty() && W != 0.0) {
@@ -2129,14 +2108,12 @@ struct MomentRay
                     if (rule >= 0)
                         far_panel(pn, rule, W, mp);
                     ++st.n_far_panels;
-                    lap.to(&st.seconds_far_panels);
                     continue;
                 }
             }
             RootCache at_zero;
             panel(pn, W, W == 0.0 ? at_zero : caches[k], want_re_g, st,
                   md, mp);
-            lap.to(&st.seconds_panel_rest);
         }
     }
 
@@ -2447,12 +2424,9 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
     pv.assign(size, 0.0);
     delta.assign(size, 0.0);
     const int n_pyr = 3 * n_cubes;
-    line::Lap turning_lap(true);
     const auto turning = pyramid_turning(model, cube_signs, n_cubes);
     const auto folds =
         pyramid_folds(model, cube_signs, n_cubes, nthreads);
-    if (stats)
-        turning_lap.to(&stats->seconds_breakpoints);
     std::vector<GammaScanStats> t_stats(nthreads);
     long long rays = 0;
 
@@ -2488,9 +2462,7 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
         // ray of the pyramid, as in scan_gamma_cubes
         std::vector<RootCache> caches(edges.size());
         for (const Ray& r : list) {
-            line::Lap lap(true);
             MomentRay mr(model, r, edges, degree, theta, false);
-            lap.to(&st.seconds_ray_setup);
             std::fill(md.begin(), md.end(), C(0.0));
             std::fill(mp.begin(), mp.end(), C(0.0));
             std::swap(mr.caches, caches);
@@ -2514,11 +2486,9 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
         const int tid = thread();
         GammaScanStats& st = t_stats[tid];
         outputs(tid);
-        line::Lap lap(true);
         const Ray r =
             fixed_ray_dir(cube_signs + 3 * (p / 3), p % 3, task % 36);
         MomentRay mr(model, r, edges, degree, theta, far_rule);
-        lap.to(&st.seconds_ray_setup);
         std::vector<C> md(n_R * K), mp(n_R * K);
         for (int w = 0; w < n_W; ++w) {
             if (!plain[w * n_pyr + p])
@@ -2543,12 +2513,7 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
         stats->n_rays += rays;
         for (const GammaScanStats& s : t_stats) {
             stats->n_panels += s.n_panels;
-            stats->seconds_breakpoints += s.seconds_breakpoints;
-            stats->seconds_ray_setup += s.seconds_ray_setup;
-            stats->seconds_panel_roots += s.seconds_panel_roots;
-            stats->seconds_panel_rest += s.seconds_panel_rest;
             stats->n_far_panels += s.n_far_panels;
-            stats->seconds_far_panels += s.seconds_far_panels;
         }
     }
 }
@@ -2571,12 +2536,9 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
     (void)num_threads;
 #endif
     const int n_pyr = 3 * n_cubes;
-    line::Lap turning_lap(true);
     const auto turning = pyramid_turning(model, cube_signs, n_cubes);
     const auto folds =
         pyramid_folds(model, cube_signs, n_cubes, nthreads);
-    if (stats)
-        turning_lap.to(&stats->seconds_breakpoints);
     auto thread = [] {
 #ifdef _OPENMP
         return omp_get_thread_num();
@@ -2651,11 +2613,9 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
                 if (!plain[static_cast<std::size_t>(w) * n_pyr + p])
                     continue;
                 if (!fixed[task]) {
-                    line::Lap lap(true);
                     fixed[task].emplace(
                         fixed_ray(model, cube_signs + 3 * (p / 3),
                                   p % 3, ray, edges, far_rule));
-                    lap.to(&st.seconds_ray_setup);
                 }
                 fixed[task]->add(W_query[w], edges, st, s[3 * i],
                                  s[3 * i + 1], s[3 * i + 2], want_re_g);
@@ -2677,12 +2637,7 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
     if (stats)
         for (const GammaScanStats& s : t_stats) {
             stats->n_panels += s.n_panels;
-            stats->seconds_breakpoints += s.seconds_breakpoints;
-            stats->seconds_ray_setup += s.seconds_ray_setup;
-            stats->seconds_panel_roots += s.seconds_panel_roots;
-            stats->seconds_panel_rest += s.seconds_panel_rest;
             stats->n_far_panels += s.n_far_panels;
-            stats->seconds_far_panels += s.seconds_far_panels;
         }
 }
 

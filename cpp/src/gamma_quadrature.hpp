@@ -36,17 +36,10 @@ struct GammaModel
 struct GammaScanStats
 {
     long long n_rays = 0;
-    // work and CPU time (summed over threads, seconds): the pyramids'
-    // breakpoints, the rays' W-independent data, and per panel the roots
-    // and the rest (partial fractions, g, N)
+    // panels integrated, and those done by the far-panel rule (no
+    // roots)
     long long n_panels = 0;
-    double seconds_breakpoints = 0.0;
-    double seconds_ray_setup = 0.0;
-    double seconds_panel_roots = 0.0;
-    double seconds_panel_rest = 0.0;
-    // panels done by the far-panel rule (no roots) and their time
     long long n_far_panels = 0;
-    double seconds_far_panels = 0.0;
 };
 
 // cube_signs: flat (n_cubes * 3) of +-1. Outputs: caller-allocated n_W

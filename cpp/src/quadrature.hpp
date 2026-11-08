@@ -25,20 +25,6 @@ namespace tres_serols
 
 // coeffs: the same 64 power-basis coefficients (numpy (4,4,4) C layout)
 // used to build the leaf decomposition.
-#ifdef TRES_SEROLS_PROFILE
-// Where the per-band scan spends its time on the calling thread (a
-// profiling build only: the per-line timers cost a noticeable fraction of
-// these cheap lines). Seconds, and counts.
-struct QuadratureProfile
-{
-    double breakpoints = 0.0, lines = 0.0, roots = 0.0, re_g = 0.0,
-           far = 0.0, // lines by the far-line rule
-        rest = 0.0, fallback = 0.0;
-    long long n_lines = 0, n_far_lines = 0, n_leaf_energies = 0,
-              n_plain = 0, n_fallback_leaves = 0;
-};
-QuadratureProfile& quadrature_profile();
-#endif
 
 // Sample points per axis of the dense-sample fallback of uncertified leaves
 // (axis == -1).

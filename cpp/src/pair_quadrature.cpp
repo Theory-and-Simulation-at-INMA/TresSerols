@@ -178,7 +178,6 @@ void accumulate_line(const LineData& L, double W, double span,
                      double& regf, double& dos, PairScanStats* st,
                      bool want_re_g)
 {
-    Lap lap(st != nullptr);
     double P[7];
     pair_polynomial(L, W, P);
     // Tr (W - H_eff)^-1 = (2W - s(t)) / P(t)
@@ -186,8 +185,6 @@ void accumulate_line(const LineData& L, double W, double span,
 
     const int n = roots_of<6>(P, cache);
     const C* z = cache.z;
-    if (st)
-        lap.to(&st->seconds_line_roots);
 
     // --- Re G: PV int_0^1 N(t)/P(t) dt by partial fractions over the roots.
     if (!want_re_g) {
@@ -247,8 +244,6 @@ void accumulate_line(const LineData& L, double W, double span,
         }
         regf += node_w * span * (sum + poly_part_integral);
     }
-    if (st)
-        lap.to(&st->seconds_line_partial_fractions);
 
     // --- DOS and N: from the real roots inside [0,1].
     double real_roots[6];
@@ -596,8 +591,7 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
                        const std::vector<double>& W_query, Sink& sink,
                        PairScanStats* st, bool want_re_g, bool far_rule)
 {
-    const bool timed = st != nullptr;
-    Lap lap(timed);
+    const bool counted = st != nullptr;
     const int axis = leaf.axis;
     int outer, inner;
     other_axes(axis, outer, inner);
@@ -629,8 +623,6 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
                                  i_span);
     const LineFamily::AtW face_lines[2] = {{along_inner, faces[0]},
                                            {along_inner, faces[1]}};
-    if (timed)
-        lap.to(&st->seconds_breakpoints);
 
     // Energies with no transverse breakpoint (most of them: every energy
     // the leaf's sheets do not reach) use the same Gauss nodes -- one
@@ -651,27 +643,13 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
     for (const LineData& L : plain_lines)
         far_lines.emplace_back(L, far_rule);
 
-    // one line integral, with the counters
+    // one line integral, counted
     auto line = [&](const LineData& L, double W, double weight,
                     RootCache6& cache, std::size_t w_idx, double u,
                     double wv) {
-        if (timed) {
-            lap.to(&st->seconds_lines);
+        if (counted)
             ++st->n_lines;
-        }
-        const PolyRootsCounters before = poly_roots_counters();
         sink.line(w_idx, L, W, a_span, weight, cache, u, wv);
-        if (timed) {
-            lap.to(&st->seconds_solves);
-            const PolyRootsCounters& after = poly_roots_counters();
-            st->line_root_sweeps += after.sweeps - before.sweeps;
-            st->line_root_evaluations +=
-                after.evaluations - before.evaluations;
-            st->line_symmetric_fallbacks +=
-                after.symmetric_fallbacks - before.symmetric_fallbacks;
-            st->line_cold_starts +=
-                after.cold_starts - before.cold_starts;
-        }
     };
 
     std::vector<double> obp;
@@ -715,8 +693,6 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
 
         // Outer breakpoints: where P = 0 crosses the leaf's inner edges on
         // either face -- exactly where the inner-axis breakpoint set changes.
-        if (timed)
-            lap.to(&st->seconds_breakpoints); // (loop overhead)
         obp.clear();
         for (int e = 0; e < 4; ++e) {
             pair_polynomial(edges[e], W, P);
@@ -754,18 +730,13 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
                 plain = plain && ibp.size() == 2;
             }
         }
-        if (timed)
-            lap.to(&st->seconds_breakpoints);
-
         if (plain) {
             for (int k = 0; k < 36; ++k) {
                 const double weight = pwo[k / 6] * pwi[k % 6];
                 if (sink.far(w_idx, far_lines[k], W, a_span, weight,
                              pxo[k / 6], pxi[k % 6])) {
-                    if (timed) {
+                    if (counted)
                         ++st->n_far_lines;
-                        lap.to(&st->seconds_far_lines);
-                    }
                     continue;
                 }
                 line(plain_lines[k], W, weight, plain_line_cache[k],
@@ -787,7 +758,7 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
                 }
             }
         }
-        if (timed) {
+        if (counted) {
             ++st->n_leaf_energies;
             st->n_leaf_energies_without_breakpoints += plain;
         }
@@ -995,10 +966,8 @@ void scan_pair_patches(const std::vector<PairPatch>& patches,
             const PairPatch& patch =
                 patches[static_cast<std::size_t>(s)];
             PairScanStats& st = t_stats[tid];
-            Lap lap(true);
             const std::vector<PairLeaf> leaves =
                 build_pair_leaf_decomposition(patch, max_depth);
-            lap.to(&st.seconds_decomposition);
             st.n_leaves += static_cast<long long>(leaves.size());
             for (const PairLeaf& l : leaves)
                 if (!l.certified) {
@@ -1023,23 +992,8 @@ void scan_pair_patches(const std::vector<PairPatch>& patches,
             stats->n_uncertified += t_stats[t].n_uncertified;
             stats->uncertified_volume += t_stats[t].uncertified_volume;
             stats->n_lines += t_stats[t].n_lines;
-            stats->seconds_decomposition +=
-                t_stats[t].seconds_decomposition;
-            stats->seconds_breakpoints +=
-                t_stats[t].seconds_breakpoints;
-            stats->seconds_lines += t_stats[t].seconds_lines;
-            stats->seconds_solves += t_stats[t].seconds_solves;
             const PairScanStats& s = t_stats[t];
-            stats->seconds_line_roots += s.seconds_line_roots;
-            stats->seconds_line_partial_fractions +=
-                s.seconds_line_partial_fractions;
-            stats->line_root_sweeps += s.line_root_sweeps;
-            stats->line_root_evaluations += s.line_root_evaluations;
-            stats->line_cold_starts += s.line_cold_starts;
-            stats->line_symmetric_fallbacks +=
-                s.line_symmetric_fallbacks;
             stats->n_far_lines += s.n_far_lines;
-            stats->seconds_far_lines += s.seconds_far_lines;
             stats->n_leaf_energies += s.n_leaf_energies;
             stats->n_leaf_energies_without_breakpoints +=
                 s.n_leaf_energies_without_breakpoints;

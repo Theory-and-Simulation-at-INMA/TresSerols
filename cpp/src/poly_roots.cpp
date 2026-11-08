@@ -24,34 +24,11 @@ void horner(const double* b, int n, C z, C& p, C& dp)
     }
 }
 
-thread_local PolyRootsCounters counters;
-
-// Counts in a local, added to the thread's counters on return (one
-// thread-local access per call, none in the iteration).
-struct LocalCounters : PolyRootsCounters
-{
-    ~LocalCounters()
-    {
-        counters.calls += calls;
-        counters.sweeps += sweeps;
-        counters.evaluations += evaluations;
-        counters.cold_starts += cold_starts;
-        counters.symmetric_fallbacks += symmetric_fallbacks;
-    }
-};
-
 } // namespace
-
-PolyRootsCounters& poly_roots_counters()
-{
-    return counters;
-}
 
 int poly_roots(const double* a, int degree, C* roots, double trim_tol,
                int n_initial)
 {
-    LocalCounters work;
-    ++work.calls;
     if (degree > POLY_ROOTS_MAX_DEGREE)
         throw std::invalid_argument("poly_roots: degree too large");
 
@@ -116,12 +93,10 @@ int poly_roots(const double* a, int degree, C* roots, double trim_tol,
     auto iterate = [&](int max_iter) {
         std::fill(done, done + n, false);
         for (int iter = 0; iter < max_iter; ++iter) {
-            ++work.sweeps;
             bool all_done = true;
             for (int k = 0; k < n; ++k) {
                 if (done[k])
                     continue;
-                ++work.evaluations;
                 C p, dp;
                 horner(b, n, roots[k], p, dp);
                 const double az = std::abs(roots[k]);
@@ -197,12 +172,10 @@ int poly_roots(const double* a, int degree, C* roots, double trim_tol,
         const double eps8 =
             8.0 * std::numeric_limits<double>::epsilon();
         for (int iter = 0; iter < max_iter; ++iter) {
-            ++work.sweeps;
             bool all_done = true;
             for (int k = 0; k < n; ++k) {
                 if (done[k] || kind[k] == 2)
                     continue;
-                ++work.evaluations;
                 if (kind[k] == 0) {
                     const double x = roots[k].real();
                     double p = b[n], dp = 0.0, bound = std::abs(b[n]);
@@ -283,7 +256,6 @@ int poly_roots(const double* a, int degree, C* roots, double trim_tol,
         std::copy(roots, roots + n, guesses);
         if (iterate_symmetric(20))
             return n;
-        ++work.symmetric_fallbacks;
         std::copy(guesses, guesses + n, roots);
         for (int k = 0; k < n; ++k)
             for (int j = 0; j < k; ++j)
@@ -293,7 +265,6 @@ int poly_roots(const double* a, int degree, C* roots, double trim_tol,
         if (iterate(60))
             return n;
     }
-    ++work.cold_starts;
     cold_start();
     iterate(500);
     return n;

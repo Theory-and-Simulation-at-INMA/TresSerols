@@ -74,23 +74,6 @@ void axis_coeffs(const double c[64], int axis, int oa, int ob,
 }
 
 using C = std::complex<double>;
-#ifdef TRES_SEROLS_PROFILE
-thread_local QuadratureProfile profile;
-#define TSRLS_LAP(field) lap.to(&profile.field)
-#define TSRLS_COUNT(field) ++profile.field
-#define TSRLS_LAP_START line::Lap lap(true)
-#define TSRLS_LAP_RESET                                                \
-    {                                                                  \
-        double ignored_ = 0.0;                                         \
-        lap.to(&ignored_);                                             \
-    }
-#else
-#define TSRLS_LAP(field)
-#define TSRLS_COUNT(field)
-#define TSRLS_LAP_START
-#define TSRLS_LAP_RESET
-#endif
-
 using namespace cubic_line;
 
 
@@ -110,13 +93,10 @@ void accumulate_line(const double A[4], double node_w, double W,
                      double& vol_out, double& regf_out, double& dos_out,
                      bool want_re_g)
 {
-    TSRLS_LAP_START;
-    TSRLS_COUNT(n_lines);
     const double A0 = A[0], A1 = A[1], A2 = A[2], A3 = A[3];
     const double Wtilde_lo =
         A0 + A1 * lo_k + A2 * lo_k * lo_k + A3 * lo_k * lo_k * lo_k;
 
-    TSRLS_LAP(lines);
     const LineRoots lr = line_roots(A3, A2, A1, A0 - W);
     const auto& z = lr.z;
     double root = 0.0;
@@ -126,18 +106,15 @@ void accumulate_line(const double A[4], double node_w, double W,
                         ? (inside_at_lo ? root - lo_k : hi_k - root)
                         : (inside_at_lo ? span : 0.0);
     length = std::clamp(length, 0.0, span);
-    TSRLS_LAP(roots);
     vol_out += node_w * length;
     if (want_re_g)
         regf_out += node_w * regf_line(lr, lo_k, hi_k);
-    TSRLS_LAP(re_g);
     if (has_root) {
         const double deriv =
             std::abs(A1 + root * (2.0 * A2 + 3.0 * root * A3));
         if (deriv > 1e-300)
             dos_out += node_w / deriv;
     }
-    TSRLS_LAP(rest);
 }
 
 // Contracts a (4,4) power-basis tensor's outer local axis (0 or 1, indexing
@@ -892,7 +869,6 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
         if (!tc.empty())
             turning.push_back(std::move(tc));
     }
-    TSRLS_LAP_START;
     for (std::size_t w_idx = 0; w_idx < W_query.size(); ++w_idx) {
         const double W = W_query[w_idx];
         if (!want_re_g && (W < leaf_lo || W > leaf_hi)) {
@@ -936,7 +912,6 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
             finish_kinded_breakpoints(outer_bp, outer_lo, outer_hi);
         }
         const int n_obp = static_cast<int>(outer_bp.size());
-        TSRLS_COUNT(n_leaf_energies);
 
         // inner breakpoints at every outer node
         std::vector<double> xo_all, wo_all;
@@ -966,25 +941,17 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                     bp_all[node][0].kind == BP_END &&
                     bp_all[node][1].kind == BP_END;
         }
-        TSRLS_LAP(breakpoints);
 
         if (plain) {
-#ifdef TRES_SEROLS_PROFILE
-            ++profile.n_plain;
-#endif
             for (int k = 0; k < 36; ++k) {
                 const double node_w = pwo[k / 6] * pwi[k % 6];
-                TSRLS_LAP_RESET;
                 if (sink.far(w_idx, far[k], node_w, plain_va[k],
                              plain_vb[k], W, lo_k, span)) {
-                    TSRLS_LAP(far);
-                    TSRLS_COUNT(n_far_lines);
                     continue;
                 }
                 sink.line(w_idx, plain_A[k], node_w, plain_va[k],
                           plain_vb[k], W, lo_k, hi_k, span);
             }
-            TSRLS_LAP_RESET;
             continue;
         }
         for (int node = 0; node < n_nodes; ++node) {
@@ -1011,7 +978,6 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                 }
             }
         }
-        TSRLS_LAP_RESET; // (the lines time themselves)
     }
 }
 
@@ -1679,10 +1645,7 @@ void scan_phase_leaves(const double coeffs[64], const Poly3& poly,
             box_far_phase(coeffs, leaf.lo, leaf.hi, W_query, far,
                           tables, pv, n_e);
         if (!near.empty()) {
-            TSRLS_LAP_START;
             fallback_phase_corners(coeffs, leaf, W_query, near, sink);
-            TSRLS_LAP(fallback);
-            TSRLS_COUNT(n_fallback_leaves);
         }
     }
 }
@@ -1738,11 +1701,8 @@ void cube_scan(const double coeffs[64], const std::vector<Leaf>& leaves,
             if (W_query[f.first] > hi)
                 vol[f.first] += leaf_volume;
         if (!near.empty()) {
-            TSRLS_LAP_START;
             fallback_contribution(coeffs, leaf, W_query, near, vol,
                                   regf, dos, want_re_g);
-            TSRLS_LAP(fallback);
-            TSRLS_COUNT(n_fallback_leaves);
         }
     }
 }
@@ -1853,12 +1813,5 @@ void cube_phase_corners(const double coeffs[64], int max_depth,
     scan_phase_leaves(coeffs, poly, leaves, W_query, tables, pv, delta,
                       want_re_g, true);
 }
-
-#ifdef TRES_SEROLS_PROFILE
-QuadratureProfile& quadrature_profile()
-{
-    return profile;
-}
-#endif
 
 } // namespace tres_serols

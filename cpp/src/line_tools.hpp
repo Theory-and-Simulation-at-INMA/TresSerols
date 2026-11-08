@@ -9,7 +9,6 @@
 #include "poly_roots.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -104,29 +103,6 @@ inline std::array<double, 2> bernstein_range01(const double* a, int m)
     }
     return {lo, hi};
 }
-
-// Accumulates elapsed seconds into a counter (no-op without one).
-class Lap
-{
-public:
-    using Clock = std::chrono::steady_clock;
-    explicit Lap(bool on)
-        : on_(on), t_(on ? Clock::now() : Clock::time_point{})
-    {
-    }
-    void to(double* counter)
-    {
-        if (!on_)
-            return;
-        const auto t = Clock::now();
-        *counter += std::chrono::duration<double>(t - t_).count();
-        t_ = t;
-    }
-
-private:
-    bool on_;
-    Clock::time_point t_;
-};
 
 inline void gauss_legendre_interval(double lo, double hi, double x[6],
                                     double w[6])

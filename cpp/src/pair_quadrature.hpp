@@ -88,27 +88,11 @@ struct PairScanStats
     long long n_uncertified = 0;
     double uncertified_volume =
         0.0; // summed over cubes, in cube-volume units
-    // work and CPU time (summed over threads, seconds): the leaf
-    // decompositions; the transverse breakpoints (the face lines and their
-    // roots); building the lines along the reduction axis; the line
-    // integrals (roots and partial fractions)
+    // line integrals along the reduction axis, and those done by the
+    // far-line rule (Gauss-Legendre with a rigorous error bound, no
+    // roots)
     long long n_lines = 0;
-    double seconds_decomposition = 0.0;
-    double seconds_breakpoints = 0.0;
-    double seconds_lines = 0.0;
-    double seconds_solves = 0.0;
-    // inside the line integrals: the roots, the partial fractions (Re G),
-    // and the rest (g and N from the real roots); the root finder's work
-    double seconds_line_roots = 0.0;
-    double seconds_line_partial_fractions = 0.0;
-    long long line_root_sweeps = 0;
-    long long line_root_evaluations = 0;
-    long long line_cold_starts = 0;
-    long long line_symmetric_fallbacks = 0;
-    // lines done by the far-line rule (Gauss-Legendre with a rigorous
-    // error bound, no roots) and their time
     long long n_far_lines = 0;
-    double seconds_far_lines = 0.0;
     // (leaf, energy) pairs, and those with no transverse breakpoint (the
     // same Gauss nodes as for any energy outside the leaf's range)
     long long n_leaf_energies = 0;

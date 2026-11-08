@@ -26,15 +26,4 @@ constexpr int POLY_ROOTS_MAX_DEGREE = 32;
 int poly_roots(const double* a, int degree, std::complex<double>* roots,
                double trim_tol = 1e-13, int n_initial = 0);
 
-// Work done by poly_roots on the calling thread (for profiling): calls,
-// Aberth sweeps over the roots, polynomial evaluations (one per root and
-// sweep while unconverged), and cold starts (warm start failed or absent).
-struct PolyRootsCounters
-{
-    long long calls = 0, sweeps = 0, evaluations = 0, cold_starts = 0;
-    long long symmetric_fallbacks = 0; // warm starts the symmetric
-                                       // iteration handed over
-};
-PolyRootsCounters& poly_roots_counters();
-
 } // namespace tres_serols

@@ -203,19 +203,7 @@ py::tuple py_scan_pair_cubes(CArray S_coeffs, CArray V_coeffs,
     st["n_uncertified"] = stats.n_uncertified;
     st["uncertified_volume"] = stats.uncertified_volume;
     st["n_lines"] = stats.n_lines;
-    st["seconds_decomposition"] = stats.seconds_decomposition;
-    st["seconds_breakpoints"] = stats.seconds_breakpoints;
-    st["seconds_lines"] = stats.seconds_lines;
-    st["seconds_solves"] = stats.seconds_solves;
-    st["seconds_line_roots"] = stats.seconds_line_roots;
-    st["seconds_line_partial_fractions"] =
-        stats.seconds_line_partial_fractions;
-    st["line_root_sweeps"] = stats.line_root_sweeps;
-    st["line_root_evaluations"] = stats.line_root_evaluations;
-    st["line_cold_starts"] = stats.line_cold_starts;
-    st["line_symmetric_fallbacks"] = stats.line_symmetric_fallbacks;
     st["n_far_lines"] = stats.n_far_lines;
-    st["seconds_far_lines"] = stats.seconds_far_lines;
     st["n_leaf_energies"] = stats.n_leaf_energies;
     st["n_leaf_energies_without_breakpoints"] =
         stats.n_leaf_energies_without_breakpoints;
@@ -1388,12 +1376,7 @@ py::tuple py_integrate_gamma_model(
     };
     py::dict st;
     st["n_panels"] = r.stats.n_panels;
-    st["seconds_breakpoints"] = r.stats.seconds_breakpoints;
-    st["seconds_ray_setup"] = r.stats.seconds_ray_setup;
-    st["seconds_panel_roots"] = r.stats.seconds_panel_roots;
-    st["seconds_panel_rest"] = r.stats.seconds_panel_rest;
     st["n_far_panels"] = r.stats.n_far_panels;
-    st["seconds_far_panels"] = r.stats.seconds_far_panels;
     return py::make_tuple(vec(r.N), vec(r.dos), vec(r.re_g), r.n_rays,
                           st);
 }
