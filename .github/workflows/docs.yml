@@ -1,0 +1,30 @@
+name: docs
+
+# Builds the documentation (the user guide, the gallery, whose examples run
+# here, and the API reference) as a check. Nothing is published: a
+# deployment to GitHub Pages is for when the repository is public.
+on:
+  push:
+    branches: [trunk]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Doxygen, and LaTeX with dvisvgm for the formulas
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build doxygen dvisvgm \
+            texlive-latex-base texlive-latex-extra texlive-fonts-extra
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build
+        run: uv run --group docs sphinx-build -W --keep-going docs docs/_build/html
