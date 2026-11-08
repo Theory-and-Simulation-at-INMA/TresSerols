@@ -21,10 +21,10 @@ import phonopy
 
 from tres_serols import phonon_velocity_dos, phonopy_grid
 
-# phonopy's silicon example, in examples/ (run from there or the root)
-data = "si_phonopy_data"
+# phonopy's silicon example, in data/ (run from examples/ or the root)
+data = os.path.join("..", "data", "silicon")
 if not os.path.isdir(data):
-    data = os.path.join("examples", data)
+    data = os.path.join("data", "silicon")
 ph = phonopy.load(
     unitcell_filename=os.path.join(data, "POSCAR-unitcell"),
     supercell_matrix=[2, 2, 2],

@@ -2,7 +2,7 @@
 Example: a MoS2 monolayer with force constants that break rotational
 invariance, and the same constants corrected.
 
-The raw constants (lowdim_data/MoS2_monolayer/FORCE_CONSTANTS.fixed)
+The raw constants (data/MoS2_monolayer/FORCE_CONSTANTS.fixed)
 satisfy the translational sum rule but not the rotational ones (Born-Huang,
 Huang): the flexural ZA branch comes out imaginary and linear next to
 Gamma instead of W ~ q^4. TresSerols cannot fix the constants, but its
@@ -23,7 +23,7 @@ then the run is clean. On 24 x 24 nodes, with the acoustic model at Gamma
 
 -> tres_serols_lowdim_mos2_demo.pdf
 
-Data: lowdim_data/MoS2_monolayer. Run from the repository root:
+Data: data/MoS2_monolayer. Run from the repository root:
 
     python3 validation/lowdim_mos2_demo.py
 """

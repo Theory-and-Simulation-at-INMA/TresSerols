@@ -4,7 +4,7 @@ Green1d_factory, on the same line through a zone with the same data.
 
 The line: graphene's zone (treated as a crystal's, as almaBTE does) along
 b1 at the transverse coordinate u2 = 0.37, q = (u, 0.37, 0), with
-graphene's 9 x 9 x 1 force constants (lowdim_data/graphene). Both codes
+graphene's 9 x 9 x 1 force constants (data/graphene). Both codes
 interpolate each band by cubic Hermite segments from its values and
 derivatives at N nodes (almaBTE's formulation, which TresSerols'
 one-dimensional engine follows), and give the Green's function G = (omega^2

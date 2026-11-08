@@ -1,6 +1,6 @@
 """
 Timing and memory benchmark on silicon (phonopy force constants,
-examples/si_phonopy_data): phonopy's tetrahedron DOS on a Gamma-centred
+data/silicon): phonopy's tetrahedron DOS on a Gamma-centred
 32^3 mesh against TresSerols on a Gamma-centred 12^3 grid, with the
 settings of validation/phonopy_silicon_demo.py (max_depth 3, the acoustic
 block within 2 cubes of Gamma), along both of TresSerols' paths:

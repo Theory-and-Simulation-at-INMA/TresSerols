@@ -18,7 +18,7 @@ a q^2 term. On N nodes along the tube:
 
 -> tres_serols_lowdim_ws2_nanotube_demo.pdf
 
-Data: lowdim_data/WS2_nanotube_6_6 (the force constants corrected for the
+Data: data/WS2_nanotube_6_6 (the force constants corrected for the
 invariances of a quasi-one-dimensional system, see its README). Run from
 the repository root:
 

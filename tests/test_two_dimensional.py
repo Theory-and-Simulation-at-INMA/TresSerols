@@ -33,7 +33,7 @@ from tres_serols import (
 )
 
 #: the force constants of the low-dimensional examples, in the repository
-LOWDIM_DATA = os.path.join(os.path.dirname(__file__), "..", "lowdim_data")
+LOWDIM_DATA = os.path.join(os.path.dirname(__file__), "..", "data")
 
 
 def square(n, n_bands=1):

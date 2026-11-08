@@ -28,7 +28,7 @@ from phonopy.interface.vasp import read_vasp
 from tres_serols import PhononGrid, section_vectors, zone_section
 
 #: the force constants of the low-dimensional examples, in the repository
-LOWDIM_DATA = os.path.join(os.path.dirname(__file__), "..", "lowdim_data")
+LOWDIM_DATA = os.path.join(os.path.dirname(__file__), "..", "data")
 
 #: THz to rad/ps
 RAD_PER_PS = 2 * np.pi

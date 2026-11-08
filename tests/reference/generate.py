@@ -121,7 +121,7 @@ def _phonopy_case(ph, grid, radius, W_low_max):
 def silicon():
     import phonopy
 
-    data = os.path.join(ROOT, "examples", "si_phonopy_data")
+    data = os.path.join(ROOT, "data", "silicon")
     ph = phonopy.load(
         unitcell_filename=os.path.join(data, "POSCAR-unitcell"),
         supercell_matrix=[2, 2, 2],
@@ -133,26 +133,12 @@ def silicon():
     return _phonopy_case(ph, 12, 2, 25.0)
 
 
-def tinisn():
-    import phonopy
-
-    path = os.path.join(
-        ROOT, "validation", "tinisn_data", "phonopy_params.yaml.xz"
-    )
-    if not os.path.exists(path):
-        raise FileNotFoundError(f"TiNiSn data not found ({path})")
-    return _phonopy_case(
-        phonopy.load(path, is_nac=False, log_level=0), 12, 2, 25.0
-    )
-
-
 CASES = dict(
     sixband=sixband,
     cscl=cscl,
     flexural=flexural,
     tetragonal=tetragonal,
     silicon=silicon,
-    tinisn=tinisn,
 )
 
 if __name__ == "__main__":

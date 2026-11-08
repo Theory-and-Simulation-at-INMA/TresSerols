@@ -16,10 +16,10 @@ uv run python validation/phonopy_silicon_demo.py
 |---|---|---|
 | `phonopy_silicon_demo.py` | Si DOS and Green's function against phonopy's tetrahedron method (12³ and 64³) | phonopy, matplotlib |
 | `phonopy_silicon_low_frequency_demo.py` | Si's Green's function at 0.01-5 rad/ps against a contour-integral reference | phonopy, SciPy, matplotlib |
-| `phonopy_tinisn_demo.py` | TiNiSn, as for silicon | phonopy, matplotlib, `tinisn_data/` (see the script) |
-| `phonopy_graphite_demo.py` | graphite (160 × 160 × 12), as for silicon | phonopy, matplotlib, `graphite_data/` (see the script) |
+| `phonopy_tinisn_demo.py` | TiNiSn, as for silicon | phonopy, matplotlib, `data/tinisn/` (see the script) |
+| `phonopy_graphite_demo.py` | graphite (160 × 160 × 12), as for silicon | phonopy, matplotlib, `data/graphite/` (see the script) |
 | `benchmark_silicon.py` | time and memory on Si against phonopy | phonopy |
-| `lowdim_graphene_demo.py`, `lowdim_mos2_demo.py`, `lowdim_ws2_nanotube_demo.py` | layers and a nanotube against dense sampling (helper: `lowdim_phonopy.py`) | phonopy, matplotlib, `lowdim_data/` |
+| `lowdim_graphene_demo.py`, `lowdim_mos2_demo.py`, `lowdim_ws2_nanotube_demo.py` | layers and a nanotube against dense sampling (helper: `lowdim_phonopy.py`) | phonopy, matplotlib, `data/` |
 | `almabte_line_crosscheck.py` | the one-dimensional path against almaBTE (driver: `almabte/`) | almaBTE |
 | `boltztrap2_si_dos.py` | Si's electronic DOS against BoltzTraP2 | BoltzTraP2 |
 | `shengbte_inas_isotopes.py` | InAs isotopic scattering rates against ShengBTE (`run_shengbte_inas.sh`) | ShengBTE |

@@ -28,7 +28,7 @@ thin along c (its inradius is 0.076 1/Angstrom), which, with the slow
 velocity along c, is why the low-frequency reference stops at 1.75 rad/ps:
 every acoustic pole must fit inside the inner ball, well within the zone.
 
-Data (NOT distributed with TresSerols): validation/graphite_data/POSCAR and
+Data (NOT distributed with TresSerols): data/graphite/POSCAR and
 FORCE_CONSTANTS (phonopy format, 5 x 5 x 3 supercell), from
 https://github.com/xinqian-mit/API_Phonons, directory
 Example_Scripts/APTSymm-SecSound. That repository has no license, so the
@@ -57,7 +57,7 @@ from phonopy_silicon_low_frequency_demo import (
     low_frequency_comparison,
 )
 
-_DATA_DIR = os.path.join(os.path.dirname(__file__), "graphite_data")
+_DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "graphite")
 _OUTPUT_STEM = "tres_serols_phonopy_graphite"
 
 # The acoustic bands must not meet another band within the nodes the Gamma

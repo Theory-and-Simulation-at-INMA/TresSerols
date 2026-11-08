@@ -87,7 +87,7 @@ TresSerols is licensed under the [Apache License, Version 2.0](LICENSE).
 Third-party components keep their own licenses, listed in [NOTICE](NOTICE)
 with their full texts under `licenses/`: Eigen (MPL-2.0), fmt (MIT),
 OpenBLAS (BSD 3-Clause), all fetched at build time and compiled into the
-library; phonopy's silicon example dataset in `examples/si_phonopy_data/`
+library; phonopy's silicon example dataset in `data/silicon/`
 (BSD 3-Clause); and the WS₂ nanotube data in
-`lowdim_data/WS2_nanotube_6_6/`, from the PULGON project's `transmission`
+`data/WS2_nanotube_6_6/`, from the PULGON project's `transmission`
 repository (Apache-2.0).

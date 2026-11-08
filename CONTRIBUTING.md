@@ -22,7 +22,7 @@ and builds the documentation, on every pull request.
 
 ## Reference data
 
-`tests/test_reference.py` compares six cases with `tests/reference/*.npz`
+`tests/test_reference.py` compares five cases with `tests/reference/*.npz`
 at rounding level. When a change of results is intended, check it first
 (against a closed form, an independent reference or a finer grid), then
 regenerate the affected cases with `tests/reference/generate.py` and say

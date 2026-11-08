@@ -21,7 +21,7 @@ reference):
 
 -> tres_serols_lowdim_graphene_demo.pdf
 
-Data: lowdim_data/graphene. Run from the repository root:
+Data: data/graphene. Run from the repository root:
 
     python3 validation/lowdim_graphene_demo.py
 """

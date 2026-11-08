@@ -23,7 +23,7 @@ from tres_serols import (
 )
 
 #: the force constants of the low-dimensional examples, in the repository
-LOWDIM_DATA = os.path.join(os.path.dirname(__file__), "..", "lowdim_data")
+LOWDIM_DATA = os.path.join(os.path.dirname(__file__), "..", "data")
 
 CELL = np.array([[1.0, 0.0, 0.0], [0.3, 1.1, 0.0], [0.2, -0.1, 0.9]])
 B = np.linalg.inv(CELL).T  # rows b_i, a_i . b_j = delta_ij

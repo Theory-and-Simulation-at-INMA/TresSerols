@@ -7,9 +7,7 @@ import pytest
 
 from tres_serols import PhononGrid, phonopy_grid
 
-DATA = os.path.join(
-    os.path.dirname(__file__), "..", "examples", "si_phonopy_data"
-)
+DATA = os.path.join(os.path.dirname(__file__), "..", "data", "silicon")
 
 
 @pytest.fixture(scope="module")

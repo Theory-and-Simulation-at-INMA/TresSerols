@@ -22,7 +22,7 @@ Plots (tres_serols_phonopy_silicon_demo.png / .pdf): the DOS as a function
 of omega; Im G and Re G as functions of W over the whole spectrum; Im G at
 low W (below the first van Hove point, W ~ 450 (rad/ps)^2).
 
-Data: ``examples/si_phonopy_data/`` vendors phonopy's own Si example
+Data: ``data/silicon/`` vendors phonopy's own Si example
 (POSCAR-unitcell and FORCE_SETS from a VASP finite-displacement calculation
 in a 2x2x2 supercell, https://github.com/phonopy/phonopy/tree/main/example/Si).
 
@@ -66,9 +66,7 @@ REFERENCE_MESH = 64
 GAMMA_RADIUS = 2  # cubes around Gamma where the acoustic 3x3 block is used
 LOW_W_MAX = 450.0  # (rad/ps)^2: the first van Hove point of the TA bands
 
-_DATA_DIR = os.path.join(
-    os.path.dirname(__file__), "..", "examples", "si_phonopy_data"
-)
+_DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "silicon")
 _OUTPUT_STEM = "tres_serols_phonopy_silicon"
 
 

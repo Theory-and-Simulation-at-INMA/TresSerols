@@ -19,7 +19,7 @@ without it (is_nac=False): TresSerols and both references use the same
 analytic dynamical matrix, which is what this validation needs, but the
 optical branches lack the physical LO-TO splitting at Gamma.
 
-Data (NOT distributed with TresSerols): validation/tinisn_data/
+Data (NOT distributed with TresSerols): data/tinisn/
 phonopy_params.yaml.xz from PhononDB (A. Togo, NIMS), "Ab-initio phonon
 calculation for TiNiSn / F-43m (216) / materials id 924130",
 https://mdr.nims.go.jp/datasets/1c283450-2280-41cc-bc00-8ee8dc747e69
@@ -43,7 +43,7 @@ from phonopy_silicon_low_frequency_demo import (
     low_frequency_comparison,
 )
 
-_DATA_DIR = os.path.join(os.path.dirname(__file__), "tinisn_data")
+_DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "tinisn")
 _DATA_FILE = os.path.join(_DATA_DIR, "phonopy_params.yaml.xz")
 _OUTPUT_STEM = "tres_serols_phonopy_tinisn"
 

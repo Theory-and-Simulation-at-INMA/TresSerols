@@ -27,7 +27,7 @@ from tres_serols import (
 from tres_serols.spectra import band_patches
 
 #: the force constants of the low-dimensional examples, in the repository
-LOWDIM_DATA = os.path.join(os.path.dirname(__file__), "..", "lowdim_data")
+LOWDIM_DATA = os.path.join(os.path.dirname(__file__), "..", "data")
 
 
 def chain(n, n_bands=1):
