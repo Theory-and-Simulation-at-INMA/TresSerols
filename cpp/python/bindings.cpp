@@ -38,6 +38,7 @@
 #include "tres_serols/gauge.hpp"
 #include "tres_serols/phonons.hpp"
 #include "tres_serols/subperiodic.hpp"
+#include "tres_serols/tres_serols.h"
 #include "tres_serols/three_phonon.hpp"
 #include "cardano.hpp"
 #include "gamma_quadrature.hpp"
@@ -2077,6 +2078,9 @@ py::dict py_phonon_path_2d(
 
 PYBIND11_MODULE(_core, m)
 {
+    m.def(
+        "library_version", [] { return std::string(tsrls_version()); },
+        "The version libtres_serols was built as (tsrls_version).");
     // internals the test suite checks directly; not used by the package
     py::module_ testing =
         m.def_submodule("_testing", "Internals for the test suite.");

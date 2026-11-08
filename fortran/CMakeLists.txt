@@ -54,7 +54,7 @@ if(TRES_SEROLS_BUILD_TESTS)
         endif()
     endforeach()
     add_test(NAME Fortran.c_interface
-             COMMAND fortran_test_c_interface ${PROJECT_VERSION})
+             COMMAND fortran_test_c_interface ${TRES_SEROLS_VERSION_FULL})
     add_test(NAME Fortran.bands COMMAND fortran_test_bands)
     add_test(NAME Fortran.bands_1d COMMAND fortran_test_bands_1d)
     add_test(NAME Fortran.bands_2d COMMAND fortran_test_bands_2d)

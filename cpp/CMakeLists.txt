@@ -57,7 +57,7 @@ set_source_files_properties(
     src/gamma_quadrature.cpp src/poly_roots.cpp src/cardano.cpp
     PROPERTIES COMPILE_OPTIONS -fcx-fortran-rules)
 target_compile_definitions(tres_serols PRIVATE
-    TRES_SEROLS_VERSION="${PROJECT_VERSION}")
+    TRES_SEROLS_VERSION="${TRES_SEROLS_VERSION_FULL}")
 # Eigen appears in the public C++ headers (results are Eigen arrays). The
 # build-tree-only (BUILD_INTERFACE) dependencies are not part of the
 # installed package: the installed shared library carries OpenBLAS, fmt and

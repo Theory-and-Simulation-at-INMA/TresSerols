@@ -24,7 +24,7 @@ target_include_directories(tres_serols_tests PRIVATE ${PROJECT_SOURCE_DIR}/cpp/s
 target_link_libraries(tres_serols_tests PRIVATE
     tres_serols tres_serols_eigen fmt::fmt GTest::gtest_main)
 target_compile_definitions(tres_serols_tests PRIVATE
-    TRES_SEROLS_TEST_VERSION="${PROJECT_VERSION}")
+    TRES_SEROLS_TEST_VERSION="${TRES_SEROLS_VERSION_FULL}")
 gtest_discover_tests(tres_serols_tests)
 
 # An independent reference for the certified leaves' transverse quadrature
