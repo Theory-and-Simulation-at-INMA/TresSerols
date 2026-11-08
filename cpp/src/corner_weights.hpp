@@ -13,6 +13,7 @@
 
 #include "line_tools.hpp"
 #include "phase_line.hpp"
+#include "rational_line.hpp"
 
 #include <algorithm>
 #include <array>
@@ -103,13 +104,12 @@ struct Phases
 };
 
 // The line moments of K numerators n_k(t) (complex coefficients, degree
-// <= DN, ascending) over P (degree DP; n roots z, the effective degree):
-// delta from the real roots inside [0, 1] with sgn(P_W(t)) (P_W of degree
-// <= DW), PV from the residues of n_k x^p / P against each root's pole
-// integral (polynomial division first where n <= DN + 1). `span` is the
-// line's length (the dt -> dx factor).
+// <= DN, ascending) over P (degree DP; n roots z, settled in place): the
+// delta part from the real roots inside [0, 1] with sgn(P_W(t)) (P_W of
+// degree <= DW), the PV part by the shared kernel (rational_line.hpp).
+// `span` is the line's length (the dt -> dx factor).
 template<int DP, int DN, int DW, int K>
-void line_moments(const double* P, int n, const Cx* z, const double* PW,
+void line_moments(const double* P, int n, Cx* z, const double* PW,
                   const Cx (&num)[K][DN + 1], double span,
                   const Phases& ph, bool want_re_g, Moments<K>& md,
                   Moments<K>& mp)
@@ -117,116 +117,41 @@ void line_moments(const double* P, int n, const Cx* z, const double* PW,
     const std::size_t nk = ph.kappas.size();
     md.assign(nk, {});
     mp.assign(nk, {});
-    // n_k x^p, x = a_lo + a_span t: degree <= DN + 1
+    // n_k x^p, x = a_lo + a_span t, as numerator 2 k + p (degree DN + 1)
     constexpr int D1 = DN + 1;
-    Cx N[K][2][D1 + 1];
-    for (int k = 0; k < K; ++k) {
-        for (int e = 0; e <= D1; ++e)
-            N[k][0][e] = N[k][1][e] = 0.0;
+    rational::PolyNumerators<2 * K, D1> N{};
+    for (int k = 0; k < K; ++k)
         for (int e = 0; e <= DN; ++e) {
-            N[k][0][e] = num[k][e];
-            N[k][1][e] += ph.a_lo * num[k][e];
-            N[k][1][e + 1] += ph.a_span * num[k][e];
+            N.c[2 * k][e] = num[k][e];
+            N.c[2 * k + 1][e] += ph.a_lo * num[k][e];
+            N.c[2 * k + 1][e + 1] += ph.a_span * num[k][e];
         }
-    }
-    auto eval = [](const Cx* q, int deg, Cx t) {
-        Cx v = 0.0;
-        for (int e = deg; e >= 0; --e)
-            v = v * t + q[e];
-        return v;
-    };
-
-    for (int i = 0; i < n; ++i) {
-        if (!(line::is_real(z[i]) &&
-              z[i].real() >= -line::INTERVAL_EPS &&
-              z[i].real() <= 1.0 + line::INTERVAL_EPS))
-            continue;
-        const double t = std::clamp(z[i].real(), 0.0, 1.0);
-        double dPt = 0.0;
-        for (int k = DP; k >= 1; --k)
-            dPt = dPt * t + k * P[k];
-        if (!(std::abs(dPt) > 1e-300))
-            continue;
+    const auto poles = rational::poles<DP>(
+        P, DP, z, n, 0.0, 1.0, rational::Ends::closed,
+        rational::Form::partial_fractions, {true, want_re_g});
+    auto sign = [&](double t) {
         const double pw = line::eval_real(PW, DW, t);
-        const double base = span *
-                            (pw > 0.0 ? 1.0 : (pw < 0.0 ? -1.0 : 0.0)) /
-                            std::abs(dPt);
-        const double x = ph.a_lo + ph.a_span * t;
-        for (std::size_t kk = 0; kk < nk; ++kk) {
-            const Cx e = base * std::polar(1.0, ph.kappas[kk] * x);
-            for (int k = 0; k < K; ++k)
-                for (int p = 0; p < 2; ++p)
-                    md[kk][k][p] += eval(N[k][p], D1, t) * e;
-        }
+        return pw > 0.0 ? 1.0 : (pw < 0.0 ? -1.0 : 0.0);
+    };
+    Cx v[2 * K];
+    for (std::size_t kk = 0; kk < nk; ++kk) {
+        std::fill(v, v + 2 * K, Cx(0.0));
+        rational::delta<DP, 2 * K>(poles, ph.lines[kk], N, sign, v);
+        const Cx f = span * ph.start(kk);
+        for (int k = 0; k < K; ++k)
+            for (int p = 0; p < 2; ++p)
+                md[kk][k][p] = f * v[2 * k + p];
     }
     if (!want_re_g)
         return;
-
-    if (n == 0) { // P numerically constant
-        const double Pmid = line::eval_real(P, DP, 0.5);
-        if (Pmid == 0.0)
-            return;
-        for (std::size_t kk = 0; kk < nk; ++kk) {
-            const Cx f = span * ph.start(kk) / Pmid;
-            for (int k = 0; k < K; ++k)
-                for (int p = 0; p < 2; ++p) {
-                    double re[D1 + 1], im[D1 + 1];
-                    for (int e = 0; e <= D1; ++e) {
-                        re[e] = N[k][p][e].real();
-                        im[e] = N[k][p][e].imag();
-                    }
-                    mp[kk][k][p] =
-                        f * (ph.lines[kk].poly(re, D1) +
-                             Cx(0.0, 1.0) * ph.lines[kk].poly(im, D1));
-                }
-        }
-        return;
+    const rational::PartialFractions<DP, 2 * K> f(poles, N);
+    for (std::size_t kk = 0; kk < nk; ++kk) {
+        f.pv(ph.lines[kk], v);
+        const Cx g = span * ph.start(kk);
+        for (int k = 0; k < K; ++k)
+            for (int p = 0; p < 2; ++p)
+                mp[kk][k][p] = g * v[2 * k + p];
     }
-    Cx dPz[DP];
-    for (int i = 0; i < n; ++i) {
-        Cx d = 0.0;
-        for (int k = n; k >= 1; --k)
-            d = d * z[i] + double(k) * P[k];
-        dPz[i] = std::abs(d) < 1e-300 ? Cx(1e-300) : d;
-    }
-    std::vector<std::array<Cx, DP>> J(nk);
-    for (std::size_t kk = 0; kk < nk; ++kk)
-        for (int i = 0; i < n; ++i)
-            J[kk][i] = ph.lines[kk].J1(z[i]);
-    for (int k = 0; k < K; ++k)
-        for (int p = 0; p < 2; ++p) {
-            // N = q P + rem where the effective degree n <= D1
-            Cx rem[D1 + 1], q[D1 + 1];
-            for (int e = 0; e <= D1; ++e) {
-                rem[e] = N[k][p][e];
-                q[e] = 0.0;
-            }
-            int qdeg = -1;
-            if (n <= D1) {
-                qdeg = D1 - n;
-                for (int e = D1; e >= n; --e) {
-                    const Cx qe = rem[e] / P[n];
-                    q[e - n] = qe;
-                    for (int i = 0; i <= n; ++i)
-                        rem[e - n + i] -= qe * P[i];
-                }
-            }
-            const int rdeg = std::min(D1, n - 1);
-            double qre[D1 + 1], qim[D1 + 1];
-            for (int e = 0; e <= D1; ++e) {
-                qre[e] = q[e].real();
-                qim[e] = q[e].imag();
-            }
-            for (std::size_t kk = 0; kk < nk; ++kk) {
-                Cx s = 0.0;
-                for (int i = 0; i < n; ++i)
-                    s += eval(rem, rdeg, z[i]) / dPz[i] * J[kk][i];
-                if (qdeg >= 0)
-                    s += ph.lines[kk].poly(qre, qdeg) +
-                         Cx(0.0, 1.0) * ph.lines[kk].poly(qim, qdeg);
-                mp[kk][k][p] = span * ph.start(kk) * s;
-            }
-        }
 }
 
 // The far-line rule's moments: n_k / P at the rule's nodes t_i (weights

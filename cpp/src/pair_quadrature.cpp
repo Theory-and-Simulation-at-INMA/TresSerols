@@ -3,6 +3,7 @@
 #include "line_tools.hpp"
 #include "corner_weights.hpp"
 #include "phase_line.hpp"
+#include "rational_line.hpp"
 
 #include <algorithm>
 #include <array>
@@ -184,89 +185,40 @@ void accumulate_line(const LineData& L, double W, double span,
     const double Nm[4] = {2.0 * W - L.s[0], -L.s[1], -L.s[2], -L.s[3]};
 
     const int n = roots_of<6>(P, cache);
-    const C* z = cache.z;
+    const auto poles = rational::poles<6>(
+        P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,
+        rational::Form::partial_fractions, {true, want_re_g});
+    rational::PolyNumerators<1, 3> num{};
+    for (int e = 0; e < 4; ++e)
+        num.c[0][e] = Nm[e];
+    const rational::PlainLine unit(0.0, 1.0);
 
-    // --- Re G: PV int_0^1 N(t)/P(t) dt by partial fractions over the roots.
-    if (!want_re_g) {
-        // the DOS path: no Re G
-    }
-    else if (n == 0) {
-        const double mean_s =
-            L.s[0] + L.s[1] / 2.0 + L.s[2] / 3.0 + L.s[3] / 4.0;
-        const double Pmid = eval_real(P, 6, 0.5);
-        if (Pmid != 0.0)
-            regf += node_w * span * (2.0 * W - mean_s) / Pmid;
-    }
-    else {
-        // Effective P has degree n and leading coefficient P[n]. N has
-        // degree <= 3 < n in the generic case n >= 4; for n <= 3 the
-        // polynomial part of N/P is divided out first.
-        double Neff[4] = {Nm[0], Nm[1], Nm[2], Nm[3]};
-        double poly_part_integral = 0.0;
-        if (n <= 3) {
-            double rem[4] = {Nm[0], Nm[1], Nm[2], Nm[3]};
-            for (int k = 3; k >= n; --k) {
-                const double qk = rem[k] / P[n];
-                const int qdeg = k - n;
-                poly_part_integral +=
-                    qk / (qdeg + 1); // int_0^1 t^qdeg dt
-                for (int i = 0; i <= n; ++i)
-                    rem[qdeg + i] -= qk * P[i];
-            }
-            for (int i = 0; i < 4; ++i)
-                Neff[i] = (i < n) ? rem[i] : 0.0;
-        }
-        double dP[6];
-        for (int i = 1; i <= n; ++i)
-            dP[i - 1] = i * P[i];
-        // residue * int_0^1 dt / (t - z) for one root
-        auto term = [&](C zi) {
-            C dPz = eval_complex(dP, n - 1, zi);
-            if (std::abs(dPz) < 1e-300)
-                dPz = 1e-300;
-            const C residue = eval_complex(Neff, 3, zi) / dPz;
-            C zl = zi, zh = zi - 1.0;
-            if (std::abs(zl) < 1e-14)
-                zl = 1e-14;
-            if (std::abs(zh) < 1e-14)
-                zh = 1e-14;
-            return residue * std::log(zh / zl);
-        };
-        // P is real, so complex roots come in conjugate pairs whose terms
-        // are conjugate: one term per pair, doubled in its real part
-        const std::array<int, 6> partner = conjugate_pairs<6>(z, n);
-        double sum = 0.0;
-        for (int i = 0; i < n; ++i) {
-            if (partner[i] < 0)
-                sum += term(z[i]).real();
-            else if (partner[i] > i)
-                sum += 2.0 * term(z[i]).real();
-        }
-        regf += node_w * span * (sum + poly_part_integral);
+    // Re G: PV int_0^1 N / P
+    if (want_re_g) {
+        const rational::PartialFractions<6, 1> f(poles, num);
+        C v[1];
+        f.pv(unit, v);
+        regf += node_w * span * v[0].real();
     }
 
-    // --- DOS and N: from the real roots inside [0,1].
-    double real_roots[6];
-    int n_real = 0;
-    for (int i = 0; i < n; ++i)
-        if (is_real(z[i]) && z[i].real() >= -INTERVAL_EPS &&
-            z[i].real() <= 1.0 + INTERVAL_EPS)
-            real_roots[n_real++] = std::clamp(z[i].real(), 0.0, 1.0);
-    std::sort(real_roots, real_roots + n_real);
+    // g: |N| / |P'| at the crossings (N = P_W)
+    C d[1] = {0.0};
+    rational::delta<6, 1>(
+        poles, unit, num,
+        [&](double t) {
+            const double v = eval_real(Nm, 3, t);
+            return v > 0.0 ? 1.0 : (v < 0.0 ? -1.0 : 0.0);
+        },
+        d);
+    dos += node_w * span * d[0].real();
 
-    for (int i = 0; i < n_real; ++i) {
-        const double t = real_roots[i];
-        double dPt = 0.0;
-        for (int k = 6; k >= 1; --k)
-            dPt = dPt * t + k * P[k];
-        if (std::abs(dPt) > 1e-300)
-            dos += node_w * span * std::abs(eval_real(Nm, 3, t)) /
-                   std::abs(dPt);
-    }
-
+    // N: the states below W between consecutive crossings
+    double cross[6];
+    std::copy(poles.cross, poles.cross + poles.n_cross, cross);
+    std::sort(cross, cross + poles.n_cross);
     double prev = 0.0, counted = 0.0;
-    for (int i = 0; i <= n_real; ++i) {
-        const double next = (i < n_real) ? real_roots[i] : 1.0;
+    for (int i = 0; i <= poles.n_cross; ++i) {
+        const double next = (i < poles.n_cross) ? cross[i] : 1.0;
         if (next > prev) {
             const double mid = 0.5 * (prev + next);
             // P < 0: W between the sheets (1 state below W);
@@ -551,17 +503,13 @@ struct PairVelocitySink
         double P[7];
         pair_polynomial(L, W, P);
         const int n = roots_of<6>(P, cache);
-        for (int i = 0; i < n; ++i) {
-            const C z = cache.z[i];
-            if (!(is_real(z) && z.real() >= -INTERVAL_EPS &&
-                  z.real() <= 1.0 + INTERVAL_EPS))
-                continue;
-            const double t = std::clamp(z.real(), 0.0, 1.0);
-            double dPt = 0.0;
-            for (int k = 6; k >= 1; --k)
-                dPt = dPt * t + k * P[k];
+        const auto poles = rational::poles<6>(
+            P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,
+            rational::Form::partial_fractions, {true, false});
+        for (int c = 0; c < poles.n_cross; ++c) {
+            const double t = poles.cross[c], dPt = poles.dP_cross[c];
             const double pw = 2.0 * W - eval_real(L.s, 3, t);
-            if (!(std::abs(dPt) > 1e-300) || pw == 0.0)
+            if (dPt == 0.0 || pw == 0.0)
                 continue;
             const double weight =
                 node_w * span * std::abs(pw) / std::abs(dPt);
