@@ -16,9 +16,9 @@ Each workload runs in its own process, so its peak resident memory
 
 - phonopy: the 32^3 mesh (frequencies at the irreducible q-points) and the
   tetrahedron DOS at 1000 frequencies;
-- dos, greens: the phonon calculation on the 12^3 grid (frequencies and
-  group velocities; eigenvectors and velocity matrices, both from phonopy),
-  then phonon_dos or phonon_greens end to end;
+- dos, greens: the grid data on the 12^3 grid (phonopy_grid: W, its
+  gradients, the eigenvectors and the velocity matrices from phonopy's
+  dynamical matrix), then phonon_dos or phonon_greens end to end;
 - stages_dos, stages_greens: the same work, stage by stage, through the
   library's building blocks (detection and plan, the Gamma treatment, the
   pairs' patches and integrals, the per-band scan), checked to add up to
@@ -113,19 +113,10 @@ def run_phonopy():
 
 
 def phonon_data(clock, ph):
-    from phonopy_silicon_demo import (
-        grid_eigenvectors_and_velocity_matrices,
-        sample_bands_on_grid,
-    )
+    from tres_serols import phonopy_grid
 
-    W, gW = clock("bands_and_group_velocities", sample_bands_on_grid, ph, N)
-    U, V = clock(
-        "eigenvectors_and_velocity_matrices",
-        grid_eigenvectors_and_velocity_matrices,
-        ph,
-        N,
-    )
-    return W, gW, U, V
+    g = clock("grid_data", phonopy_grid, ph, N)
+    return g.values, g.gradients, g.eigenvectors, g.velocity_matrices
 
 
 def run_driver(greens):

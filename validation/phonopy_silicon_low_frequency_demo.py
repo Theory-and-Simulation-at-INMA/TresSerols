@@ -52,13 +52,12 @@ import matplotlib.pyplot as plt
 from phonopy_silicon_demo import (
     GAMMA_RADIUS,
     N,
-    grid_eigenvectors_and_velocity_matrices,
     load_silicon_calculator,
     mesh_label,
-    sample_bands_on_grid,
+    mesh_shape,
 )
 
-from tres_serols import PhononGrid, phonon_greens
+from tres_serols import phonon_greens, phonopy_grid
 
 OMEGA_RANGE = (0.01, 5.0)  # rad/ps
 N_OMEGA = 61
@@ -669,15 +668,12 @@ def low_frequency_comparison(
     # TresSerols on the grid (as in phonopy_silicon_demo.py).
     grid_label = mesh_label(grid)
     t0 = time.perf_counter()
-    Wg, grad_W = sample_bands_on_grid(ph, grid)
-    U, V = grid_eigenvectors_and_velocity_matrices(ph, grid)
     res = phonon_greens(
-        PhononGrid(Wg, grad_W, eigenvectors=U, velocity_matrices=V),
+        phonopy_grid(ph, mesh_shape(grid)),
         W,
         max_depth=3,
         gamma_acoustic_radius=gamma_radius,
     )
-    del U, V
     print(f"\ntres_serols, {grid_label}: {time.perf_counter() - t0:.0f} s")
     rel_re = res.re_g.total / G_ref.real - 1.0
     rel_im = res.im_g.total / G_ref.imag - 1.0

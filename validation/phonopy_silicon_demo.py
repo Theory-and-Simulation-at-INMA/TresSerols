@@ -58,8 +58,12 @@ import phonopy
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from tres_serols import PhononGrid, hilbert_transform_re, phonon_greens
-from tres_serols._phonopy import _bands, _modes
+from tres_serols import (
+    PhononGrid,
+    hilbert_transform_re,
+    phonon_greens,
+    phonopy_grid,
+)
 
 N = 12
 REFERENCE_MESH = 64
@@ -79,27 +83,6 @@ def load_silicon_calculator() -> phonopy.Phonopy:
         is_nac=False,  # silicon is non-polar: no LO-TO splitting
         log_level=0,
     )
-
-
-def grid_qpoints(shape) -> np.ndarray:
-    """(Na Nb Nc, 3) reduced coordinates of the Gamma-centred grid (``shape``:
-    an int N for N^3, or three ints), C order."""
-    axes = [np.arange(n) / n for n in mesh_shape(shape)]
-    return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
-
-
-def sample_bands_on_grid(ph: phonopy.Phonopy, shape, chunk: int = 20000):
-    """W (n, Na, Nb, Nc) and grad_W (n, Na, Nb, Nc, 3) at the grid nodes,
-    from phonopy's frequencies and group velocities (phonopy_grid's)."""
-    return _bands(ph, mesh_shape(shape), chunk)
-
-
-def grid_eigenvectors_and_velocity_matrices(
-    ph: phonopy.Phonopy, shape, chunk: int = 4096
-):
-    """Eigenvectors and velocity matrices at the grid nodes, in the periodic
-    gauge (phonopy_grid's)."""
-    return _modes(ph, mesh_shape(shape), chunk)
 
 
 def mesh_shape(mesh) -> tuple:
@@ -160,16 +143,16 @@ def global_comparison(
     .pdf."""
     grid_label = mesh_label(grid)
     t0 = time.perf_counter()
-    W, grad_W = sample_bands_on_grid(ph, grid)
-    U, V = grid_eigenvectors_and_velocity_matrices(ph, grid)
+    g = phonopy_grid(ph, mesh_shape(grid))
+    W = g.values
     data = PhononGrid(
         W,
-        grad_W,
+        g.gradients,
         labels=band_labels,
-        eigenvectors=U,
-        velocity_matrices=V,
+        eigenvectors=g.eigenvectors,
+        velocity_matrices=g.velocity_matrices,
     )
-    del grad_W, U, V
+    del g
     print(f"grid data ({grid_label}): {time.perf_counter() - t0:.1f} s")
 
     W_max = W.max() * 1.05
