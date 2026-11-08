@@ -11,7 +11,6 @@
   (144 atoms), corrected for the invariances of a quasi-1D system
   (translational and Born-Huang rotational sum rules, Huang invariances;
   pulgon_tools' `force_constant_correction.py`).
-- `phonopy_pure.yaml`: the matching phonopy setup.
 
 Checked (phonopy, q along z): four zero modes at Gamma, the flexural
 doublet degenerate with omega ~ q^2, torsional and longitudinal branches

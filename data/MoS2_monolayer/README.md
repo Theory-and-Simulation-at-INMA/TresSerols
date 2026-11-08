@@ -1,10 +1,10 @@
 # MoS2 monolayer (2H, uncorrected)
 
-- Source: `~/OneDrive/GoogleDrive/Work/Old_Materials/MoS2/` (2013).
-  `FORCE_CONSTANTS.fixed` is byte-identical to `FORCE_CONSTANTS` there.
+- Computed by the authors (2013); distributed under the repository's
+  licence (Apache-2.0, `LICENSE`). `FORCE_CONSTANTS.fixed` is the original
+  calculation's `FORCE_CONSTANTS`, unchanged.
 - Cell: 3 atoms (Mo, 2 S), a = 3.18 Å, 31.5 Å along z.
-- Force constants: phonopy format, 7×7×1 supercell (147 atoms);
-  `band.conf` is the original phonopy setup.
+- Force constants: phonopy format, 7×7×1 supercell (147 atoms).
 
 **Not corrected for rotational invariance.** Checked (phonopy, q along
 [100] and [110]): the translational sum rule holds (exact zeros at Gamma),

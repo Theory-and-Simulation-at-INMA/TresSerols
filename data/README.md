@@ -8,8 +8,8 @@ regression tests are in `tests/reference/`.
 | Directory | System | Used by | Licence |
 |---|---|---|---|
 | `silicon/` | Si, phonopy's example (`POSCAR-unitcell`, `FORCE_SETS` of a 2 × 2 × 2 supercell) | tests, examples, reference data, `validation/` | BSD 3-Clause (phonopy; see `NOTICE`) |
-| `graphene/` | graphene, 9 × 9 × 1 supercell | 1D/2D tests, `validation/` | see its README |
-| `MoS2_monolayer/` | MoS₂ monolayer, raw and corrected constants | 2D tests, `validation/` | see its README |
+| `graphene/` | graphene, 9 × 9 × 1 supercell | 1D/2D tests, `validation/` | Apache-2.0 (the authors'; `LICENSE`) |
+| `MoS2_monolayer/` | MoS₂ monolayer, raw and corrected constants | 2D tests, `validation/` | Apache-2.0 (the authors'; `LICENSE`) |
 | `WS2_nanotube_6_6/` | WS₂ (6,6) nanotube | 1D tests, `validation/` | Apache-2.0 (PULGON; see `NOTICE`) |
 
 Two more datasets are used only by comparisons in `validation/` and are
