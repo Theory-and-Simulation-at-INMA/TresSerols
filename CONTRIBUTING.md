@@ -23,7 +23,11 @@ and builds the documentation, on every pull request.
 ## Reference data
 
 `tests/test_reference.py` compares five cases with `tests/reference/*.npz`
-at rounding level. When a change of results is intended, check it first
+at rounding level (relative 1e-9), which holds only on the machine that
+generated them: elsewhere a few ulps of difference in the inputs move g
+and Re G by up to 1e-4 near critical points, and the CI sets
+`TRES_SEROLS_REFERENCE_RTOL=1e-3`. When a change of results is intended,
+check it first
 (against a closed form, an independent reference or a finer grid), then
 regenerate the affected cases with `tests/reference/generate.py` and say
 in the commit what moved and by how much.

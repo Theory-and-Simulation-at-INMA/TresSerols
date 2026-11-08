@@ -17,6 +17,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
 
       - name: Python package and tests
+        # the reference data hold to rounding level only on the machine that
+        # generated them (tests/test_reference.py)
+        env:
+          TRES_SEROLS_REFERENCE_RTOL: "1e-3"
         run: |
           uv sync --all-groups
           uv run pytest -q

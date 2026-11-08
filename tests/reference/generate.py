@@ -2,8 +2,10 @@
 The reference regression data: N, g and Re G for fixed inputs.
 
 tests/test_reference.py recomputes each case with the current
-implementation and compares at rounding level. The case definitions below
-follow the current API; the inputs they use must stay the same. Each case
+implementation, at the stored energies (each case takes them as an
+argument; it builds them only when generating), and compares. The case
+definitions below follow the current API; the inputs they use must stay
+the same. Each case
 runs both paths: N from the DOS path (for phonons at omega = sign(W)
 sqrt|W|), g = -Im G / pi and Re G from the Green's-function path at the
 stored W. (The tests check the paths against each other: tests/fixtures.py,
@@ -52,10 +54,11 @@ from tres_serols import (  # noqa: E402
 )
 
 
-def sixband():
+def sixband(Wq=None):
     """The per-band path (as for any band structure), shifted 8^3 grid."""
     W, gW = sample_on_grid(make_six_band_model(), 8, delta=0.037)
-    Wq = np.linspace(W.min() - 0.1, W.max() + 0.1, 150)
+    if Wq is None:
+        Wq = np.linspace(W.min() - 0.1, W.max() + 0.1, 150)
     r = band_both(BandGrid(W, gW), Wq)
     return dict(
         W_query=Wq,
@@ -77,37 +80,44 @@ def _auto(W, gW, U, V, Wq, **kw):
     )
 
 
-def cscl():
+def cscl(Wq=None):
     W, gW, U, V = cscl_crystal().grid_data(6)
-    Wq = np.linspace(-0.05, W.max() * 1.05, 60)
+    if Wq is None:
+        Wq = np.linspace(-0.05, W.max() * 1.05, 60)
     return _auto(W, gW, U, V, Wq, gamma_acoustic_radius=1)
 
 
-def flexural():
+def flexural(Wq=None):
     W, gW, U, V = FlexuralModel().grid_data(12)
-    Wq = np.concatenate(
-        [np.geomspace(1e-6, 1e-2, 20), np.linspace(0.02, W.max() * 1.05, 40)]
-    )
+    if Wq is None:
+        Wq = np.concatenate(
+            [
+                np.geomspace(1e-6, 1e-2, 20),
+                np.linspace(0.02, W.max() * 1.05, 40),
+            ]
+        )
     return _auto(W, gW, U, V, Wq, gamma_acoustic_radius=0)
 
 
-def tetragonal():
+def tetragonal(Wq=None):
     W, gW, U, V = tetragonal_crystal().grid_data((8, 8, 6))
-    Wq = np.linspace(-0.05, W.max() * 1.05, 40)
+    if Wq is None:
+        Wq = np.linspace(-0.05, W.max() * 1.05, 40)
     return _auto(W, gW, U, V, Wq, gamma_acoustic_radius=0)
 
 
-def _phonopy_case(ph, grid, radius, W_low_max):
+def _phonopy_case(ph, grid, radius, W_low_max, Wq):
     from tres_serols import phonopy_grid
 
     g = phonopy_grid(ph, grid)
     W = g.values
-    Wq = np.concatenate(
-        [
-            np.geomspace(1e-4, W_low_max, 30),
-            np.linspace(0.0, W.max() * 1.05, 120),
-        ]
-    )
+    if Wq is None:
+        Wq = np.concatenate(
+            [
+                np.geomspace(1e-4, W_low_max, 30),
+                np.linspace(0.0, W.max() * 1.05, 120),
+            ]
+        )
     return _auto(
         W,
         g.gradients,
@@ -118,7 +128,7 @@ def _phonopy_case(ph, grid, radius, W_low_max):
     )
 
 
-def silicon():
+def silicon(Wq=None):
     import phonopy
 
     data = os.path.join(ROOT, "data", "silicon")
@@ -130,7 +140,7 @@ def silicon():
         is_nac=False,
         log_level=0,
     )
-    return _phonopy_case(ph, 12, 2, 25.0)
+    return _phonopy_case(ph, 12, 2, 25.0, Wq)
 
 
 CASES = dict(
@@ -144,8 +154,11 @@ CASES = dict(
 if __name__ == "__main__":
     for name in sys.argv[2:] or CASES:
         t0 = time.perf_counter()
+        path = os.path.join(OUT, f"{name}.npz")
+        # a re-baseline keeps the stored energies
+        Wq = np.load(path)["W_query"] if os.path.exists(path) else None
         try:
-            data = CASES[name]()
+            data = CASES[name](Wq)
         except FileNotFoundError as e:
             print(f"{name}: skipped ({e})")
             continue

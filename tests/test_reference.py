@@ -17,12 +17,14 @@ _spec = importlib.util.spec_from_file_location(
 generate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(generate)
 
-# Relative to each quantity's largest magnitude: rounding level. The
-# results are sensitive to rounding-level changes (g at an energy next to a
-# van Hove point, the dense-sample fallback next to critical points), so a
-# change that only reorders arithmetic can need a re-baseline too, after
-# checking it (see generate.py).
-RTOL = 1e-9
+# Relative to each quantity's largest magnitude. By default rounding level,
+# which holds only on the machine that generated the data: the results are
+# sensitive to rounding (g and Re G move by up to 1e-4 when the grid data
+# change by a few ulps), so a change that only reorders arithmetic can
+# need a re-baseline too, after checking it (see generate.py). Other
+# machines (another CPU, BLAS kernel or libm; the CI) set
+# TRES_SEROLS_REFERENCE_RTOL to the cross-machine level, 1e-3.
+RTOL = float(os.environ.get("TRES_SEROLS_REFERENCE_RTOL", "1e-9"))
 
 
 @pytest.mark.parametrize("case", sorted(generate.CASES))
@@ -32,12 +34,17 @@ def test_reference(case):
         pytest.skip(f"no reference data for {case}")
     ref = np.load(path)
     try:
-        got = generate.CASES[case]()
+        got = generate.CASES[case](ref["W_query"])
     except FileNotFoundError as e:
         pytest.skip(str(e))
-    assert np.array_equal(got["W_query"], ref["W_query"])
+    report = []
     for key in ("N", "dos", "Re_G"):
         want = ref[key]
-        scale = np.abs(want).max()
-        err = np.abs(np.asarray(got[key]) - want).max() / scale
-        assert err < RTOL, f"{case} {key}: relative deviation {err:.2e}"
+        err = np.abs(np.asarray(got[key]) - want)
+        i = np.unravel_index(np.argmax(err), err.shape)  # energy last
+        report.append(
+            (key, err[i] / np.abs(want).max(), float(ref["W_query"][i[-1]]))
+        )
+    assert all(r < RTOL for _, r, _ in report), f"{case}: " + "; ".join(
+        f"{key} {r:.2e} at W = {W:.4g}" for key, r, W in report
+    )
