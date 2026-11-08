@@ -159,9 +159,9 @@ private:
     double G_[4][4][4][4];
 };
 
-// P(t) = a(t)^2 - d(t) / 4, a = W - s / 2, degree 6. (Not W^2 - W s +
-// (s^2 - d) / 4: next to an optical pair's own energy W^2 and s^2 / 4
-// cancel, and their rounding swamps P's small coefficients.)
+// P(t) = a(t)^2 - d(t) / 4, a = W - s / 2, degree 6: from a, so that P's
+// small coefficients survive next to the pair's own energy (expanded,
+// W^2 and s^2 / 4 would cancel).
 void pair_polynomial(const LineData& L, double W, double P[7])
 {
     const double a[4] = {W - 0.5 * L.s[0], -0.5 * L.s[1], -0.5 * L.s[2],

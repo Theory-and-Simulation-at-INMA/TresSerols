@@ -284,8 +284,8 @@ int breakpoints_from_cubics(const double* const cubics[], int n_cubics,
 // finds every real root, not just one, so this is correct regardless of
 // whether either axis happens to be monotonic there -- and each resulting
 // sub-interval (provably free of any internal clip transition) gets its
-// own GL quadrature. This is what fixes the moving-boundary jitter a
-// fixed grid cannot track (see the README's "How it works").
+// own GL quadrature, so the integrand is smooth on every sub-interval
+// however the boundary moves with W.
 //
 // Both transverse directions are split exactly, not just the inner one:
 // the outer axis is split at the W-crossings of wtilde_lo/hi restricted

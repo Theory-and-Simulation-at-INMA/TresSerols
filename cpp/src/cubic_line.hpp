@@ -64,11 +64,10 @@ inline C merged(C za, C zb, C zc, double lo_k, double hi_k)
 // real roots, whose terms of size 1 / (d D) cancel to a result of size
 // 1 / D^2. So: merge an exact (or noise-level) coincidence, where the
 // separate poles break down, and a real pair below the crossover of the
-// two errors, d = cbrt(eps) D, where both are ~ eps^(2/3). (Merging every
-// pair with d < 1e-3 D, as before, cost up to ~1e-6 relative on such
-// lines; and merging a close conjugate pair next to an end of the interval
-// -- a line grazing the isosurface where it meets a leaf face, e.g. on a
-// mirror plane -- lost the pair's 1/sqrt behaviour there.)
+// two errors, d = cbrt(eps) D, where both are ~ eps^(2/3). A close
+// conjugate pair next to an end of the interval (a line grazing the
+// isosurface where it meets a leaf face, e.g. on a mirror plane) is not
+// merged: its 1/sqrt behaviour there needs the two poles.
 inline bool merge_closest(C z1, C z2, C z3, double lo_k, double hi_k)
 {
     const double d12 = std::abs(z1 - z2), d13 = std::abs(z1 - z3),
@@ -169,13 +168,11 @@ inline double regf1_from_roots(C z1, C z2, C z3, double A3, double lo_k,
 // none. On a certified leaf A - W is monotonic along the line, so it
 // crosses exactly when A - W changes sign between the ends, and once
 // (a crossing at an end counts). Whether the roots are real does not
-// decide it: a real crossing next to a second real root just outside the
-// leaf comes out of the solver as a pair ~sqrt(eps) off the axis (a 1e-9
-// threshold lost it: g 1 % low on an Si cube), and a conjugate pair just
-// off the axis next to a tangency is no crossing (counting it, with a 1e-6
-// threshold, gave 1 / |dW/d(axis)| ~ 1e12 on a CsCl cube). The position:
-// the root nearest the bracket, polished by Newton safeguarded by
-// bisection inside it.
+// decide it, in either direction: a real crossing next to a second real
+// root just outside the leaf comes out of the solver as a pair ~sqrt(eps)
+// off the axis, and a conjugate pair just off the axis next to a tangency
+// is no crossing. The position: the root nearest the bracket, polished by
+// Newton safeguarded by bisection inside it.
 inline bool line_crossing(const double A[4], double W, double lo_k,
                           double hi_k, const std::array<C, 3>& z,
                           double& r)
