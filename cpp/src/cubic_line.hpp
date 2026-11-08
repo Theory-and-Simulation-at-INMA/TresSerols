@@ -12,6 +12,7 @@
 #include "cardano.hpp"
 #include "line_tools.hpp"
 #include "phase_line.hpp"
+#include "rational_line.hpp"
 
 #include <algorithm>
 #include <array>
@@ -314,8 +315,24 @@ inline LineRoots line_roots(double A3, double A2, double A1, double A0)
     const C far(0.0, 1e300);
     const double scale =
         std::max({std::abs(A2), std::abs(A1), std::abs(A0)});
-    if (std::abs(A3) > TOL * scale)
-        return {cardano_roots(A3, A2, A1, A0), 3, A3};
+    if (std::abs(A3) > TOL * scale) {
+        LineRoots r{cardano_roots(A3, A2, A1, A0), 3, A3};
+        // Cardano's formula loses accuracy as two roots approach each other
+        // (a pair 2e-4 apart already costs ~ 2e-8 of the PV, one 2e-8
+        // apart most of it): then the roots are settled as the kernel
+        // settles a line's poles (rational::settle); the test, on every
+        // line, without square roots (1 + |A2 / A3| bounds the roots'
+        // scale)
+        const double s = 1.0 + std::abs(A2 / A3), t = 1e-4 * s * s;
+        if (std::norm(r.z[0] - r.z[1]) < t ||
+            std::norm(r.z[0] - r.z[2]) < t ||
+            std::norm(r.z[1] - r.z[2]) < t) {
+            const double P[4] = {A0, A1, A2, A3};
+            const bool near[3] = {true, true, true};
+            rational::settle<3>(P, 3, r.z.data(), 3, near, 1.0, true);
+        }
+        return r;
+    }
     if (std::abs(A2) > TOL * std::max(std::abs(A1), std::abs(A0))) {
         // a x^2 + b x + c, without cancellation
         const double a = A2, b = A1, c = A0;

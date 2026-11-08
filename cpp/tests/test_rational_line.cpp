@@ -1,8 +1,10 @@
 // The shared kernel for rational integrands along a line (rational_line.hpp)
 // against references that do not use it: P built from chosen roots, so
 // the partial fractions are exact, in long double; and dense Gauss-Legendre
-// where the integrand is smooth.
+// where the integrand is smooth. Also the per-band cubic's own closed
+// forms (cubic_line.hpp) against the kernel.
 
+#include "cubic_line.hpp"
 #include "line_tools.hpp"
 #include "phase_line.hpp"
 #include "rational_line.hpp"
@@ -11,6 +13,7 @@
 
 #include <cmath>
 #include <complex>
+#include <random>
 #include <vector>
 
 using namespace tres_serols;
@@ -300,4 +303,41 @@ TEST(RationalLine, PhaseAgainstDenseQuadrature)
                 g.w[j] / panels * Nx / Px * std::polar(1.0, kappa * x);
         }
     EXPECT_NEAR(std::abs(out[0] - ref), 0.0, 1e-11 * std::abs(ref));
+}
+
+TEST(RationalLine, CubicClosedFormsAgreeWithTheKernel)
+{
+    // the per-band engine keeps closed forms for its cubics (Cardano's
+    // roots, its own merge rule); they must give the kernel's
+    // Re PV int dx / (W - A) = -PV int dx / P, P = A - W: random cubics,
+    // and cubics with a close real or conjugate pair inside the line
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<double> u(-1.0, 1.0);
+    auto check = [](double A0, double A1, double A2, double A3,
+                    double lo, double hi) {
+        const cubic_line::LineRoots lr =
+            cubic_line::line_roots(A3, A2, A1, A0);
+        const double closed = cubic_line::regf_line(lr, lo, hi);
+        const double P[4] = {A0, A1, A2, A3};
+        Cx z[3] = {lr.z[0], lr.z[1], lr.z[2]};
+        const auto poles = rational::poles<3>(P, 3, z, lr.n, lo, hi);
+        rational::PolyNumerators<1, 0> one{};
+        one.c[0][0] = 1.0;
+        Cx v[1];
+        rational::PartialFractions<3, 1>(poles, one)
+            .pv(rational::PlainLine(lo, hi), v);
+        EXPECT_NEAR(closed, -v[0].real(),
+                    1e-9 * (1.0 + std::abs(closed)))
+            << A0 << " " << A1 << " " << A2 << " " << A3;
+    };
+    for (int i = 0; i < 200; ++i)
+        check(u(rng), u(rng), u(rng), u(rng), 0.0, 1.0);
+    for (double d : {1e-4, 1e-6, 1e-8}) {
+        // (x - 0.4)^2 - d^2 times (x - 2): two real roots 2d apart
+        check(-2.0 * (0.16 - d * d), 0.16 - d * d + 1.6, -2.8, 1.0, 0.0,
+              1.0);
+        // (x - 0.4)^2 + d^2 times (x - 2): a conjugate pair
+        check(-2.0 * (0.16 + d * d), 0.16 + d * d + 1.6, -2.8, 1.0, 0.0,
+              1.0);
+    }
 }
