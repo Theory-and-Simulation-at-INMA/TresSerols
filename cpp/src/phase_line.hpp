@@ -142,8 +142,10 @@ public:
             return s;
         }
         // int dx / (x - z)^2 = 1/(z - hi) - 1/(z - lo) (for a real double
-        // root, the finite part the phase-free merged formula uses)
-        const C inv2 = 1.0 / nonzero(z - hi_) - 1.0 / nonzero(z - lo_);
+        // root, the finite part; a root on an end drops its term)
+        const C zh = z - hi_, zl = z - lo_;
+        const C inv2 =
+            (zh != 0.0 ? 1.0 / zh : 0.0) - (zl != 0.0 ? 1.0 / zl : 0.0);
         if (kappa_ == 0.0)
             return inv2;
         const C ik(0.0, kappa_);
@@ -169,10 +171,6 @@ public:
     }
 
 private:
-    static C nonzero(C d, double eps = 1e-30)
-    {
-        return std::abs(d) < eps ? d + eps : d;
-    }
     bool far(C z) const
     {
         const double re = z.real(), span = hi_ - lo_;
@@ -183,19 +181,21 @@ private:
         return dist > 2.0 * span;
     }
     // int dx / (x - z): the principal value for a real root inside, the
-    // principal log otherwise (the line never crosses the cut)
+    // finite part for one on an end, the principal log otherwise (the line
+    // never crosses the cut)
     C log1(C z) const
     {
         if (real_inside(z)) {
             const double r = z.real();
             return std::log((hi_ - r) / (r - lo_));
         }
-        C zh = z - hi_, zl = z - lo_;
-        if (std::abs(zh) < 1e-12)
-            zh = 1e-12;
-        if (std::abs(zl) < 1e-12)
-            zl = 1e-12;
-        return std::log(zh / zl);
+        if (z.imag() == 0.0) {
+            const double a = std::abs(z.real() - hi_),
+                         b = std::abs(z.real() - lo_);
+            return (a > 0.0 ? std::log(a) : 0.0) -
+                   (b > 0.0 ? std::log(b) : 0.0);
+        }
+        return std::log((z - hi_) / (z - lo_));
     }
 
     double lo_, hi_, kappa_;

@@ -1,0 +1,797 @@
+// Integrals of rational integrands along a line, shared by every path
+// that integrates a polynomial P(x) (real) against numerators N_k(x):
+//
+//   delta part: sum over the real roots x* of P inside the line of
+//               N_k(x*) s(x*) e^{i kappa x*} / |P'(x*)|, s = +-1 a sign the
+//               caller supplies (sgn P_W for a block of bands);
+//   PV part:    PV int N_k(x) e^{i kappa x} / P(x) dx.
+//
+// P's roots come from the caller (Cardano, or poly_roots warm-started from
+// the previous line). Poles settles them where that matters (a close pair
+// from its local quadratic in double-double arithmetic, a root without a
+// conjugate partner put on the real axis), so that neither the values nor
+// the real/complex classification depend on the root finder's starting
+// guesses, and groups them: two roots closer than their distance to
+// everything else warrants become one double pole (the confluent form),
+// an exact coincidence always does.
+//
+// The PV part comes in two forms over the same poles:
+//
+//   PartialFractions: every root a pole, each integrated in closed form
+//     (PhaseLine's J1, J2, or PlainLine's without a phase), the quotient
+//     of N by P integrated exactly; when every root is far from the line,
+//     the 16-point rule on N / P instead. For the degree-6 and degree-9
+//     polynomials of blocks of bands, whose roots are all well determined.
+//   NearPoles: the poles near the line in closed form, the rest of the
+//     integrand, smooth on the line, by 16-point Gauss-Legendre. Far
+//     roots (poorly determined ones of high-degree polynomials, or roots
+//     pushed to infinity by trimming negligible leading coefficients)
+//     never enter, at the price of 16 evaluations of N / P per line. For
+//     the acoustic model at Gamma.
+#pragma once
+
+#include "accurate_poly.hpp"
+#include "line_tools.hpp"
+#include "phase_line.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <limits>
+#include <type_traits>
+#include <vector>
+
+namespace tres_serols::rational
+{
+
+using Cx = std::complex<double>;
+
+// PhaseLine's integrals at kappa = 0, without its tables: int_lo^hi
+// dx / (x - z)^k (k = 1, 2) in closed form, the principal value for a real
+// root inside, the finite part for a root on an end; and polynomials.
+class PlainLine
+{
+public:
+    PlainLine(double lo, double hi) : lo_(lo), hi_(hi)
+    {
+    }
+    double lo() const
+    {
+        return lo_;
+    }
+    double hi() const
+    {
+        return hi_;
+    }
+    Cx phase(double) const
+    {
+        return 1.0;
+    }
+    Cx J1(Cx z) const
+    {
+        const Cx zh = z - hi_, zl = z - lo_;
+        if (z.imag() == 0.0) {
+            // log |z - hi| - log |z - lo|, an end's term dropped
+            const double a = std::abs(zh.real()),
+                         b = std::abs(zl.real());
+            return (a > 0.0 ? std::log(a) : 0.0) -
+                   (b > 0.0 ? std::log(b) : 0.0);
+        }
+        return std::log(zh / zl);
+    }
+    Cx J2(Cx z) const
+    {
+        const Cx zh = z - hi_, zl = z - lo_;
+        return (zh != 0.0 ? 1.0 / zh : 0.0) -
+               (zl != 0.0 ? 1.0 / zl : 0.0);
+    }
+    // int_lo^hi q(x) dx, q real, ascending
+    Cx poly(const double* q, int degree) const
+    {
+        double s = 0.0, ph = hi_, pl = lo_;
+        for (int e = 0; e <= degree; ++e) {
+            s += q[e] * (ph - pl) / (e + 1);
+            ph *= hi_;
+            pl *= lo_;
+        }
+        return s;
+    }
+
+private:
+    double lo_, hi_;
+};
+
+// The phase at node j of the line's 16-point rule.
+inline Cx node_phase(const PlainLine&, int)
+{
+    return 1.0;
+}
+inline Cx node_phase(const PhaseLine& l, int j)
+{
+    return l.node_phases()[j];
+}
+
+// int over the line of a polynomial with complex coefficients.
+template<class Line>
+Cx line_poly(const Line& line, const Cx* q, int degree)
+{
+    double re[32], im[32];
+    for (int e = 0; e <= degree; ++e) {
+        re[e] = q[e].real();
+        im[e] = q[e].imag();
+    }
+    return line.poly(re, degree) + Cx(0.0, 1.0) * line.poly(im, degree);
+}
+
+// Which roots the PV part takes as poles.
+enum class Form
+{
+    partial_fractions, // all of them
+    near_poles         // those within the line's length of it
+};
+
+// How a line's crossings are counted: on [lo, hi] (a line on its own;
+// roots within rounding outside an end are put on it), or on [lo, hi)
+// (consecutive segments of a path, which share their ends: a crossing on
+// an end belongs to the segment it starts).
+enum class Ends
+{
+    closed,
+    half_open
+};
+
+// P (degree deg, ascending) and its roots on the line [lo, hi]: the poles,
+// settled and grouped, and the real crossings inside.
+template<int D> struct Poles
+{
+    double lo = 0.0, hi = 1.0;
+    const double* P = nullptr;
+    int deg = 0;
+    Form form = Form::partial_fractions;
+    bool all_far =
+        false; // every root farther than twice the line's length
+    // simple poles z with P'(z), and double poles z0 with P = (x - z0)^2
+    // (q0 + q1 (x - z0) + ...)
+    Cx simple[D], dP[D];
+    int n_simple = 0;
+    Cx dbl[D], q0[D], q1[D];
+    Cx dbl_a[D], dbl_b[D]; // the two roots each double pole stands for
+    int n_double = 0;
+    // the real roots inside the line and P' there (0 at an exact double
+    // root, which the delta part skips)
+    double cross[D], dP_cross[D];
+    int n_cross = 0;
+
+    double P_at(double x) const
+    {
+        double v = P[deg];
+        for (int i = deg - 1; i >= 0; --i)
+            v = v * x + P[i];
+        return v;
+    }
+};
+
+// P''(z) / 2 and P'''(z) / 6 of a[0..deg] at a complex z.
+inline void complex_taylor(const double* a, int deg, Cx z, Cx& q2,
+                           Cx& q3)
+{
+    Cx q[4] = {a[deg], 0.0, 0.0, 0.0};
+    for (int i = deg - 1; i >= 0; --i) {
+        q[3] = q[3] * z + q[2];
+        q[2] = q[2] * z + q[1];
+        q[1] = q[1] * z + q[0];
+        q[0] = q[0] * z + a[i];
+    }
+    q2 = q[2];
+    q3 = q[3];
+}
+
+// P(z) and P'(z) of a[0..deg] by Horner.
+inline void horner(const double* a, int deg, Cx z, Cx& v, Cx& dv)
+{
+    v = a[deg];
+    dv = 0.0;
+    for (int k = deg - 1; k >= 0; --k) {
+        dv = dv * z + v;
+        v = v * z + a[k];
+    }
+}
+
+// Squared distance from z to the segment [lo, hi].
+inline double distance2(Cx z, double lo, double hi)
+{
+    return std::norm(z - std::clamp(z.real(), lo, hi));
+}
+inline double distance(Cx z, double lo, double hi)
+{
+    return std::sqrt(distance2(z, lo, hi));
+}
+
+// Settles the roots z[i] with near[i] (n of P's roots; scale: the length
+// they are measured against, the line's): close pairs near the axis from
+// their local quadratic, then a root whose conjugate no other root matches
+// is real. Newton on the accurate P then polishes the resolved pairs (the
+// quadratic places them to ~ d^2), or, with polish_all, every root
+// considered (as NearPoles needs: it subtracts the poles from N / P at the
+// nodes, which a root at the iteration's stopping tolerance would not
+// match). A root is kept only where it stays nearer its estimate than half
+// the way to any other root: in a cluster two estimates could converge on
+// one root.
+template<int D>
+void settle(const double* P, int deg, Cx* z, int n, const bool* near,
+            double scale, bool polish_all)
+{
+    bool used[D] = {};
+    for (int i = 0; i < n; ++i) {
+        const double tol = 1e-5 * (scale + std::abs(z[i].real()) +
+                                   std::abs(z[i].imag()));
+        if (used[i] || !near[i] || std::abs(z[i].imag()) > tol)
+            continue;
+        int best = -1;
+        double best_d2 = tol * tol;
+        for (int j = i + 1; j < n; ++j) {
+            const double d2 = std::norm(z[j] - z[i]);
+            if (!used[j] && near[j] && std::abs(z[j].imag()) <= tol &&
+                d2 < best_d2) {
+                best = j;
+                best_d2 = d2;
+            }
+        }
+        if (best >= 0 &&
+            accurate::resolve_close_pair(P, deg, z[i], z[best]))
+            used[i] = used[best] = true;
+    }
+    for (int i = 0; i < n; ++i) {
+        if (!near[i] || used[i] || z[i].imag() == 0.0)
+            continue;
+        const Cx target = std::conj(z[i]);
+        const double im2 = z[i].imag() * z[i].imag();
+        bool partner = false;
+        for (int j = 0; j < n && !partner; ++j)
+            partner = j != i && std::norm(z[j] - target) <= im2;
+        if (!partner)
+            z[i] = z[i].real();
+    }
+    Cx polished[D];
+    bool moved = false;
+    for (int i = 0; i < n; ++i) {
+        polished[i] = z[i];
+        if (near[i] && (used[i] || polish_all)) {
+            accurate::polish(P, deg, polished[i]);
+            moved = true;
+        }
+    }
+    if (!moved)
+        return;
+    for (int i = 0; i < n; ++i) {
+        if (polished[i] == z[i])
+            continue;
+        double gap2 = std::numeric_limits<double>::infinity();
+        for (int j = 0; j < n; ++j)
+            if (j != i)
+                gap2 = std::min(gap2, std::norm(z[i] - z[j]));
+        if (std::norm(polished[i] - z[i]) < 0.25 * gap2)
+            z[i] = polished[i];
+    }
+}
+
+// What poles() does beyond the crossings: settle the roots (unless the
+// caller has), and group them into poles for the PV part (not needed for
+// the delta part alone).
+struct Work
+{
+    bool settle = true;
+    bool group = true;
+};
+
+// The poles of P on [lo, hi] from its n roots z (settled in place, so the
+// caller's warm start keeps the settled values). With partial fractions,
+// P is taken at its effective degree n (the roots are those of P with
+// negligible leading coefficients trimmed).
+template<int D>
+Poles<D> poles(const double* P, int deg, Cx* z, int n, double lo,
+               double hi, Ends ends = Ends::closed,
+               Form form = Form::partial_fractions, Work work = {})
+{
+    Poles<D> p;
+    p.lo = lo;
+    p.hi = hi;
+    p.P = P;
+    p.form = form;
+    p.deg = form == Form::partial_fractions ? n : deg;
+    const double span = hi - lo, span2 = span * span;
+    bool near[D];
+    p.all_far = true;
+    for (int i = 0; i < n; ++i) {
+        const double d2 = distance2(z[i], lo, hi);
+        near[i] = d2 < span2;
+        p.all_far = p.all_far && d2 > 4.0 * span2;
+    }
+    if (work.settle)
+        settle<D>(P, p.deg, z, n, near, span, form == Form::near_poles);
+
+    // each root's squared distance to its nearest neighbour; a root closer
+    // than 1e-3 of the scale to another is in a cluster, where P' is small
+    // and is taken in double-double
+    double nn2[D];
+    for (int i = 0; i < n; ++i)
+        nn2[i] = std::numeric_limits<double>::infinity();
+    for (int i = 0; i < n; ++i)
+        for (int j = i + 1; j < n; ++j) {
+            const double d2 = std::norm(z[i] - z[j]);
+            nn2[i] = std::min(nn2[i], d2);
+            nn2[j] = std::min(nn2[j], d2);
+        }
+    auto clustered = [&](int i) {
+        return nn2[i] < 1e-6 * (span2 + std::norm(z[i]));
+    };
+
+    // the real crossings inside, each on its own (two close real roots
+    // are two crossings of a grazing line; an exact double root, P' = 0,
+    // none)
+    for (int i = 0; i < n; ++i) {
+        if (!near[i] || z[i].imag() != 0.0)
+            continue;
+        const double x = z[i].real();
+        if (ends == Ends::half_open
+                ? !(x >= lo && x < hi)
+                : (x < lo - line::INTERVAL_EPS * span ||
+                   x > hi + line::INTERVAL_EPS * span))
+            continue;
+        const double xc = std::clamp(x, lo, hi);
+        double dP;
+        if (clustered(i)) {
+            double t[5];
+            accurate::taylor(P, p.deg, xc, t);
+            dP = t[1];
+        }
+        else {
+            Cx v, dv;
+            horner(P, p.deg, xc, v, dv);
+            dP = dv.real();
+        }
+        p.cross[p.n_cross] = xc;
+        p.dP_cross[p.n_cross++] = dP;
+    }
+    if (!work.group || (form == Form::partial_fractions && p.all_far))
+        return p; // the delta part only, or the 16-point rule on N / P
+
+    // group the poles: merge the closest pair while it is an exact
+    // coincidence, or two real roots closer than cbrt(eps) times their
+    // distance to every other pole and to the line's ends (merging costs
+    // ~ (d / D)^2, keeping them ~ eps D / d; a conjugate pair costs
+    // nothing kept apart)
+    int idx[D], m = 0;
+    for (int i = 0; i < n; ++i)
+        if (form == Form::partial_fractions || near[i])
+            idx[m++] = i;
+    bool merged[D] = {};
+    static const double cbrt_eps2 =
+        std::pow(std::numeric_limits<double>::epsilon(), 2.0 / 3.0);
+    for (;;) {
+        int a = -1, b = -1;
+        double d2 = std::numeric_limits<double>::infinity();
+        for (int u = 0; u < m; ++u)
+            for (int v = u + 1; v < m; ++v) {
+                if (merged[idx[u]] || merged[idx[v]])
+                    continue;
+                const double duv = std::norm(z[idx[u]] - z[idx[v]]);
+                if (duv < d2) {
+                    d2 = duv;
+                    a = idx[u];
+                    b = idx[v];
+                }
+            }
+        if (a < 0)
+            break;
+        const Cx z0 = 0.5 * (z[a] + z[b]);
+        const double s = span + std::abs(z0);
+        const bool exact = d2 <= 1e-24 * s * s;
+        const bool real_pair = z[a].imag() == 0.0 && z[b].imag() == 0.0;
+        if (!exact && !real_pair)
+            break;
+        if (!exact) {
+            double D2 =
+                std::min(std::norm(z0 - lo), std::norm(z0 - hi));
+            for (int u = 0; u < m; ++u)
+                if (idx[u] != a && idx[u] != b)
+                    D2 = std::min(D2, std::norm(z[idx[u]] - z0));
+            if (!(d2 < cbrt_eps2 * D2))
+                break;
+        }
+        merged[a] = merged[b] = true;
+        p.dbl[p.n_double] = z0;
+        p.dbl_a[p.n_double] = z[a];
+        p.dbl_b[p.n_double] = z[b];
+        if (z0.imag() == 0.0) {
+            double t[5];
+            accurate::taylor(P, p.deg, z0.real(), t);
+            p.q0[p.n_double] = t[2];
+            p.q1[p.n_double] = t[3];
+        }
+        else // a repeated complex root: rare, in double precision
+            complex_taylor(P, p.deg, z0, p.q0[p.n_double],
+                           p.q1[p.n_double]);
+        ++p.n_double;
+    }
+    for (int u = 0; u < m; ++u) {
+        const int i = idx[u];
+        if (merged[i])
+            continue;
+        Cx v, dv;
+        if (clustered(i))
+            accurate::horner(P, p.deg, z[i], v, dv);
+        else
+            horner(P, p.deg, z[i], v, dv);
+        p.simple[p.n_simple] = z[i];
+        p.dP[p.n_simple++] = dv;
+    }
+    return p;
+}
+
+// Storage for n values per row: fixed (at most K) for K > 0, on the heap
+// for K = 0 (a number of numerators known only at run time).
+template<int K, int ROWS> class Table
+{
+public:
+    explicit Table(int n) : n_(n)
+    {
+        if constexpr (K == 0)
+            data_.assign(static_cast<std::size_t>(ROWS) * n, Cx(0.0));
+    }
+    Cx* row(int r)
+    {
+        return data_.data() + static_cast<std::size_t>(r) * stride();
+    }
+    const Cx* row(int r) const
+    {
+        return data_.data() + static_cast<std::size_t>(r) * stride();
+    }
+
+private:
+    int stride() const
+    {
+        return K == 0 ? n_ : K;
+    }
+    int n_;
+    std::conditional_t<K == 0, std::vector<Cx>,
+                       std::array<Cx, ROWS * K>>
+        data_;
+};
+
+// The coefficients of a double pole's terms a / (x - z0)^2 + b / (x - z0)
+// in N / ((x - z0)^2 (q0 + q1 (x - z0))): a = N(z0) / q0,
+// b = N'(z0) / q0 - N(z0) q1 / q0^2.
+inline void double_pole(Cx q0, Cx q1, Cx N, Cx dN, Cx& a, Cx& b)
+{
+    if (q0 == 0.0) {
+        a = b = 0.0;
+        return;
+    }
+    a = N / q0;
+    b = dN / q0 - N * q1 / (q0 * q0);
+}
+
+// PV int N_k e^{i kappa x} / P dx with every root a pole (Form::
+// partial_fractions). Num: polynomial numerators, num.count(), num.degree()
+// (the largest), num.coeff(k, e) (complex, ascending). n = num.count()
+// <= K, or any for K = 0.
+template<int D, int K> class PartialFractions
+{
+public:
+    template<class Num>
+    PartialFractions(const Poles<D>& p, const Num& num)
+        : p_(p),
+          n_(num.count()),
+          dn_(num.degree()),
+          res_(n_),
+          a_(n_),
+          b_(n_),
+          quot_(n_),
+          rest_(n_)
+    {
+        if (p.all_far) {
+            // no pole near the line: N / P by the line's 16-point rule
+            const line::GaussRule01& g = line::gauss_rule01(4);
+            const double span = p.hi - p.lo;
+            for (int j = 0; j < 16; ++j) {
+                const double x = p.lo + span * g.x[j];
+                w_[j] = span * g.w[j];
+                const double Px = p.P_at(x);
+                Cx* r = rest_.row(j);
+                for (int k = 0; k < n_; ++k)
+                    r[k] = Px != 0.0 ? eval(num, k, x) / Px : Cx(0.0);
+            }
+            return;
+        }
+        // real numerators: a conjugate pair's terms are conjugate on a
+        // phase-free line, one of them gives both (twice its real part)
+        real_ = true;
+        for (int k = 0; k < n_ && real_; ++k)
+            for (int e = 0; e <= dn_ && real_; ++e)
+                real_ = num.coeff(k, e).imag() == 0.0;
+        for (int s = 0; s < p.n_simple; ++s) {
+            partner_[s] = -1;
+            if (real_ && p.simple[s].imag() != 0.0)
+                for (int t = 0; t < p.n_simple; ++t)
+                    if (t != s &&
+                        p.simple[t] == std::conj(p.simple[s])) {
+                        partner_[s] = t;
+                        break;
+                    }
+            Cx* r = res_.row(s);
+            for (int k = 0; k < n_; ++k)
+                r[k] = p.dP[s] != 0.0
+                           ? eval(num, k, p.simple[s]) / p.dP[s]
+                           : Cx(0.0);
+        }
+        for (int d = 0; d < p.n_double; ++d) {
+            Cx *a = a_.row(d), *b = b_.row(d);
+            for (int k = 0; k < n_; ++k)
+                double_pole(p.q0[d], p.q1[d], eval(num, k, p.dbl[d]),
+                            derivative(num, k, p.dbl[d]), a[k], b[k]);
+        }
+        // N = q P + rem where N's degree reaches P's: the quotient q is
+        // integrated exactly, rem / P has the same poles' terms as N / P
+        qdeg_ = dn_ - p.deg;
+        if (qdeg_ >= 0 && p.deg >= 0)
+            for (int k = 0; k < n_; ++k) {
+                Cx rem[32];
+                for (int e = 0; e <= dn_; ++e)
+                    rem[e] = num.coeff(k, e);
+                for (int e = dn_; e >= p.deg; --e) {
+                    const Cx qe = rem[e] / p.P[p.deg];
+                    quot_.row(e - p.deg)[k] = qe;
+                    for (int i = 0; i <= p.deg; ++i)
+                        rem[e - p.deg + i] -= qe * p.P[i];
+                }
+            }
+    }
+
+    // into out[k] (overwritten); line on the poles' [lo, hi]
+    template<class Line> void pv(const Line& line, Cx* out) const
+    {
+        for (int k = 0; k < n_; ++k)
+            out[k] = 0.0;
+        if (p_.all_far) {
+            for (int j = 0; j < 16; ++j) {
+                const Cx f = w_[j] * node_phase(line, j);
+                const Cx* r = rest_.row(j);
+                for (int k = 0; k < n_; ++k)
+                    out[k] += f * r[k];
+            }
+            return;
+        }
+        for (int s = 0; s < p_.n_simple; ++s) {
+            const Cx* r = res_.row(s);
+            if constexpr (std::is_same_v<Line, PlainLine>) {
+                if (partner_[s] >= 0) {
+                    if (partner_[s] < s)
+                        continue; // done with its partner
+                    const Cx J = line.J1(p_.simple[s]);
+                    for (int k = 0; k < n_; ++k)
+                        out[k] += 2.0 * (r[k] * J).real();
+                    continue;
+                }
+            }
+            const Cx J = line.J1(p_.simple[s]);
+            for (int k = 0; k < n_; ++k)
+                out[k] += r[k] * J;
+        }
+        for (int d = 0; d < p_.n_double; ++d) {
+            const Cx J1 = line.J1(p_.dbl[d]), J2 = line.J2(p_.dbl[d]);
+            const Cx *a = a_.row(d), *b = b_.row(d);
+            for (int k = 0; k < n_; ++k)
+                out[k] += a[k] * J2 + b[k] * J1;
+        }
+        if (qdeg_ >= 0)
+            for (int k = 0; k < n_; ++k) {
+                Cx q[32];
+                for (int e = 0; e <= qdeg_; ++e)
+                    q[e] = quot_.row(e)[k];
+                out[k] += line_poly(line, q, qdeg_);
+            }
+    }
+
+private:
+    template<class Num> static Cx eval(const Num& num, int k, Cx x)
+    {
+        Cx v = num.coeff(k, num.degree());
+        for (int e = num.degree() - 1; e >= 0; --e)
+            v = v * x + num.coeff(k, e);
+        return v;
+    }
+    template<class Num>
+    static Cx derivative(const Num& num, int k, Cx x)
+    {
+        Cx v = 0.0;
+        for (int e = num.degree(); e >= 1; --e)
+            v = v * x + double(e) * num.coeff(k, e);
+        return v;
+    }
+
+    const Poles<D>& p_;
+    int n_, dn_, qdeg_ = -1;
+    bool real_ = false;
+    int partner_[D];
+    Table<K, D> res_, a_, b_;
+    Table<K, 32> quot_; // row e: the quotients' coefficients of x^e
+    Table<K, 16> rest_;
+    double w_[16];
+};
+
+// No values at the nodes from the caller (NearPoles' default).
+struct NoNodeValues
+{
+};
+
+// PV int N_k e^{i kappa x} / P dx with the poles near the line in closed
+// form and the rest, smooth on the line, by its 16-point rule (Form::
+// near_poles). Num: num(x, out) writes the n numerators at a complex x;
+// dnum(x, out) their derivatives (needed at double poles only);
+// at_node(j, out), if given, the numerators at the rule's node j (a caller
+// with them tabulated). n <= K, or any n for K = 0.
+template<int D, int K> class NearPoles
+{
+public:
+    template<class Num, class DNum, class AtNode = NoNodeValues>
+    NearPoles(const Poles<D>& p, const Num& num, const DNum& dnum,
+              int n = K, const AtNode& at_node = {})
+        : p_(p), n_(n), res_(n), a_(n), b_(n), rest_(n), v_(n), dv_(n)
+    {
+        Cx* v = v_.row(0);
+        Cx* dv = dv_.row(0);
+        for (int s = 0; s < p.n_simple; ++s) {
+            num(p.simple[s], v);
+            Cx* r = res_.row(s);
+            for (int k = 0; k < n_; ++k)
+                r[k] = p.dP[s] != 0.0 ? v[k] / p.dP[s] : Cx(0.0);
+        }
+        for (int d = 0; d < p.n_double; ++d) {
+            num(p.dbl[d], v);
+            dnum(p.dbl[d], dv);
+            Cx *a = a_.row(d), *b = b_.row(d);
+            for (int k = 0; k < n_; ++k)
+                double_pole(p.q0[d], p.q1[d], v[k], dv[k], a[k], b[k]);
+        }
+        // next to a near pole P is small and its plain evaluation loses
+        // ~ eps |P|_bound / |P| relative, which the subtraction of the pole
+        // terms would amplify: there P in double-double
+        const line::GaussRule01& g = line::gauss_rule01(4);
+        const double span = p.hi - p.lo;
+        for (int j = 0; j < 16; ++j) {
+            const double x = p.lo + span * g.x[j];
+            w_[j] = span * g.w[j];
+            if constexpr (std::is_same_v<AtNode, NoNodeValues>)
+                num(x, v);
+            else
+                at_node(j, v);
+            bool close = false;
+            for (int s = 0; s < p.n_simple && !close; ++s)
+                close = std::abs(x - p.simple[s]) < 0.1 * span;
+            for (int d = 0; d < p.n_double && !close; ++d)
+                close = std::abs(x - p.dbl[d]) < 0.1 * span;
+            // the merged model of P: each merged pair (x - z_a)(x - z_b)
+            // replaced by its (x - z0)^2, whose integral is taken exactly;
+            // the difference, ~ (d / D)^2, is dropped, not integrated
+            const double Pr =
+                close ? accurate::value(p.P, p.deg, x) : p.P_at(x);
+            Cx* rest = rest_.row(j);
+            if (p.n_double == 0) {
+                const double inv = Pr != 0.0 ? 1.0 / Pr : 0.0;
+                for (int k = 0; k < n_; ++k)
+                    rest[k] = v[k] * inv;
+            }
+            else {
+                Cx Px = Pr;
+                for (int d = 0; d < p.n_double; ++d) {
+                    const Cx pa = (x - p.dbl_a[d]) * (x - p.dbl_b[d]);
+                    if (pa != 0.0)
+                        Px *= (x - p.dbl[d]) * (x - p.dbl[d]) / pa;
+                }
+                for (int k = 0; k < n_; ++k)
+                    rest[k] = Px != 0.0 ? v[k] / Px : Cx(0.0);
+            }
+            for (int s = 0; s < p.n_simple; ++s) {
+                const Cx inv = 1.0 / (x - p.simple[s]);
+                const Cx* r = res_.row(s);
+                for (int k = 0; k < n_; ++k)
+                    rest[k] -= r[k] * inv;
+            }
+            for (int d = 0; d < p.n_double; ++d) {
+                const Cx inv = 1.0 / (x - p.dbl[d]);
+                const Cx *a = a_.row(d), *b = b_.row(d);
+                for (int k = 0; k < n_; ++k)
+                    rest[k] -= (a[k] * inv + b[k]) * inv;
+            }
+        }
+    }
+
+    // into out[k] (overwritten); line on the poles' [lo, hi]
+    template<class Line> void pv(const Line& line, Cx* out) const
+    {
+        for (int k = 0; k < n_; ++k)
+            out[k] = 0.0;
+        for (int s = 0; s < p_.n_simple; ++s) {
+            const Cx J = line.J1(p_.simple[s]);
+            const Cx* r = res_.row(s);
+            for (int k = 0; k < n_; ++k)
+                out[k] += r[k] * J;
+        }
+        for (int d = 0; d < p_.n_double; ++d) {
+            const Cx J1 = line.J1(p_.dbl[d]), J2 = line.J2(p_.dbl[d]);
+            const Cx *a = a_.row(d), *b = b_.row(d);
+            for (int k = 0; k < n_; ++k)
+                out[k] += a[k] * J2 + b[k] * J1;
+        }
+        for (int j = 0; j < 16; ++j) {
+            const Cx f = w_[j] * node_phase(line, j);
+            const Cx* rest = rest_.row(j);
+            for (int k = 0; k < n_; ++k)
+                out[k] += f * rest[k];
+        }
+    }
+
+private:
+    const Poles<D>& p_;
+    int n_;
+    Table<K, D> res_, a_, b_;
+    Table<K, 16> rest_;
+    Table<K, 1> v_, dv_;
+    double w_[16];
+};
+
+// The delta part: sum over the crossings x of N_k(x) s(x) e^{i kappa x}
+// / |P'(x)| into out[k] (added to), k < n (n <= K, any for K = 0).
+// num(x, out) writes the numerators at x, sign(x) gives s.
+template<int D, int K, class Line, class Num, class Sign>
+void delta(const Poles<D>& p, const Line& line, const Num& num,
+           const Sign& sign, Cx* out, int n = K)
+{
+    Table<K, 1> buf(n);
+    Cx* v = buf.row(0);
+    for (int c = 0; c < p.n_cross; ++c) {
+        if (p.dP_cross[c] == 0.0)
+            continue;
+        const double x = p.cross[c];
+        const double s = sign(x);
+        if (s == 0.0)
+            continue;
+        num(x, v);
+        const Cx f = line.phase(x) * (s / std::abs(p.dP_cross[c]));
+        for (int k = 0; k < n; ++k)
+            out[k] += f * v[k];
+    }
+}
+
+// K polynomial numerators with complex coefficients (ascending, degree
+// <= DN), for PartialFractions (count, degree, coeff) and as a callable
+// for delta and NearPoles.
+template<int K, int DN> struct PolyNumerators
+{
+    Cx c[K][DN + 1];
+    int count() const
+    {
+        return K;
+    }
+    int degree() const
+    {
+        return DN;
+    }
+    Cx coeff(int k, int e) const
+    {
+        return c[k][e];
+    }
+    void operator()(Cx x, Cx* out) const
+    {
+        for (int k = 0; k < K; ++k) {
+            Cx v = c[k][DN];
+            for (int e = DN - 1; e >= 0; --e)
+                v = v * x + c[k][e];
+            out[k] = v;
+        }
+    }
+};
+
+} // namespace tres_serols::rational

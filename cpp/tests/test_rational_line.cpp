@@ -1,0 +1,303 @@
+// The shared kernel for rational integrands along a line (rational_line.hpp)
+// against references that do not use it: P built from chosen roots, so
+// the partial fractions are exact, in long double; and dense Gauss-Legendre
+// where the integrand is smooth.
+
+#include "line_tools.hpp"
+#include "phase_line.hpp"
+#include "rational_line.hpp"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <complex>
+#include <vector>
+
+using namespace tres_serols;
+using Cx = std::complex<double>;
+using LCx = std::complex<long double>;
+
+namespace
+{
+
+// P = lead prod (x - z_i), real (z closed under conjugation), ascending,
+// rounded to double.
+std::vector<double> from_roots(double lead, const std::vector<Cx>& z)
+{
+    std::vector<LCx> c{LCx(lead)};
+    for (const Cx& r : z) {
+        std::vector<LCx> next(c.size() + 1, 0.0L);
+        for (std::size_t i = 0; i < c.size(); ++i) {
+            next[i + 1] += c[i];
+            next[i] -= c[i] * LCx(r.real(), r.imag());
+        }
+        c = next;
+    }
+    std::vector<double> out(c.size());
+    for (std::size_t i = 0; i < c.size(); ++i)
+        out[i] = double(c[i].real());
+    return out;
+}
+
+// The roots of the rounded P (rounding moves close roots, a close real
+// pair may even become a conjugate pair), by Aberth's iteration in long
+// double from the chosen roots: the reference is then P's own PV.
+std::vector<Cx> roots_of_rounded(const std::vector<double>& P,
+                                 const std::vector<Cx>& guess)
+{
+    const int n = static_cast<int>(guess.size());
+    std::vector<LCx> z(n);
+    for (int i = 0; i < n; ++i) // distinct, off the axis, starts
+        z[i] = LCx(guess[i].real(), guess[i].imag()) +
+               LCx(1e-12L * (i + 1), 1e-12L * (i % 2 ? -1 : 1));
+    for (int it = 0; it < 200; ++it)
+        for (int k = 0; k < n; ++k) {
+            LCx p = P.back(), dp = 0.0L;
+            for (std::size_t e = P.size() - 1; e-- > 0;) {
+                dp = dp * z[k] + p;
+                p = p * z[k] + LCx(P[e]);
+            }
+            if (p == 0.0L)
+                continue;
+            const LCx ratio = p / dp;
+            LCx s = 0.0L;
+            for (int j = 0; j < n; ++j)
+                if (j != k)
+                    s += 1.0L / (z[k] - z[j]);
+            z[k] -= ratio / (1.0L - ratio * s);
+        }
+    std::vector<Cx> out(n);
+    for (int i = 0; i < n; ++i) {
+        // a root within rounding of the axis is real
+        const bool real = std::abs(z[i].imag()) < 1e-17L;
+        out[i] =
+            Cx(double(z[i].real()), real ? 0.0 : double(z[i].imag()));
+    }
+    return out;
+}
+
+// 2^-k
+double pow2(int k)
+{
+    return std::ldexp(1.0, -k);
+}
+
+// PV int_lo^hi N / P, N = sum n_e x^e, by partial fractions over the exact
+// distinct roots, in long double (the principal value for a real root
+// inside, the principal log otherwise).
+long double exact_pv(double lead, const std::vector<Cx>& z,
+                     const std::vector<double>& N, double lo, double hi)
+{
+    LCx s = 0.0L;
+    for (std::size_t i = 0; i < z.size(); ++i) {
+        const LCx zi(z[i].real(), z[i].imag());
+        LCx den = lead, num = 0.0L;
+        for (std::size_t j = 0; j < z.size(); ++j)
+            if (j != i)
+                den *= zi - LCx(z[j].real(), z[j].imag());
+        for (std::size_t e = N.size(); e-- > 0;)
+            num = num * zi + LCx(N[e]);
+        LCx J;
+        if (z[i].imag() == 0.0)
+            J = std::log(std::abs((LCx(hi) - zi) / (LCx(lo) - zi)));
+        else
+            J = std::log((zi - LCx(hi)) / (zi - LCx(lo)));
+        s += num / den * J;
+    }
+    return s.real();
+}
+
+// The derivative of a single polynomial numerator, for NearPoles.
+struct Derivative
+{
+    const rational::PolyNumerators<1, 7>& n;
+    void operator()(Cx x, Cx* out) const
+    {
+        Cx v = 0.0;
+        for (int e = 7; e >= 1; --e)
+            v = v * x + double(e) * n.c[0][e];
+        out[0] = v;
+    }
+};
+
+// The kernel's PV of N / P on [lo, hi], in the given form.
+double kernel_pv(const std::vector<double>& P, std::vector<Cx> z,
+                 const std::vector<double>& N, double lo, double hi,
+                 rational::Form form)
+{
+    constexpr int D = 8;
+    const int deg = static_cast<int>(P.size()) - 1;
+    const auto poles = rational::poles<D>(
+        P.data(), deg, z.data(), static_cast<int>(z.size()), lo, hi,
+        rational::Ends::closed, form);
+    rational::PolyNumerators<1, 7> num{};
+    for (std::size_t e = 0; e < N.size(); ++e)
+        num.c[0][e] = N[e];
+    Cx out[1];
+    if (form == rational::Form::partial_fractions)
+        rational::PartialFractions<D, 1>(poles, num)
+            .pv(rational::PlainLine(lo, hi), out);
+    else
+        rational::NearPoles<D, 1>(poles, num, Derivative{num})
+            .pv(rational::PlainLine(lo, hi), out);
+    return out[0].real();
+}
+
+constexpr rational::Form FORMS[2] = {rational::Form::partial_fractions,
+                                     rational::Form::near_poles};
+
+const std::vector<double> N_TEST{0.7, -1.3, 0.4, 2.1};
+
+} // namespace
+
+TEST(RationalLine, SeparateRootsMatchExactPartialFractions)
+{
+    const std::vector<Cx> z{0.3125,          0.765625, Cx(0.5, 0.375),
+                            Cx(0.5, -0.375), -1.875,   3.25};
+    const auto P = from_roots(1.5, z);
+    const double ref =
+        double(exact_pv(1.5, roots_of_rounded(P, z), N_TEST, 0.0, 1.0));
+    for (const rational::Form form : FORMS)
+        EXPECT_NEAR(kernel_pv(P, z, N_TEST, 0.0, 1.0, form), ref,
+                    1e-12 * std::abs(ref))
+            << "form " << int(form);
+}
+
+TEST(RationalLine, CloseRealPairIsMerged)
+{
+    // two real roots d apart inside the line: the merged form's error
+    // ~ (d / D)^2, far below the separate poles' cancellation
+    for (int k : {30, 24, 20}) {
+        const double a = 0.421875, d = pow2(k);
+        const std::vector<Cx> z{a, a + d, Cx(0.125, 0.75),
+                                Cx(0.125, -0.75), 2.5};
+        const auto P = from_roots(-1.0, z);
+        const double ref = double(
+            exact_pv(-1.0, roots_of_rounded(P, z), N_TEST, 0.0, 1.0));
+        for (const rational::Form form : FORMS)
+            EXPECT_NEAR(kernel_pv(P, z, N_TEST, 0.0, 1.0, form), ref,
+                        1e-9 * std::abs(ref))
+                << "d 2^-" << k;
+    }
+}
+
+TEST(RationalLine, ExactDoubleRootGivesTheLimitOfSplitRoots)
+{
+    // an exact double root inside: the finite part, the d -> 0 limit of
+    // the PV with the two roots d apart
+    const std::vector<Cx> other{Cx(0.25, 0.5), Cx(0.25, -0.5), -1.125};
+    std::vector<Cx> zd{0.625, 0.625};
+    zd.insert(zd.end(), other.begin(), other.end());
+    const auto P = from_roots(2.0, zd);
+    std::vector<Cx> split{0.625 - 5e-10, 0.625 + 5e-10};
+    split.insert(split.end(), other.begin(), other.end());
+    const double ref = double(exact_pv(2.0, split, N_TEST, 0.0, 1.0));
+    for (const rational::Form form : FORMS)
+        EXPECT_NEAR(kernel_pv(P, zd, N_TEST, 0.0, 1.0, form), ref,
+                    1e-7 * std::abs(ref))
+            << "form " << int(form);
+}
+
+TEST(RationalLine, RootsAsAWarmStartedSolverLeavesThem)
+{
+    // a close conjugate pair, and a close real pair, given 1e-9 off (the
+    // rounding of a backward-stable root there): the same result as from
+    // the exact roots (each P exact in double, so its roots are exactly
+    // these; the PV of the conjugate pair, ~ pi / e, is as sensitive to e
+    // as a reference can be)
+    const double e = pow2(22), d = pow2(21);
+    const std::vector<Cx> pair{Cx(0.3125, e), Cx(0.3125, -e), 1.625,
+                               -2.5};
+    const auto P1 = from_roots(1.0, pair);
+    const double ref1 = double(exact_pv(1.0, pair, N_TEST, 0.0, 1.0));
+    for (const rational::Form form : FORMS)
+        EXPECT_NEAR(kernel_pv(P1,
+                              {Cx(0.3125 + 1e-9, e + 1e-9),
+                               Cx(0.3125 - 1e-9, -e), 1.625, -2.5},
+                              N_TEST, 0.0, 1.0, form),
+                    ref1, 1e-10 * std::abs(ref1))
+            << "form " << int(form);
+    const std::vector<Cx> real{0.703125, 0.703125 + d, 1.625, -2.5};
+    const auto P2 = from_roots(1.0, real);
+    const double ref2 = double(exact_pv(1.0, real, N_TEST, 0.0, 1.0));
+    for (const rational::Form form : FORMS)
+        EXPECT_NEAR(kernel_pv(P2,
+                              {0.703125 - 1e-9, 0.703125 + d + 1e-9,
+                               1.625, -2.5},
+                              N_TEST, 0.0, 1.0, form),
+                    ref2, 1e-10 * std::abs(ref2))
+            << "form " << int(form);
+}
+
+TEST(RationalLine, RootOnAnEndTakesTheFinitePart)
+{
+    // a simple root at lo: int dx / x diverges at 0; the finite part drops
+    // log |0| (so N/P = 1/x on [0, 1] gives 0)
+    const std::vector<Cx> z{0.0};
+    const auto P = from_roots(1.0, z);
+    for (const rational::Form form : FORMS)
+        EXPECT_NEAR(kernel_pv(P, z, {1.0}, 0.0, 1.0, form), 0.0, 1e-15)
+            << "form " << int(form);
+    // and a double root at hi: int dx / (x - 1)^2 has the finite part -1
+    const std::vector<Cx> z2{1.0, 1.0};
+    const auto P2 = from_roots(1.0, z2);
+    for (const rational::Form form : FORMS)
+        EXPECT_NEAR(kernel_pv(P2, z2, {1.0}, 0.0, 1.0, form), -1.0,
+                    1e-13)
+            << "form " << int(form);
+}
+
+TEST(RationalLine, DeltaPartCountsEachCrossing)
+{
+    // P = (x - 0.25)(x - 0.6)(x^2 + 1): crossings at 0.25 and 0.6, N = 1
+    const std::vector<Cx> z{0.25, 0.6, Cx(0.0, 1.0), Cx(0.0, -1.0)};
+    const auto P = from_roots(1.0, z);
+    std::vector<Cx> zz = z;
+    const auto poles =
+        rational::poles<4>(P.data(), 4, zz.data(), 4, 0.0, 1.0);
+    rational::PolyNumerators<1, 0> one{};
+    one.c[0][0] = 1.0;
+    Cx out[1] = {0.0};
+    rational::delta<4, 1>(
+        poles, rational::PlainLine(0.0, 1.0), one,
+        [](double) { return 1.0; }, out);
+    // 1 / |P'| at each: |(x - other)(x^2 + 1)|
+    const double ref =
+        1.0 / (0.35 * (0.0625 + 1.0)) + 1.0 / (0.35 * (0.36 + 1.0));
+    EXPECT_NEAR(out[0].real(), ref, 1e-13 * ref);
+}
+
+TEST(RationalLine, PhaseAgainstDenseQuadrature)
+{
+    // poles 0.3 off the line: a smooth integrand, against 400-point
+    // Gauss-Legendre; with the phase e^{i kappa x}
+    const std::vector<Cx> z{Cx(0.4, 0.3), Cx(0.4, -0.3), Cx(0.9, 0.35),
+                            Cx(0.9, -0.35), -0.5};
+    const auto P = from_roots(1.3, z);
+    const double kappa = 2.4;
+    std::vector<Cx> zz = z;
+    const auto poles =
+        rational::poles<8>(P.data(), 5, zz.data(), 5, 0.0, 1.0);
+    rational::PolyNumerators<1, 7> num{};
+    for (std::size_t e = 0; e < N_TEST.size(); ++e)
+        num.c[0][e] = N_TEST[e];
+    Cx out[1];
+    rational::PartialFractions<8, 1>(poles, num)
+        .pv(PhaseLine(0.0, 1.0, kappa), out);
+    // reference: composite Gauss-Legendre (40 panels x 10 points)
+    const auto& g = line::gauss_rule01(2); // 8 points
+    Cx ref = 0.0;
+    const int panels = 200;
+    for (int q = 0; q < panels; ++q)
+        for (int j = 0; j < 8; ++j) {
+            const double x = (q + g.x[j]) / panels;
+            double Px = 0.0, Nx = 0.0;
+            for (std::size_t e = P.size(); e-- > 0;)
+                Px = Px * x + P[e];
+            for (std::size_t e = N_TEST.size(); e-- > 0;)
+                Nx = Nx * x + N_TEST[e];
+            ref +=
+                g.w[j] / panels * Nx / Px * std::polar(1.0, kappa * x);
+        }
+    EXPECT_NEAR(std::abs(out[0] - ref), 0.0, 1e-11 * std::abs(ref));
+}
