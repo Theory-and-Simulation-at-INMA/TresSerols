@@ -247,11 +247,18 @@ int poly_roots(const double* a, int degree, C* roots, double trim_tol,
         return false;
     };
 
-    // Warm start from the caller's guesses: first the symmetric iteration,
-    // then (from the same guesses) the general one, separating exact
-    // coincidences, since Aberth needs distinct starting points; fall back
-    // to a cold start if that does not converge quickly.
+    // Warm start from the caller's guesses (an exact double root among
+    // them, say): Aberth needs distinct starting points (the correction
+    // 1 / (z_k - z_j) of two equal ones would stop both), so exact
+    // coincidences are separated first, along the real axis for the
+    // symmetric iteration, then also off it for the general one; fall back
+    // to a cold start if neither converges quickly.
     if (n_initial == n) {
+        for (int k = 0; k < n; ++k)
+            for (int j = 0; j < k; ++j)
+                if (roots[k] == roots[j])
+                    roots[k] +=
+                        1e-7 * (1.0 + std::abs(roots[k])) * (k + 1);
         C guesses[POLY_ROOTS_MAX_DEGREE];
         std::copy(roots, roots + n, guesses);
         if (iterate_symmetric(20))
