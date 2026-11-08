@@ -8,11 +8,11 @@
 //     phonon driver's paths (tres_serols/phonons.hpp), and the pieces it
 //     is built from (blocks, degeneracy detection, the Gamma treatment).
 //   - scan_pair_cubes: the joint integration of a touching band pair
-//     (pair_quadrature.hpp), called from tres_serols.pairs.
+//     (pair_quadrature.hpp), called from tres_serols._pairs.
 //   - integrate_gamma_model, scan_block3_cubes: the acoustic bands near
 //     Gamma, from a polynomial model of their 3x3 block and through
 //     tricubic patches of it (gamma_quadrature.hpp,
-//     block3_quadrature.hpp), called from tres_serols.acoustic.
+//     block3_quadrature.hpp), called from tres_serols._acoustic.
 //   - band_patches: the patches the engine builds.
 //   - _testing: lower-level pieces (the leaf decomposition, root finders,
 //     corner weights, the quadrature of given patches) that the test
@@ -1592,7 +1592,7 @@ private:
 };
 
 // The phonon driver's paths -> dict: channels; N and dos or re_g and im_g
-// (n_channels, n), pdos (n_modes, n), or gamma_pv and gamma_delta (n,
+// (n_channels, n), pdos (n_modes, n), or pv and delta (n,
 // dim, dim); report and plan tuples, statistics, warnings and the summary
 py::dict py_phonon_path(
     const DArray& values, const DArray& gradients,
@@ -1715,13 +1715,13 @@ py::dict py_phonon_path(
             break;
         }
         case PhononPath::greens_matrix:
-            out["gamma_pv"] = matrices(gm->gamma_pv);
-            out["gamma_delta"] = matrices(gm->gamma_delta);
+            out["pv"] = matrices(gm->pv);
+            out["delta"] = matrices(gm->delta);
             run = &*gm;
             break;
         case PhononPath::delta_weights: {
-            out["gamma_pv"] = matrices(dw->gamma_pv);
-            out["gamma_delta"] = matrices(dw->gamma_delta);
+            out["pv"] = matrices(dw->pv);
+            out["delta"] = matrices(dw->delta);
             auto ints = [](const std::vector<Index>& v) {
                 IArray a(static_cast<py::ssize_t>(v.size()));
                 std::copy(v.begin(), v.end(), a.mutable_data());
@@ -1858,8 +1858,8 @@ std::vector<std::string> notes(const tres_serols::PhononRun2D& run)
 
 // The one- and two-dimensional phonon paths (points: omega for the DOS and
 // pdos paths, W for the others): a dict with the path's values (as the
-// three-dimensional paths': N and dos, re_g and im_g, pdos, gamma_pv and
-// gamma_delta, the delta weights), the channels, the acoustic models,
+// three-dimensional paths': N and dos, re_g and im_g, pdos, pv and
+// delta, the delta weights), the channels, the acoustic models,
 // warnings and the summary.
 template<class Grid, class Supercell>
 py::dict low_dim_path(const Grid& grid, const CArray& points,
@@ -1974,13 +1974,13 @@ py::dict low_dim_path(const Grid& grid, const CArray& points,
             break;
         }
         case PhononPath::greens_matrix:
-            out["gamma_pv"] = matrices(gm->gamma_pv);
-            out["gamma_delta"] = matrices(gm->gamma_delta);
+            out["pv"] = matrices(gm->pv);
+            out["delta"] = matrices(gm->delta);
             finish(*gm);
             break;
         case PhononPath::delta_weights: {
-            out["gamma_pv"] = matrices(dw->gamma_pv);
-            out["gamma_delta"] = matrices(dw->gamma_delta);
+            out["pv"] = matrices(dw->pv);
+            out["delta"] = matrices(dw->delta);
             out["start"] = ints(dw->start);
             out["node"] = ints(dw->node);
             out["row"] = ints(dw->row);
@@ -2351,7 +2351,7 @@ PYBIND11_MODULE(_core, m)
          "pdos (n_modes, n) instead of N and dos."},
         {PhononPath::greens_matrix, "The supercell Green's matrix path "
                                     "(points: W): as phonon_greens, "
-                                    "with gamma_pv and gamma_delta (n, "
+                                    "with pv and delta (n, "
                                     "dim, dim) instead of re_g and "
                                     "im_g."},
         {PhononPath::delta_weights,

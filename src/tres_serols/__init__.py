@@ -29,6 +29,9 @@ The work is done by the C++ library libtres_serols, which can also be used
 directly from C and C++.
 """
 
+from ._degeneracy import ChannelPlan, DegeneracyReport, diagnose_degeneracies
+from ._pairs import remove_position_phases, velocity_matrices_to_periodic_gauge
+from ._validation import hilbert_transform_re
 from .exceptions import (
     GammaIsolationError,
     GridShapeError,
@@ -38,6 +41,7 @@ from .exceptions import (
 )
 from .grid import BandGrid, PhononGrid
 from .phonons import (
+    BlockOptions,
     ChannelResolved,
     PhononDeltaWeights,
     PhononDos,
@@ -82,6 +86,12 @@ from .three_phonon import (
 )
 
 __all__ = [
+    "ChannelPlan",
+    "DegeneracyReport",
+    "diagnose_degeneracies",
+    "hilbert_transform_re",
+    "remove_position_phases",
+    "velocity_matrices_to_periodic_gauge",
     "BandGrid",
     "BandResolved",
     "BandDos",
@@ -94,6 +104,7 @@ __all__ = [
     "band_velocity_dos",
     "band_patches",
     "PhononGrid",
+    "BlockOptions",
     "PhononRun",
     "PhononDos",
     "PhononGreens",

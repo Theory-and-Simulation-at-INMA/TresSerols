@@ -129,13 +129,12 @@ struct PhononGreensMatrix1D : PhononRun1D
 {
     Eigen::VectorXd W;
     int supercell = 1;
-    std::vector<Eigen::MatrixXcd> gamma_pv, gamma_delta; ///< per energy
+    std::vector<Eigen::MatrixXcd> pv, delta; ///< per energy
 
     /// \f$G\f$ at energy index w
     Eigen::MatrixXcd greens(Index w) const
     {
-        return gamma_pv[w] -
-               std::complex<double>(0.0, M_PI) * gamma_delta[w];
+        return pv[w] - std::complex<double>(0.0, M_PI) * delta[w];
     }
 };
 

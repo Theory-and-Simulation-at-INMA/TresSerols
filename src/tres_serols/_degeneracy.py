@@ -9,7 +9,7 @@ Bands sorted by value touch wherever two of them are degenerate. At an
 bands of a cubic crystal along :math:`\Gamma`-L and :math:`\Gamma`-X) each
 band has a conical kink that a per-band tricubic patch cannot represent, so
 there the pair has to go through its effective 2×2 block
-(:mod:`tres_serols.pairs`, docs/change_of_basis.md). At an isolated *point*
+(:mod:`tres_serols._pairs`, docs/change_of_basis.md). At an isolated *point*
 contact (e.g. TA and LA meeting only at :math:`\Gamma`) the damage is
 confined to a few cubes and the per-band path is kept.
 
@@ -226,7 +226,7 @@ class ChannelPlan:
         pair's subspace is not continuous over the cube's stencil.
     acoustic_cubes : (Na, Nb, Nc) bool, optional
         Cubes around :math:`\Gamma` where the three acoustic bands (0, 1, 2)
-        go through their effective 3×3 block (:mod:`tres_serols.acoustic`);
+        go through their effective 3×3 block (:mod:`tres_serols._acoustic`);
         None when that treatment was not requested.
     acoustic_rejected_cubes : (Na, Nb, Nc) bool, optional
         Cubes of the :math:`\Gamma` region left to the other treatments
@@ -314,4 +314,3 @@ def plan_channels(
             ),
         )
     )
-

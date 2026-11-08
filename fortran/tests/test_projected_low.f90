@@ -82,14 +82,14 @@ contains
         wq = [0.5_c_double, 2.5_c_double]
         call phonon_greens(values, gradients, wq, g)
         call phonon_greens_matrix(values, gradients, wq, 2, gm, u)
-        call check(all(shape(gm%gamma_pv) == [4, 4, 2]), "1-D supercell shape")
-        call check(maxval(abs(gm%gamma_pv(:, :, 1) &
-                              - conjg(transpose(gm%gamma_pv(:, :, 1))))) < 1e-12_c_double, &
+        call check(all(shape(gm%pv) == [4, 4, 2]), "1-D supercell shape")
+        call check(maxval(abs(gm%pv(:, :, 1) &
+                              - conjg(transpose(gm%pv(:, :, 1))))) < 1e-12_c_double, &
                    "1-D Gamma^PV Hermitian")
         call phonon_delta_weights(values, gradients, wq, dwt, u)
         call check(size(dwt%nodes, 1) == 1, "1-D nodes")
         do i = 1, 2
-            call check(abs(-pi * real(trace(dwt%gamma_delta(:, :, i))) &
+            call check(abs(-pi * real(trace(dwt%delta(:, :, i))) &
                            - sum(g%im_g(i, :))) &
                        < 1e-9_c_double * (1 + abs(sum(g%im_g(i, :)))), &
                        "1-D trace of Gamma^delta")
@@ -143,8 +143,8 @@ contains
         call phonon_greens(values, gradients, wq, g, u, options=options)
         call phonon_greens_matrix(values, gradients, wq, [2, 1], gm, u, &
                                   options=options)
-        call check(all(shape(gm%gamma_pv) == [4, 4, 2]), "2-D supercell shape")
-        call check(abs(real(trace(gm%gamma_pv(1:2, 1:2, 1))) &
+        call check(all(shape(gm%pv) == [4, 4, 2]), "2-D supercell shape")
+        call check(abs(real(trace(gm%pv(1:2, 1:2, 1))) &
                        - sum(g%re_g(1, :))) &
                    < 1e-9_c_double * (1 + abs(sum(g%re_g(1, :)))), &
                    "2-D trace of Gamma^PV")
@@ -153,7 +153,7 @@ contains
         call check_weights(dwt, reshape(u, [2, 2, n2 * n2]), [n2, n2], "2-D")
     end subroutine layer
 
-    ! sum_e weights(e) U(:, b1) U(:, b2)^H = gamma_delta at each energy
+    ! sum_e weights(e) U(:, b1) U(:, b2)^H = delta at each energy
     subroutine check_weights(dwt, u, grid, what)
         type(phonon_delta_weights_result_t), intent(in) :: dwt
         complex(c_double_complex), intent(in) :: u(:, :, :)
@@ -172,7 +172,7 @@ contains
                     matmul(reshape(u(:, dwt%bands(1, e), m), [2, 1]), &
                            conjg(reshape(u(:, dwt%bands(2, e), m), [1, 2])))
             end do
-            call check(maxval(abs(s - dwt%gamma_delta(:, :, w))) &
+            call check(maxval(abs(s - dwt%delta(:, :, w))) &
                        < 1e-12_c_double * (1 + maxval(abs(s))), &
                        what//" weights reproduce Gamma^delta")
         end do

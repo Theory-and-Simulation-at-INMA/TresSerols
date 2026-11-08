@@ -123,7 +123,7 @@ $g$ look smooth arbitrarily close to $W_0$.
 **Resolution of downstream integrals.** Because $g$ is not smoothed by a
 fit, a coarse energy grid shows its own resolution error in downstream
 numerical work, e.g. the trapezoidal integral of
-{py:func}`~tres_serols.validation.hilbert_transform_re`.
+{py:func}`~tres_serols.hilbert_transform_re`.
 
 The sum rule and the Hilbert-transform cross-check are the right tools to
 judge whether the grid and `max_depth` are fine enough.

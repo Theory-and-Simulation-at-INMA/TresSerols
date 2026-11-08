@@ -413,8 +413,8 @@ def compute(shengbte_dir: str, run_dir: str):
             crystal,
             omega_irr[k, b],
             e_irr[k][:, b],
-            m.gamma_pv[w],
-            m.gamma_delta[w],
+            m.pv[w],
+            m.delta[w],
         )
     rates = dict(zip(LABELS, (rate_sheng, rate_tamura, rate_exact)))
     rates = {k: degenerate_average(omega_irr, r) for k, r in rates.items()}

@@ -242,9 +242,9 @@ def test_projected_paths():
     np.testing.assert_allclose(p.pdos.sum(axis=0), d.dos.total, rtol=1e-10)
     W = np.array([-0.5, 1.5, 3.5])  # off the bands: [0, 1] and [2, 3]
     gm = phonon_greens_matrix(grid, W, 3)
-    assert gm.supercell == (3,) and gm.gamma_pv.shape == (3, 6, 6)
+    assert gm.supercell == (3,) and gm.pv.shape == (3, 6, 6)
     u = (np.arange(4000) + 0.5) / 4000
-    for w, G in zip(W, gm.gamma_pv):
+    for w, G in zip(W, gm.pv):
         for c in range(3):
             # block (c, 0): R = c
             ref = np.mean(
@@ -261,7 +261,7 @@ def test_projected_paths():
     dw = phonon_delta_weights(grid, np.array([0.5, 2.5]))
     g = phonon_greens(grid, np.array([0.5, 2.5]))
     np.testing.assert_allclose(
-        -np.pi * np.trace(dw.gamma_delta, axis1=1, axis2=2).real,
+        -np.pi * np.trace(dw.delta, axis1=1, axis2=2).real,
         g.im_g.total,
         rtol=1e-9,
     )
@@ -299,7 +299,7 @@ def test_operators_without_translations_vanish_as_they_should(radius):
         m = phonon_greens_matrix(
             diatomic_grid(n), W, 1, gamma_acoustic_radius=radius
         )
-        f = np.array([np.vdot(b, d @ b).real for d in m.gamma_delta])
+        f = np.array([np.vdot(b, d @ b).real for d in m.delta])
         np.testing.assert_allclose(f, exact, rtol=tol)
 
 
@@ -319,10 +319,10 @@ def test_progress():
         progress_interval=0.0,
     )
     np.testing.assert_allclose(
-        got.gamma_pv,
-        want.gamma_pv,
+        got.pv,
+        want.pv,
         rtol=0,
-        atol=1e-12 * np.abs(want.gamma_pv).max(),
+        atol=1e-12 * np.abs(want.pv).max(),
     )
     stages = []
     for p in seen:

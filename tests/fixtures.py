@@ -139,7 +139,7 @@ def sample_on_grid(branches: list[CosineBranch], N, delta: float = 0.0):
     return W, gradW
 
 
-# --- Touching band pair (tres_serols.pairs / tres_serols.degeneracy tests) ---
+# --- Touching band pair (tres_serols._pairs / tres_serols._degeneracy tests) ---
 
 DELTA = 0.037
 
@@ -367,7 +367,7 @@ def cscl_crystal():
     )
 
 
-# --- Acoustic bands with a quadratic branch (tres_serols.acoustic tests) ------------
+# --- Acoustic bands with a quadratic branch (tres_serols._acoustic tests) ------------
 
 
 class FlexuralModel:

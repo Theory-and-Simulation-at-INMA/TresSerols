@@ -252,13 +252,13 @@ limitations remain, shared by $`N(W)`$ and $`\mathrm{Re}\,G(W)`$:
 
 Because $`g(W)`$ carries no implicit smoothing, a *coarse* `W_query` shows
 its own resolution error in downstream numerical work that consumes
-$`g(W)`$: `tres_serols.validation.hilbert_transform_re`, for instance,
+$`g(W)`$: `tres_serols.hilbert_transform_re`, for instance,
 needs a reasonably fine `W_query` to resolve a sharply featured $`g(W)`$,
 as any numerical integration would.
 
 `PhononDos.sum_rule_error()` ($`N`$ at the top frequency against the
 number of bands) and the Hilbert-transform cross-check
-(`tres_serols.validation.hilbert_transform_re`) are the right tools for
+(`tres_serols.hilbert_transform_re`) are the right tools for
 judging whether the grid and `max_depth` are fine enough, rather than the
 apparent smoothness of $`g(W)`$ at an edge.
 
@@ -268,18 +268,18 @@ apparent smoothness of $`g(W)`$ at an edge.
 
 Two bands that are degenerate along lines or surfaces (e.g. the TA pair of
 a cubic crystal) each have a conical kink there, which a per-band tricubic
-patch cannot represent. `tres_serols.degeneracy` detects such contacts from
+patch cannot represent. `tres_serols._degeneracy` detects such contacts from
 the grid data and, cube by cube, integrates the pairs involved jointly
 through their effective 2×2 block
 $`H_\mathrm{eff} = \tfrac{S}{2}\mathbb 1 + \tfrac12\mathbf v\cdot\boldsymbol\sigma`$
-(`tres_serols.pairs`): $`S`$ and the three components of $`\mathbf v`$ are
+(`tres_serols._pairs`): $`S`$ and the three components of $`\mathbf v`$ are
 interpolated instead of the two bands, and $`N`$, $`g`$ and $`G`$ of the
 pair follow from $`P = \det(W - H_\mathrm{eff})`$. Everything else goes
 through the per-band path.
 
 Only grid data is used: $`W`$ and $`\nabla W`$ as usual, plus the
 eigenvectors at the same nodes (in a gauge periodic in reduced coordinates;
-see `tres_serols.pairs.remove_position_phases` for codes such as phonopy that attach
+see `tres_serols.remove_position_phases` for codes such as phonopy that attach
 atomic-position phases):
 
 ```python

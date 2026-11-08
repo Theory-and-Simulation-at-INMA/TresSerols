@@ -4,9 +4,9 @@ Phonon spectra with the joint treatment of touching bands (the C++ driver,
 
 - where two adjacent bands touch on an extended set (a line or surface of
   degeneracy): the pair goes through its effective 2x2 block in those cubes
-  (:mod:`tres_serols.degeneracy`, docs/change_of_basis.md);
+  (:mod:`tres_serols._degeneracy`, docs/change_of_basis.md);
 - optionally, around Gamma: the three acoustic bands go through their
-  effective 3x3 block (:mod:`tres_serols.acoustic`,
+  effective 3x3 block (:mod:`tres_serols._acoustic`,
   docs/acoustic_gamma_block.md).
 
 Two paths, each costing only what it returns:
@@ -34,7 +34,7 @@ from typing import Sequence
 import numpy as np
 
 from . import _core
-from .degeneracy import ChannelPlan, DegeneracyReport
+from ._degeneracy import ChannelPlan, DegeneracyReport
 from .exceptions import InvalidInput
 from .grid import PhononGrid
 
@@ -197,8 +197,8 @@ class PhononPdos(PhononRun):
 @dataclass(frozen=True, kw_only=True)
 class PhononGreensMatrix(PhononRun):
     r"""The supercell Green's matrix path, in :math:`W = \omega^2`: per
-    energy the :math:`(n L_1 L_2 L_3)^2` Hermitian matrices ``gamma_pv``
-    and ``gamma_delta`` (n_W, dim, dim) of :math:`G = (W - D)^{-1} =
+    energy the :math:`(n L_1 L_2 L_3)^2` Hermitian matrices ``pv``
+    and ``delta`` (n_W, dim, dim) of :math:`G = (W - D)^{-1} =
     \Gamma^{PV} - i \pi \Gamma^\delta` between the modes of the supercell
     (rows and columns: the cell :math:`(l_1, l_2, l_3)` in C order, then
     the mode):
@@ -213,20 +213,20 @@ class PhononGreensMatrix(PhononRun):
 
     W: np.ndarray
     supercell: tuple[int, int, int]
-    gamma_pv: np.ndarray
-    gamma_delta: np.ndarray
+    pv: np.ndarray
+    delta: np.ndarray
 
     @property
     def greens(self) -> np.ndarray:
         r""":math:`G = \Gamma^{PV} - i \pi \Gamma^\delta` (n_W, dim,
         dim)."""
-        return self.gamma_pv - 1j * np.pi * self.gamma_delta
+        return self.pv - 1j * np.pi * self.delta
 
 
 @dataclass(frozen=True, kw_only=True)
 class PhononDeltaWeights(PhononGreensMatrix):
     r"""The delta-function weights path, in :math:`W = \omega^2`: the
-    one-cell ``gamma_pv`` and ``gamma_delta`` (n_W, n, n), as
+    one-cell ``pv`` and ``delta`` (n_W, n, n), as
     :class:`PhononGreensMatrix`, and the quadrature weights of
     :math:`\delta(W - D)` at the grid's nodes, with no smearing: per energy
     Hermitian band-space matrices :math:`\mathrm{Wt}_m` at the nodes
@@ -347,6 +347,44 @@ _PROGRESS_DOC = r"""    progress : bool or callable, optional
 """
 
 
+@dataclasses.dataclass(frozen=True)
+class BlockOptions:
+    r"""How the phonon functions detect touching bands and integrate the
+    joint treatments (the touching pairs' 2x2 blocks, the acoustic bands'
+    3x3 block at :math:`\Gamma`). The defaults suit most grids. In two
+    dimensions ``alpha``, ``min_overlap`` and ``fd_order`` apply (to the
+    touching pairs); in one, none.
+
+    Parameters
+    ----------
+    alpha : float
+        A cube goes through a pair's block when one of its corners lies
+        within ``alpha`` cells of a detected contact (a point, a line or a
+        surface where the two bands touch); 0 keeps every band on its own.
+    max_point_span : int
+        Contacts spanning at most this many nodes count as points (a Dirac
+        cone, say); larger ones as extended (lines, surfaces).
+    min_overlap : float
+        A block's cube keeps its treatment only if the block's subspace
+        turns by less than :math:`\arccos(\texttt{min\_overlap})` between
+        adjacent nodes of the cube's stencil; otherwise its bands go on
+        their own there.
+    fd_order : {2, 4}
+        Finite-difference order of the blocks' gradients when the grid has
+        no velocity matrices.
+    pair_max_depth, acoustic_max_depth : int
+        Octant subdivision depth of the pairs' and of the acoustic block's
+        cubes.
+    """
+
+    alpha: float = 1.0
+    max_point_span: int = 5
+    min_overlap: float = 0.5
+    fd_order: int = 4
+    pair_max_depth: int = 1
+    acoustic_max_depth: int = 2
+
+
 _OPTIONS_DOC = r"""
     Parameters
     ----------
@@ -371,28 +409,14 @@ _OPTIONS_DOC = r"""
         treatment reads.
     volume_prefactor : float
         Multiplies every result (1: one state per band over the zone).
-    max_depth, pair_max_depth, acoustic_max_depth : int
-        Octant subdivision depth for the per-band, pair and acoustic-block
-        cubes.
-    alpha, max_point_span
-        Detection parameters, see
-        :func:`tres_serols.degeneracy.diagnose_degeneracies`.
-    min_overlap : float
-        A block's cube keeps its treatment only if the block's subspace
-        turns by less than :math:`\arccos(\texttt{min\_overlap})` between
-        adjacent nodes of the
-        cube's stencil; otherwise its bands go per-band there.
-    fd_order : {2, 4}
-        Finite-difference order of the blocks' gradients without velocity
-        matrices.
+    max_depth : int
+        Octant subdivision depth of the per-band cubes.
     allowed_pairs : sequence of (n, n + 1), optional
-        Apply the pair treatment only to these pairs.
-
-        In two dimensions ``alpha``, ``min_overlap``, ``fd_order`` and
-        ``allowed_pairs`` apply to the touching pairs too: the squares with a
-        corner within ``alpha`` cells of a contact (a Dirac cone or a line)
-        go through the pair's 2×2 block when the eigenvectors are given
-        (docs/guide/low_dimensional.md).
+        Apply the pair treatment only to these pairs (an empty sequence:
+        none).
+    blocks : BlockOptions, optional
+        How touching pairs are detected and the joint treatments
+        integrated; the defaults suit most grids.
     num_threads : int
         OpenMP threads; 0 means OpenMP's default.
 """
@@ -527,18 +551,16 @@ def _run(
     gamma_acoustic_radius,
     volume_prefactor,
     max_depth,
-    pair_max_depth,
-    acoustic_max_depth,
-    alpha,
-    max_point_span,
-    min_overlap,
-    fd_order,
     allowed_pairs,
+    blocks,
     num_threads,
 ):
     """The driver's path ("dos", "greens", "pdos", "greens_matrix",
     "delta_weights" or "velocity_dos") and
     the shared parts of its result."""
+    b = BlockOptions() if blocks is None else blocks
+    if not isinstance(b, BlockOptions):
+        raise InvalidInput("blocks must be a BlockOptions")
     points = np.ascontiguousarray(points, dtype=np.float64)
     if not isinstance(grid, PhononGrid):  # a plain BandGrid: bands only
         grid = PhononGrid(grid.values, grid.gradients, grid.labels)
@@ -556,9 +578,9 @@ def _run(
             volume_prefactor,
             max_depth,
             num_threads,
-            alpha,
-            min_overlap,
-            fd_order,
+            b.alpha,
+            b.min_overlap,
+            b.fd_order,
             allowed_pairs,
             progress,
             progress_interval,
@@ -579,14 +601,14 @@ def _run(
         grid.offset,
         points,
         max_depth=max_depth,
-        pair_max_depth=pair_max_depth,
-        acoustic_max_depth=acoustic_max_depth,
-        alpha=alpha,
-        max_point_span=max_point_span,
-        min_overlap=min_overlap,
+        pair_max_depth=b.pair_max_depth,
+        acoustic_max_depth=b.acoustic_max_depth,
+        alpha=b.alpha,
+        max_point_span=b.max_point_span,
+        min_overlap=b.min_overlap,
         volume_prefactor=volume_prefactor,
         num_threads=num_threads,
-        fd_order=fd_order,
+        fd_order=b.fd_order,
         allowed_pairs=(
             None
             if allowed_pairs is None
@@ -611,7 +633,7 @@ def _run(
         channels=channels,
         channel_labels=tuple("+".join(labels[b] for b in c) for c in channels),
         report=DegeneracyReport._from_core(
-            r["report"], grid.shape, alpha, max_point_span
+            r["report"], grid.shape, b.alpha, b.max_point_span
         ),
         plan=ChannelPlan._from_core(r["plan"]),
         stats=stats,
@@ -661,8 +683,8 @@ def _result(path, r, shared, points, shape, supercell):
         return PhononDeltaWeights(
             W=points,
             supercell=(1,) * len(shape),
-            gamma_pv=r["gamma_pv"],
-            gamma_delta=r["gamma_delta"],
+            pv=r["pv"],
+            delta=r["delta"],
             start=r["start"],
             node=node,
             row=r["row"],
@@ -674,8 +696,8 @@ def _result(path, r, shared, points, shape, supercell):
         return PhononGreensMatrix(
             W=points,
             supercell=supercell,
-            gamma_pv=r["gamma_pv"],
-            gamma_delta=r["gamma_delta"],
+            pv=r["pv"],
+            delta=r["delta"],
             **shared,
         )
     return PhononDos(
@@ -695,13 +717,8 @@ def phonon_dos(
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
-    pair_max_depth: int = 1,
-    acoustic_max_depth: int = 2,
-    alpha: float = 1.0,
-    max_point_span: int = 5,
-    min_overlap: float = 0.5,
-    fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    blocks: BlockOptions | None = None,
     num_threads: int = 0,
 ) -> PhononDos:
     r"""The DOS path: :math:`N(\omega)` and :math:`g(\omega)` of phonon
@@ -726,13 +743,8 @@ def phonon_dos(
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
-        pair_max_depth=pair_max_depth,
-        acoustic_max_depth=acoustic_max_depth,
-        alpha=alpha,
-        max_point_span=max_point_span,
-        min_overlap=min_overlap,
-        fd_order=fd_order,
         allowed_pairs=allowed_pairs,
+        blocks=blocks,
         num_threads=num_threads,
     )
 
@@ -747,13 +759,8 @@ def phonon_velocity_dos(
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
-    pair_max_depth: int = 1,
-    acoustic_max_depth: int = 2,
-    alpha: float = 1.0,
-    max_point_span: int = 5,
-    min_overlap: float = 0.5,
-    fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    blocks: BlockOptions | None = None,
     num_threads: int = 0,
 ) -> PhononVelocityDos:
     r"""The velocity-weighted DOS of phonon bands at the frequencies
@@ -794,13 +801,8 @@ def phonon_velocity_dos(
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
-        pair_max_depth=pair_max_depth,
-        acoustic_max_depth=acoustic_max_depth,
-        alpha=alpha,
-        max_point_span=max_point_span,
-        min_overlap=min_overlap,
-        fd_order=fd_order,
         allowed_pairs=allowed_pairs,
+        blocks=blocks,
         num_threads=num_threads,
     )
     if lattice is None:
@@ -827,13 +829,8 @@ def phonon_greens(
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
-    pair_max_depth: int = 1,
-    acoustic_max_depth: int = 2,
-    alpha: float = 1.0,
-    max_point_span: int = 5,
-    min_overlap: float = 0.5,
-    fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    blocks: BlockOptions | None = None,
     num_threads: int = 0,
 ) -> PhononGreens:
     r"""The Green's-function path: :math:`G(W) = \re G(W) + i \im G(W)` of
@@ -850,13 +847,8 @@ def phonon_greens(
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
-        pair_max_depth=pair_max_depth,
-        acoustic_max_depth=acoustic_max_depth,
-        alpha=alpha,
-        max_point_span=max_point_span,
-        min_overlap=min_overlap,
-        fd_order=fd_order,
         allowed_pairs=allowed_pairs,
+        blocks=blocks,
         num_threads=num_threads,
     )
 
@@ -870,13 +862,8 @@ def phonon_pdos(
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
-    pair_max_depth: int = 1,
-    acoustic_max_depth: int = 2,
-    alpha: float = 1.0,
-    max_point_span: int = 5,
-    min_overlap: float = 0.5,
-    fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    blocks: BlockOptions | None = None,
     num_threads: int = 0,
     projected_memory_mb: float = 512.0,
     progress=None,
@@ -904,13 +891,8 @@ def phonon_pdos(
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
-        pair_max_depth=pair_max_depth,
-        acoustic_max_depth=acoustic_max_depth,
-        alpha=alpha,
-        max_point_span=max_point_span,
-        min_overlap=min_overlap,
-        fd_order=fd_order,
         allowed_pairs=allowed_pairs,
+        blocks=blocks,
         num_threads=num_threads,
     )
 
@@ -925,13 +907,8 @@ def phonon_greens_matrix(
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
-    pair_max_depth: int = 1,
-    acoustic_max_depth: int = 2,
-    alpha: float = 1.0,
-    max_point_span: int = 5,
-    min_overlap: float = 0.5,
-    fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    blocks: BlockOptions | None = None,
     num_threads: int = 0,
     projected_memory_mb: float = 512.0,
     progress=None,
@@ -968,13 +945,8 @@ def phonon_greens_matrix(
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
-        pair_max_depth=pair_max_depth,
-        acoustic_max_depth=acoustic_max_depth,
-        alpha=alpha,
-        max_point_span=max_point_span,
-        min_overlap=min_overlap,
-        fd_order=fd_order,
         allowed_pairs=allowed_pairs,
+        blocks=blocks,
         num_threads=num_threads,
     )
 
@@ -988,13 +960,8 @@ def phonon_delta_weights(
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
     max_depth: int = 6,
-    pair_max_depth: int = 1,
-    acoustic_max_depth: int = 2,
-    alpha: float = 1.0,
-    max_point_span: int = 5,
-    min_overlap: float = 0.5,
-    fd_order: int = 4,
     allowed_pairs: Sequence[tuple[int, int]] | None = None,
+    blocks: BlockOptions | None = None,
     num_threads: int = 0,
     projected_memory_mb: float = 512.0,
     progress=None,
@@ -1023,13 +990,8 @@ def phonon_delta_weights(
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,
         max_depth=max_depth,
-        pair_max_depth=pair_max_depth,
-        acoustic_max_depth=acoustic_max_depth,
-        alpha=alpha,
-        max_point_span=max_point_span,
-        min_overlap=min_overlap,
-        fd_order=fd_order,
         allowed_pairs=allowed_pairs,
+        blocks=blocks,
         num_threads=num_threads,
     )
 

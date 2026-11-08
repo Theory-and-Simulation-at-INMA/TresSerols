@@ -134,12 +134,12 @@ TEST(Projected1D, SumRules)
     const PhononDeltaWeights1D dw =
         phonon_delta_weights(chain.grid(), W);
     for (Index w = 0; w < W.size(); ++w) {
-        EXPECT_NEAR(dw.gamma_pv[w].trace().real(), g.re_g.col(w).sum(),
+        EXPECT_NEAR(dw.pv[w].trace().real(), g.re_g.col(w).sum(),
                     1e-9 * (1.0 + std::abs(g.re_g.col(w).sum())));
-        EXPECT_NEAR(-M_PI * dw.gamma_delta[w].trace().real(),
+        EXPECT_NEAR(-M_PI * dw.delta[w].trace().real(),
                     g.im_g.col(w).sum(),
                     1e-9 * (1.0 + std::abs(g.im_g.col(w).sum())));
-        EXPECT_LT(std::abs(dw.gamma_delta[w].trace().imag()), 1e-12);
+        EXPECT_LT(std::abs(dw.delta[w].trace().imag()), 1e-12);
         // the weights reproduce Gamma^delta
         Eigen::Matrix2cd G = Eigen::Matrix2cd::Zero();
         for (Index e = dw.start[w]; e < dw.start[w + 1]; ++e) {
@@ -149,8 +149,7 @@ TEST(Projected1D, SumRules)
                 v[a] = chain.U[(m * 2 + a) * 2 + dw.row[e]];
             G += dw.value[e] * v * v.adjoint();
         }
-        EXPECT_LT((G - dw.gamma_delta[w]).norm(),
-                  1e-12 * (1.0 + G.norm()));
+        EXPECT_LT((G - dw.delta[w]).norm(), 1e-12 * (1.0 + G.norm()));
     }
 }
 
@@ -162,20 +161,18 @@ TEST(Projected1D, SupercellAgainstTheExactDynamicalMatrix)
         const Chain chain(n);
         const PhononGreensMatrix1D gm =
             phonon_greens_matrix(chain.grid(), W, 3);
-        ASSERT_EQ(gm.gamma_pv[0].rows(), 6);
+        ASSERT_EQ(gm.pv[0].rows(), 6);
         double err_pv = 0.0, err_delta = 0.0;
         for (Index w = 0; w < W.size(); ++w) {
             // Hermitian, and block (c, c') = Gamma(c - c')
-            EXPECT_LT(
-                (gm.gamma_pv[w] - gm.gamma_pv[w].adjoint()).norm(),
-                1e-12);
+            EXPECT_LT((gm.pv[w] - gm.pv[w].adjoint()).norm(), 1e-12);
             for (int c = 0; c < 3; ++c)
                 for (int c2 = 0; c2 < 3; ++c2) {
                     const int R = c - c2;
                     const Eigen::Matrix2cd pv =
-                        gm.gamma_pv[w].block(2 * c, 2 * c2, 2, 2);
+                        gm.pv[w].block(2 * c, 2 * c2, 2, 2);
                     const Eigen::Matrix2cd de =
-                        gm.gamma_delta[w].block(2 * c, 2 * c2, 2, 2);
+                        gm.delta[w].block(2 * c, 2 * c2, 2, 2);
                     if (w < 3)
                         err_pv = std::max(
                             err_pv,
@@ -328,9 +325,8 @@ TEST(Projected1D, CInterface)
         for (int i = 0; i < 4; ++i)
             for (int j = 0; j < 4; ++j) {
                 const std::size_t k = 2 * ((w * 4 + i) * 4 + j);
-                EXPECT_DOUBLE_EQ(pv[k], gm.gamma_pv[w](i, j).real());
-                EXPECT_DOUBLE_EQ(de[k + 1],
-                                 gm.gamma_delta[w](i, j).imag());
+                EXPECT_DOUBLE_EQ(pv[k], gm.pv[w](i, j).real());
+                EXPECT_DOUBLE_EQ(de[k + 1], gm.delta[w](i, j).imag());
             }
     tsrls_phonon_result_free(r);
     // the delta weights
@@ -390,8 +386,8 @@ TEST(Projected1D, Progress)
     const auto got = phonon_greens_matrix(chain.grid(), W, 2, o);
     for (Index w = 0; w < W.size(); ++w)
         for (const auto& [a, b] :
-             {std::pair(&got.gamma_pv[w], &want.gamma_pv[w]),
-              std::pair(&got.gamma_delta[w], &want.gamma_delta[w])})
+             {std::pair(&got.pv[w], &want.pv[w]),
+              std::pair(&got.delta[w], &want.delta[w])})
             EXPECT_LE((*a - *b).cwiseAbs().maxCoeff(),
                       1e-12 * b->cwiseAbs().maxCoeff());
     EXPECT_EQ(log.stages, test_fixtures::ProgressLog::low_dim(3));

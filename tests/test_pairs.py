@@ -1,6 +1,6 @@
 """
 Tests for the joint integration of touching band pairs through their
-effective 2x2 block (tres_serols.pairs, pair_quadrature.cpp), from grid
+effective 2x2 block (tres_serols._pairs, pair_quadrature.cpp), from grid
 data only (W, grad W and eigenvectors at the nodes).
 
 The synthetic model (fixtures.TouchingPairModel) is a 2x2 Hermitian
@@ -21,7 +21,7 @@ from fixtures import (
 )
 
 from tres_serols import BandGrid, PhononGrid, _core
-from tres_serols.pairs import (
+from tres_serols._pairs import (
     PairGridData,
     compute_pair_integral,
     edge_overlaps,
@@ -30,7 +30,7 @@ from tres_serols.pairs import (
     remove_position_phases,
     velocity_matrices_to_periodic_gauge,
 )
-from tres_serols.validation import hilbert_transform_re
+from tres_serols._validation import hilbert_transform_re
 
 THIRD = CosineBranch(0.8, 0.1, 0.05, 6.0)
 
@@ -221,7 +221,7 @@ def _window_gradient_errors(
     block + frame rotation from the neighbouring frames), against central
     differences of the block computed from the model at q +- eps in the same
     frame, relative to the largest gradient."""
-    from tres_serols.pairs import _block_window_data, _frames
+    from tres_serols._pairs import _block_window_data, _frames
 
     data, pgd = _exact_pair_data(model, N)
     nn, n = N**3, pgd.U.shape[-2]

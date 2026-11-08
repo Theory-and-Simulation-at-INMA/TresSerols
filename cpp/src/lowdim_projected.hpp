@@ -486,8 +486,8 @@ void delta_weights(const Stacked& U, Index n_nodes,
         for (Eigen::MatrixXcd& G : p[0])
             G = 0.5 * (G + G.adjoint()).eval();
     out.W = W;
-    out.gamma_pv = std::move(per_R[1][0]);
-    out.gamma_delta = std::move(per_R[0][0]);
+    out.pv = std::move(per_R[1][0]);
+    out.delta = std::move(per_R[0][0]);
 }
 
 // The aliasing warning of a supercell on the grid.

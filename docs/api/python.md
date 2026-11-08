@@ -133,7 +133,7 @@ blocks, for diagnostics and for custom workflows.
 ## Validation
 
 ```{eval-rst}
-.. automodule:: tres_serols.validation
+.. automodule:: tres_serols._validation
    :members:
 ```
 
@@ -142,20 +142,20 @@ blocks, for diagnostics and for custom workflows.
 ### Degeneracy detection and the per-cube plan
 
 ```{eval-rst}
-.. automodule:: tres_serols.degeneracy
+.. automodule:: tres_serols._degeneracy
    :members:
 ```
 
 ### Touching band pairs
 
 ```{eval-rst}
-.. automodule:: tres_serols.pairs
+.. automodule:: tres_serols._pairs
    :members:
 ```
 
 ### The acoustic bands at Γ
 
 ```{eval-rst}
-.. automodule:: tres_serols.acoustic
+.. automodule:: tres_serols._acoustic
    :members:
 ```

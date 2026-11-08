@@ -1,11 +1,11 @@
 # Change of basis: integrating a touching band pair through its effective 2×2 block
 
-This document describes how `tres_serols.pairs` (Python) and
+This document describes how `tres_serols._pairs` (Python) and
 `cpp/src/pair_quadrature.cpp` (C++) integrate two bands that
 touch each other, **without ever interpolating the two bands themselves**:
 what the problem is, which basis change removes it, exactly what gets
 interpolated, and how $N(W)$, $g(W)$ and $G(W)$ are rewritten in terms of the
-new quantities. §9 describes how `tres_serols.degeneracy` decides,
+new quantities. §9 describes how `tres_serols._degeneracy` decides,
 automatically and cube by cube, where this treatment is needed.
 
 **Data used: grid data only** — the bands $W$ and their gradients at the grid

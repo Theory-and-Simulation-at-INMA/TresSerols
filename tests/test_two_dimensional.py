@@ -16,6 +16,7 @@ from scipy.special import ellipk
 
 from tres_serols import (
     BandGrid,
+    BlockOptions,
     InvalidInput,
     PhononGrid,
     ThreePhononIntegrator,
@@ -280,9 +281,9 @@ def test_projected_paths():
     np.testing.assert_allclose(p.pdos.sum(axis=0), d.dos.total, rtol=1e-9)
     W = np.array([-1.0, 20.0])  # off the bands, [0, 6]
     gm = phonon_greens_matrix(grid, W, (2, 1), gamma_acoustic_radius=2)
-    assert gm.supercell == (2, 1) and gm.gamma_pv.shape == (2, 4, 4)
+    assert gm.supercell == (2, 1) and gm.pv.shape == (2, 4, 4)
     u = (np.arange(200) + 0.5) / 200
-    for w, G in zip(W, gm.gamma_pv):
+    for w, G in zip(W, gm.pv):
         for R in (0, 1):
             ref = np.mean(
                 [
@@ -299,7 +300,7 @@ def test_projected_paths():
     dw = phonon_delta_weights(grid, np.array([0.04, 2.25]))
     g = phonon_greens(grid, np.array([0.04, 2.25]))
     np.testing.assert_allclose(
-        -np.pi * np.trace(dw.gamma_delta, axis1=1, axis2=2).real,
+        -np.pi * np.trace(dw.delta, axis1=1, axis2=2).real,
         g.im_g.total,
         rtol=1e-9,
     )
@@ -373,7 +374,7 @@ def test_operators_without_translations_vanish_as_they_should():
         b = np.zeros(6)
         b[axis], b[3 + axis] = np.sqrt(2.5), -1.0
         b /= np.linalg.norm(b)
-        f = np.array([np.vdot(b, d @ b).real for d in m.gamma_delta])
+        f = np.array([np.vdot(b, d @ b).real for d in m.delta])
         assert np.all(f > 0)
         np.testing.assert_allclose(f / W, f[-1] / W[-1], rtol=0.02)
 
@@ -458,7 +459,7 @@ def test_touching_pair():
     d = phonon_dos(grid, np.sqrt(W))
     assert d.channels == ((0,), (0, 1), (1,))
     assert d.pair_squares[(0, 1)] > 0 and d.n_bands == 2
-    plain = phonon_dos(grid, np.sqrt(W), alpha=0.0)
+    plain = phonon_dos(grid, np.sqrt(W), blocks=BlockOptions(alpha=0.0))
     assert plain.channels == ((0,), (1,)) and not plain.pair_squares
     exact = np.array([dirac_N(w) for w in W])
     err = np.abs(d.N.total - exact).max()
@@ -643,10 +644,10 @@ def test_progress():
         gamma_acoustic_radius=2,
     )
     np.testing.assert_allclose(
-        got.gamma_pv,
-        want.gamma_pv,
+        got.pv,
+        want.pv,
         rtol=0,
-        atol=1e-12 * np.abs(want.gamma_pv).max(),
+        atol=1e-12 * np.abs(want.pv).max(),
     )
     stages = []
     for p in seen:

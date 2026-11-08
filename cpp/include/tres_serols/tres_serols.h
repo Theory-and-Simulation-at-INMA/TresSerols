@@ -615,8 +615,7 @@ int64_t tsrls_phonon_result_matrix_dim(
  * row, column); either may be NULL. TSRLS_INVALID_INPUT if the result comes
  * from another path. */
 tsrls_status tsrls_phonon_result_greens_matrix(
-    const tsrls_phonon_result* result, double* gamma_pv,
-    double* gamma_delta);
+    const tsrls_phonon_result* result, double* pv, double* delta);
 /** The number of nonzero delta-function weights (all energies), or -1 if
  * the result comes from another path. */
 int64_t tsrls_phonon_result_n_delta_weights(

@@ -186,7 +186,7 @@ struct tsrls_phonon_result
     Matrices matrices() const
     {
         auto of = [](const auto& m, int64_t dim) {
-            return Matrices{&m.gamma_pv, &m.gamma_delta, dim};
+            return Matrices{&m.pv, &m.delta, dim};
         };
         if (const auto* m = greens_matrix())
             return of(*m, static_cast<int64_t>(m->n_bands()) *
@@ -1579,8 +1579,7 @@ int64_t tsrls_phonon_result_matrix_dim(
 }
 
 tsrls_status tsrls_phonon_result_greens_matrix(
-    const tsrls_phonon_result* result, double* gamma_pv,
-    double* gamma_delta)
+    const tsrls_phonon_result* result, double* pv, double* delta)
 {
     using namespace tres_serols;
     return guarded([&] {
@@ -1601,8 +1600,8 @@ tsrls_status tsrls_phonon_result_greens_matrix(
                         out[k++] = G(i, j).imag();
                     }
         };
-        copy(*m.pv, gamma_pv);
-        copy(*m.delta, gamma_delta);
+        copy(*m.pv, pv);
+        copy(*m.delta, delta);
     });
 }
 

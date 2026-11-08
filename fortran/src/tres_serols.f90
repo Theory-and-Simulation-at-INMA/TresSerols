@@ -272,14 +272,14 @@ module tres_serols
     end type phonon_pdos_result_t
 
     !> phonon_greens_matrix: G = (W - D)^-1 between the modes of the
-    !> supercell, G = gamma_pv - i pi gamma_delta, both Hermitian, (dim,
+    !> supercell, G = pv - i pi delta, both Hermitian, (dim,
     !> dim, n_W) with dim = n_bands * product(supercell).
     type, extends(phonon_run_t) :: phonon_greens_matrix_result_t
-        complex(c_double_complex), allocatable :: gamma_pv(:, :, :), &
-                                                  gamma_delta(:, :, :)
+        complex(c_double_complex), allocatable :: pv(:, :, :), &
+                                                  delta(:, :, :)
     end type phonon_greens_matrix_result_t
 
-    !> phonon_delta_weights: the one-cell gamma_pv and gamma_delta (n_bands,
+    !> phonon_delta_weights: the one-cell pv and delta (n_bands,
     !> n_bands, n_W), and the quadrature weights of delta(W - D) at the
     !> nodes, with no smearing. The entries of energy w are first(w) ..
     !> first(w + 1) - 1; entry e is element (bands(1, e), bands(2, e)) of the
@@ -290,11 +290,11 @@ module tres_serols
     !> interpolated trilinearly between the nodes
     !>   int Tr[A(q) delta(W - D(q))] d^3q
     !>     = sum_e weights(e) (U^H A U)(bands(2, e), bands(1, e))
-    !> (U and A at node nodes(:, e)); gamma_delta = sum_e weights(e)
+    !> (U and A at node nodes(:, e)); delta = sum_e weights(e)
     !> U(:, bands(1, e)) U(:, bands(2, e))^H.
     type, extends(phonon_run_t) :: phonon_delta_weights_result_t
-        complex(c_double_complex), allocatable :: gamma_pv(:, :, :), &
-                                                  gamma_delta(:, :, :)
+        complex(c_double_complex), allocatable :: pv(:, :, :), &
+                                                  delta(:, :, :)
         integer, allocatable :: first(:), nodes(:, :), bands(:, :)
         complex(c_double_complex), allocatable :: weights(:)
     end type phonon_delta_weights_result_t
@@ -1389,16 +1389,16 @@ contains
                         eigenvectors, velocities, offset, options, &
                         h, stat, errmsg, supercell) /= tsrls_ok) return
         call read_run(h, result)
-        status = read_greens_matrices(h, size(w), result%gamma_pv, &
-                                      result%gamma_delta)
+        status = read_greens_matrices(h, size(w), result%pv, &
+                                      result%delta)
         call tsrls_phonon_result_free(h)
         if (finish(status, stat, errmsg) /= tsrls_ok) &
-            deallocate (result%channels, result%summary, result%gamma_pv, &
-                        result%gamma_delta)
+            deallocate (result%channels, result%summary, result%pv, &
+                        result%delta)
     end subroutine phonon_greens_matrix_3d
 
-    !> The delta-function weights path at values W: the one-cell gamma_pv
-    !> and gamma_delta, and the quadrature weights of delta(W - D) at the
+    !> The delta-function weights path at values W: the one-cell pv
+    !> and delta, and the quadrature weights of delta(W - D) at the
     !> grid's nodes (see phonon_delta_weights_result). Needs the
     !> eigenvectors.
     subroutine phonon_delta_weights_3d(values, gradients, w, result, &
@@ -1452,8 +1452,8 @@ contains
         nnz = tsrls_phonon_result_n_delta_weights(h)
         allocate (start(n_w + 1), node(nnz), row(nnz), col(nnz), &
                   result%weights(nnz))
-        status = read_greens_matrices(h, n_w, result%gamma_pv, &
-                                      result%gamma_delta)
+        status = read_greens_matrices(h, n_w, result%pv, &
+                                      result%delta)
         if (status == tsrls_ok) then
             value = c_null_ptr
             if (nnz > 0) value = c_loc(result%weights)
@@ -1463,8 +1463,8 @@ contains
         call tsrls_phonon_result_free(h)
         if (finish(status, stat, errmsg) /= tsrls_ok) then
             deallocate (result%channels, result%summary)
-            if (allocated(result%gamma_pv)) &
-                deallocate (result%gamma_pv, result%gamma_delta)
+            if (allocated(result%pv)) &
+                deallocate (result%pv, result%delta)
             if (allocated(result%weights)) deallocate (result%weights)
             return
         end if
@@ -1681,12 +1681,12 @@ contains
         integer(c_int) :: status
 
         call read_run(h, result)
-        status = read_greens_matrices(h, n_points, result%gamma_pv, &
-                                      result%gamma_delta)
+        status = read_greens_matrices(h, n_points, result%pv, &
+                                      result%delta)
         call tsrls_phonon_result_free(h)
         if (finish(status, stat, errmsg) /= tsrls_ok) &
-            deallocate (result%channels, result%summary, result%gamma_pv, &
-                        result%gamma_delta)
+            deallocate (result%channels, result%summary, result%pv, &
+                        result%delta)
     end subroutine read_matrices
 
     function dos_total_n(self) result(total)

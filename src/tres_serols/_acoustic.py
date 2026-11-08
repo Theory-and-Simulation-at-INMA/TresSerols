@@ -7,7 +7,7 @@ behaves as :math:`W_n = c_n(\hat{\mathbf k})^2 \lvert\mathbf k\rvert^2`: its
 value depends on the direction of approach, so it is not smooth at
 :math:`\Gamma` and no tricubic patch of a single band can represent it in
 the cubes around it. The same holds for the pair of transverse bands, whose
-2×2 block (:mod:`tres_serols.pairs`) needs the pair's subspace, and near
+2×2 block (:mod:`tres_serols._pairs`) needs the pair's subspace, and near
 :math:`\Gamma` that subspace is the plane perpendicular to
 :math:`\hat{\mathbf k}`, which again depends on the direction. The subspace
 of all three acoustic bands, on the other hand, is smooth through
@@ -48,9 +48,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import _core
+from ._pairs import _WINDOW, block_velocity_matrices, warn_if_not_periodic
 from .exceptions import GammaIsolationError  # noqa: F401 (part of the API)
 from .grid import BandGrid
-from .pairs import _WINDOW, block_velocity_matrices, warn_if_not_periodic
 
 ACOUSTIC_BANDS = (0, 1, 2)
 
@@ -177,7 +177,7 @@ def acoustic_block_patches(
         Eigenvectors at the grid nodes (columns, ascending :math:`W`), in a
         gauge
         periodic in reduced coordinates (see
-        :class:`~tres_serols.pairs.PairGridData`).
+        :class:`~tres_serols._pairs.PairGridData`).
     cube_mask : (Na, Nb, Nc) bool
         The cubes to build (e.g. :func:`gamma_region`).
     velocity_matrices : (Na, Nb, Nc, 3, n, n) or (Na, Nb, Nc, 3, 3, 3), optional

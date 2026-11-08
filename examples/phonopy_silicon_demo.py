@@ -59,12 +59,13 @@ from phonopy.harmonic.derivative_dynmat import DerivativeOfDynamicalMatrix
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from tres_serols import PhononGrid, phonon_greens
-from tres_serols.pairs import (
+from tres_serols import (
+    PhononGrid,
+    hilbert_transform_re,
+    phonon_greens,
     remove_position_phases,
     velocity_matrices_to_periodic_gauge,
 )
-from tres_serols.validation import hilbert_transform_re
 
 N = 12
 REFERENCE_MESH = 64

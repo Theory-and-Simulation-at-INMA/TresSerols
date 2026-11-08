@@ -36,7 +36,7 @@ grid = PhononGrid(
 
 - The **eigenvectors** must be in a gauge periodic in reduced coordinates.
   Codes such as phonopy attach atomic-position phases;
-  {py:func}`tres_serols.pairs.remove_position_phases` removes them.
+  {py:func}`tres_serols.remove_position_phases` removes them.
 - The **velocity matrices** $U^\dagger\,\partial D/\partial u_a\,U$ (e.g. from
   phonopy's `DerivativeOfDynamicalMatrix`) make the blocks' gradients exact
   instead of finite differences over the grid, and are needed for the
@@ -79,8 +79,8 @@ p = phonon_pdos(grid, omega)          # (n_modes, n_omega)
 p.pdos[3 * atom + axis], p.total      # the modes add up to the DOS
 
 m = phonon_greens_matrix(grid, W_query, supercell=(2, 2, 2))
-m.gamma_pv, m.gamma_delta             # (n_W, dim, dim), Hermitian
-m.greens                               # G = gamma_pv - i pi gamma_delta
+m.pv, m.delta             # (n_W, dim, dim), Hermitian
+m.greens                               # G = pv - i pi delta
 ```
 
 - The **projected DOS** is, per mode $a$ (a row of the eigenvectors: an
@@ -176,7 +176,7 @@ the one-cell $\Gamma^{PV}$ and $\Gamma^\delta$:
 from tres_serols import phonon_delta_weights
 
 d = phonon_delta_weights(grid, W_query)
-d.gamma_pv, d.gamma_delta              # (n_W, n, n), as for one cell
+d.pv, d.delta              # (n_W, n, n), as for one cell
 s = slice(d.start[w], d.start[w + 1])  # the entries of energy w:
 d.node[s], d.row[s], d.col[s], d.value[s]  # (Wt at node (i, j, k))[row, col]
 ```

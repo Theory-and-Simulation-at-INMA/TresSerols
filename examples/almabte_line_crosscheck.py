@@ -85,7 +85,7 @@ def ours(section, n):
     """The same, from TresSerols: block (L - 1, 0) is almaBTE's (0, L -
     1)."""
     gm = phonon_greens_matrix(section.grid(n), OMEGA**2, supercell=L)
-    Gm = gm.gamma_pv - 1j * np.pi * gm.gamma_delta
+    Gm = gm.pv - 1j * np.pi * gm.delta
     ndof = Gm.shape[1] // L
     return (
         np.diagonal(Gm[:, :ndof, :ndof], axis1=1, axis2=2),

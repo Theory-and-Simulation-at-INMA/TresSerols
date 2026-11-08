@@ -225,11 +225,10 @@ TEST(Pairs2D, GreensAndProjectedSumRules)
         EXPECT_NEAR(p.pdos.col(w).sum(), d.dos.col(w).sum(),
                     1e-9 * (1.0 + d.dos.col(w).sum()))
             << W[w];
-        EXPECT_NEAR(dw.gamma_pv[w].trace().real(),
-                    greens.re_g.col(w).sum(),
+        EXPECT_NEAR(dw.pv[w].trace().real(), greens.re_g.col(w).sum(),
                     1e-9 * (1.0 + std::abs(greens.re_g.col(w).sum())))
             << W[w];
-        EXPECT_NEAR(-M_PI * dw.gamma_delta[w].trace().real(),
+        EXPECT_NEAR(-M_PI * dw.delta[w].trace().real(),
                     greens.im_g.col(w).sum(),
                     1e-9 * (1.0 + std::abs(greens.im_g.col(w).sum())))
             << W[w];
@@ -246,8 +245,7 @@ TEST(Pairs2D, GreensAndProjectedSumRules)
             G += dw.value[e] * vr * vc.adjoint();
             off_diagonal = off_diagonal || dw.row[e] != dw.col[e];
         }
-        EXPECT_LT((G - dw.gamma_delta[w]).norm(),
-                  1e-12 * (1.0 + G.norm()));
+        EXPECT_LT((G - dw.delta[w]).norm(), 1e-12 * (1.0 + G.norm()));
         // (the pairs' squares, within a cell of the cones, meet the
         // isocontour only close to W0)
         if (std::abs(W[w] - W0) < 0.2)
@@ -265,7 +263,7 @@ TEST(Pairs2D, GreensMatrixAgainstTheExactDynamicalMatrix)
     W << 1.0, 6.5;
     const PhononGreensMatrix2D gm =
         phonon_greens_matrix(grid.grid(true, true), W, {2, 1}, o);
-    ASSERT_EQ(gm.gamma_pv[0].rows(), 6);
+    ASSERT_EQ(gm.pv[0].rows(), 6);
     for (Index w = 0; w < W.size(); ++w) {
         const int m = 300;
         // the blocks (c, 0) = int e^{2 pi i u1 c} (W - D)^-1
@@ -285,7 +283,7 @@ TEST(Pairs2D, GreensMatrixAgainstTheExactDynamicalMatrix)
         next /= double(m * m);
         // (the eigenvector products bilinear between the nodes: second
         // order)
-        const Eigen::MatrixXcd& G = gm.gamma_pv[w];
+        const Eigen::MatrixXcd& G = gm.pv[w];
         const double e0 = (G.block(0, 0, 3, 3) - same).norm() /
                           same.norm(),
                      e1 = (G.block(3, 0, 3, 3) - next).norm() /
@@ -296,7 +294,7 @@ TEST(Pairs2D, GreensMatrixAgainstTheExactDynamicalMatrix)
             W[w], e0, e1);
         EXPECT_LT(e0, 3e-3) << W[w];
         EXPECT_LT(e1, 3e-3) << W[w];
-        EXPECT_LT(gm.gamma_delta[w].norm(), 1e-12) << W[w];
+        EXPECT_LT(gm.delta[w].norm(), 1e-12) << W[w];
     }
 }
 

@@ -180,7 +180,7 @@ def run_stages(greens):
         phonon_dos,
         phonon_greens,
     )
-    from tres_serols.acoustic import (
+    from tres_serols._acoustic import (
         GAMMA_BOX,
         acoustic_block_patches,
         check_gamma_isolation,
@@ -192,8 +192,8 @@ def run_stages(greens):
         integrate_block3_patches,
         integrate_gamma_cubes,
     )
-    from tres_serols.degeneracy import diagnose_degeneracies, plan_channels
-    from tres_serols.pairs import (
+    from tres_serols._degeneracy import diagnose_degeneracies, plan_channels
+    from tres_serols._pairs import (
         PairGridData,
         integrate_pair_patches,
         pair_patches,

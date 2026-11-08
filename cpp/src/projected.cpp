@@ -36,8 +36,7 @@ namespace tres_serols
 
 Eigen::MatrixXcd PhononGreensMatrix::greens(Index w) const
 {
-    return gamma_pv[w] -
-           std::complex<double>(0.0, M_PI) * gamma_delta[w];
+    return pv[w] - std::complex<double>(0.0, M_PI) * delta[w];
 }
 
 namespace
@@ -840,7 +839,7 @@ PhononGreensMatrix phonon_greens_matrix(
     PhononGreensMatrix out{std::move(setup.run), W, supercell, {}, {}};
     out.channels = channels_of(setup, n);
     for (int part = 0; part < 2; ++part) {
-        auto& dst = part ? out.gamma_pv : out.gamma_delta;
+        auto& dst = part ? out.pv : out.delta;
         dst.assign(n_e, Eigen::MatrixXcd(dim, dim));
         for (Index c = 0; c < n_cells; ++c)
             for (Index c2 = 0; c2 < n_cells; ++c2) {

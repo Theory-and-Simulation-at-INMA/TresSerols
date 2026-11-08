@@ -11,8 +11,13 @@ import numpy as np
 import pytest
 from fixtures import make_six_band_model, sample_on_grid
 
-from tres_serols import BandGrid, InvalidInput, band_dos, band_greens
-from tres_serols.validation import hilbert_transform_re
+from tres_serols import (
+    BandGrid,
+    InvalidInput,
+    band_dos,
+    band_greens,
+    hilbert_transform_re,
+)
 
 
 @pytest.fixture(scope="module")

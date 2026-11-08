@@ -915,7 +915,7 @@ PhononGreensMatrix1D phonon_greens_matrix(
     out.supercell = supercell;
     lowdim::supercell_matrices<1>({supercell}, Rs, per_R,
                                   grid.bands.n_bands(), W.size(),
-                                  out.gamma_pv, out.gamma_delta);
+                                  out.pv, out.delta);
     fill_run(out, p, grid.bands.n_bands());
     return out;
 }

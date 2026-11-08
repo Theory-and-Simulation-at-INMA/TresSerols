@@ -85,16 +85,16 @@ def test_greens_matrix_trace_is_the_greens_function(cscl, gamma):
     W = np.array([-0.3, 0.05, 1.0, 3.7, 8.0, 11.0])
     g = phonon_greens(grid, W, gamma_acoustic_radius=gamma)
     m = phonon_greens_matrix(grid, W, gamma_acoustic_radius=gamma)
-    assert m.gamma_pv.shape == (len(W), 6, 6)
-    tr_d = np.einsum("wii->w", m.gamma_delta)
-    tr_p = np.einsum("wii->w", m.gamma_pv)
+    assert m.pv.shape == (len(W), 6, 6)
+    tr_d = np.einsum("wii->w", m.delta)
+    tr_p = np.einsum("wii->w", m.pv)
     g_W = -g.im_g.total / np.pi
     assert np.abs(tr_d - g_W).max() < 1e-12 * np.abs(g_W).max()
     # the Gamma model's moments and its scalar scan agree to ~1e-9
     tol = 1e-12 if gamma is None else 1e-7
     assert np.abs(tr_p - g.re_g.total).max() < tol * np.abs(g.re_g.total).max()
     G = m.greens
-    assert np.allclose(G, m.gamma_pv - 1j * np.pi * m.gamma_delta)
+    assert np.allclose(G, m.pv - 1j * np.pi * m.delta)
 
 
 def test_greens_matrix_structure(cscl):
@@ -104,7 +104,7 @@ def test_greens_matrix_structure(cscl):
     m = phonon_greens_matrix(grid, W, (2, 2, 1))
     n = 6
     cells = [(a, b, 0) for a in range(2) for b in range(2)]
-    for G in (m.gamma_pv, m.gamma_delta):
+    for G in (m.pv, m.delta):
         assert G.shape == (2, 4 * n, 4 * n)
         assert np.array_equal(G, np.conj(np.swapaxes(G, 1, 2)))
         blocks = {}
@@ -129,14 +129,12 @@ def test_greens_matrix_converges_to_brute_force(cscl):
         err = 0.0
         for c, R in [(2, (1, 0, 0)), (3, (1, 1, 0))]:
             ref = brute_force(crystal.dynmat, W, R)
-            got = m.gamma_pv[:, c * n : (c + 1) * n, :n]
+            got = m.pv[:, c * n : (c + 1) * n, :n]
             err = max(err, np.abs(got - ref).max() / np.abs(ref).max())
             # the test tells R from -R (the phase's sign convention)
             other = brute_force(crystal.dynmat, W, tuple(-np.array(R)), 24)
             assert np.abs(other - ref).max() > 0.3 * np.abs(ref).max()
-            assert np.abs(m.gamma_delta[:, c * n : (c + 1) * n, :n]).max() < (
-                1e-12
-            )
+            assert np.abs(m.delta[:, c * n : (c + 1) * n, :n]).max() < (1e-12)
         errors.append(err)
     assert errors[0] < 0.1 and errors[1] < 0.6 * errors[0]
 
@@ -151,10 +149,10 @@ def test_greens_matrix_with_pairs_and_an_offset_grid():
         g = phonon_greens(grid, W)
         assert any(len(c) == 2 for c in g.channels)
         m = phonon_greens_matrix(grid, W, (1, 2, 1))
-        tr = np.einsum("wii->w", m.gamma_pv[:, :3, :3])
+        tr = np.einsum("wii->w", m.pv[:, :3, :3])
         assert np.abs(tr - g.re_g.total).max() < 1e-12 * np.abs(tr).max()
         ref = brute_force(model.dynmat, W, (0, 1, 0))
-        got = m.gamma_pv[:, 3:, :3]
+        got = m.pv[:, 3:, :3]
         errors.append(np.abs(got - ref).max() / np.abs(ref).max())
     assert errors[0] < 0.1 and errors[1] < 0.6 * errors[0]
 
@@ -187,7 +185,7 @@ def test_operators_without_translations_vanish_as_they_should(cscl):
     m = phonon_greens_matrix(grid, W, gamma_acoustic_radius=2)
     for axis in range(3):
         b = relative_displacement(crystal.masses, axis)
-        f = np.array([np.vdot(b, d @ b).real for d in m.gamma_delta])
+        f = np.array([np.vdot(b, d @ b).real for d in m.delta])
         assert np.all(f > 0)
         np.testing.assert_allclose(f / W**1.5, f[-1] / W[-1] ** 1.5, rtol=0.01)
 
@@ -211,12 +209,9 @@ def test_delta_weights_contract_to_gamma_delta(cscl, which):
     W = np.array([0.05, 1.0, 3.7, 8.0])
     d = phonon_delta_weights(grid, W, gamma_acoustic_radius=gamma)
     m = phonon_greens_matrix(grid, W, gamma_acoustic_radius=gamma)
-    scale = np.abs(m.gamma_delta).max()
-    assert np.abs(d.gamma_delta - m.gamma_delta).max() < 1e-12 * scale
-    assert (
-        np.abs(d.gamma_pv - m.gamma_pv).max()
-        < 1e-12 * np.abs(m.gamma_pv).max()
-    )
+    scale = np.abs(m.delta).max()
+    assert np.abs(d.delta - m.delta).max() < 1e-12 * scale
+    assert np.abs(d.pv - m.pv).max() < 1e-12 * np.abs(m.pv).max()
     assert d.start.shape == (len(W) + 1,) and d.start[-1] == len(d.value)
     U = grid.eigenvectors
     for w in range(len(W)):
@@ -225,7 +220,7 @@ def test_delta_weights_contract_to_gamma_delta(cscl, which):
         rows = U[i, j, k, :, d.row[s]]  # (nnz, n): the row bands' vectors
         cols = U[i, j, k, :, d.col[s]]
         G = np.einsum("e,ea,eb->ab", d.value[s], rows, cols.conj())
-        assert np.abs(G - d.gamma_delta[w]).max() < 1e-12 * scale
+        assert np.abs(G - d.delta[w]).max() < 1e-12 * scale
     plain = PhononGrid(grid.values, grid.gradients)
     with pytest.raises(InvalidInput, match="eigenvectors"):
         phonon_delta_weights(plain, W)
@@ -244,8 +239,8 @@ def test_progress(cscl, capsys):
         grid, W, progress=seen.append, progress_interval=0.0, **kw
     )
     for a, b in (
-        (got.gamma_pv, want.gamma_pv),
-        (got.gamma_delta, want.gamma_delta),
+        (got.pv, want.pv),
+        (got.delta, want.delta),
     ):
         assert np.abs(a - b).max() <= 1e-12 * np.abs(b).max()
     assert all(isinstance(p, PhononProgress) for p in seen)

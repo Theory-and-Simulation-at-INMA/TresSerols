@@ -137,7 +137,7 @@ group's block where the bands are integrated jointly.
   cube-local $[0, 1]^3$ coordinates; `axis is None` marks an uncertified
   leaf. The coefficients come from `tres_serols.band_patches`.
 - **Direct against Hilbert transform:**
-  `tres_serols.validation.hilbert_transform_re(W, result.dos.total)` on a
+  `tres_serols.hilbert_transform_re(W, result.dos.total)` on a
   $W$ grid covering the spectrum (at least 1000 points).
 - **Reference $\operatorname{Re} G$:** phonopy's tetrahedron DOS on a
   Γ-centred $64^3$ mesh, converted to $g(W) = g(f)/(4\pi\sqrt W)$, then the

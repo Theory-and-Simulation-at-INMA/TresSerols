@@ -243,11 +243,11 @@ TEST(Phonons, ProjectedPathsAddUpToTheScalarOnes)
     const PhononGreens g = phonon_greens(c.grid(), W, o);
     const PhononGreensMatrix m =
         phonon_greens_matrix(c.grid(), W, {1, 1, 1}, o);
-    ASSERT_EQ(m.gamma_pv.size(), std::size_t(W.size()));
+    ASSERT_EQ(m.pv.size(), std::size_t(W.size()));
     for (Index w = 0; w < W.size(); ++w) {
-        EXPECT_NEAR(m.gamma_delta[w].trace().real(),
+        EXPECT_NEAR(m.delta[w].trace().real(),
                     -g.total_im_g()(w) / M_PI, 1e-12 * scale);
-        EXPECT_NEAR(m.gamma_pv[w].trace().real(), g.total_re_g()(w),
+        EXPECT_NEAR(m.pv[w].trace().real(), g.total_re_g()(w),
                     1e-7 * g.total_re_g().cwiseAbs().maxCoeff());
         EXPECT_NEAR(m.greens(w).trace().imag(), g.total_im_g()(w),
                     1e-12 * M_PI * scale);
@@ -263,7 +263,7 @@ TEST(Phonons, SupercellGreensMatrix)
     const PhononGreensMatrix m =
         phonon_greens_matrix(c.grid(), W, {2, 1, 1}, o);
     EXPECT_TRUE(m.warnings.empty()) << m.summary();
-    for (const auto* v : {&m.gamma_pv, &m.gamma_delta})
+    for (const auto* v : {&m.pv, &m.delta})
         for (const Eigen::MatrixXcd& G : *v) {
             ASSERT_EQ(G.rows(), 6);
             EXPECT_EQ((G - G.adjoint()).cwiseAbs().maxCoeff(), 0.0);
@@ -305,15 +305,14 @@ TEST(Phonons, DeltaWeights)
     const GridShape& shape = grid.bands.shape();
     const auto& U = *grid.eigenvectors;
     double scale = 0.0;
-    for (const Eigen::MatrixXcd& G : m.gamma_delta)
+    for (const Eigen::MatrixXcd& G : m.delta)
         scale = std::max(scale, G.cwiseAbs().maxCoeff());
     for (Index w = 0; w < W.size(); ++w) {
         // up to rounding (the threads' order of summation)
-        EXPECT_LT(
-            (d.gamma_delta[w] - m.gamma_delta[w]).cwiseAbs().maxCoeff(),
-            1e-12 * scale);
-        EXPECT_LT((d.gamma_pv[w] - m.gamma_pv[w]).cwiseAbs().maxCoeff(),
-                  1e-12 * m.gamma_pv[w].cwiseAbs().maxCoeff());
+        EXPECT_LT((d.delta[w] - m.delta[w]).cwiseAbs().maxCoeff(),
+                  1e-12 * scale);
+        EXPECT_LT((d.pv[w] - m.pv[w]).cwiseAbs().maxCoeff(),
+                  1e-12 * m.pv[w].cwiseAbs().maxCoeff());
         Eigen::MatrixXcd sum = Eigen::MatrixXcd::Zero(3, 3);
         std::map<std::array<Index, 3>, Complex> entries;
         for (Index e = d.start[w]; e < d.start[w + 1]; ++e) {
@@ -326,7 +325,7 @@ TEST(Phonons, DeltaWeights)
                    u.col(d.col[e]).adjoint();
             entries[{d.node[e], d.row[e], d.col[e]}] = d.value[e];
         }
-        EXPECT_LT((sum - d.gamma_delta[w]).cwiseAbs().maxCoeff(),
+        EXPECT_LT((sum - d.delta[w]).cwiseAbs().maxCoeff(),
                   1e-12 * scale);
         // Hermitian, and banded (fewer entries than dense matrices)
         for (const auto& [key, v] : entries)
@@ -358,13 +357,10 @@ TEST(Phonons, ProjectedProgress)
     const PhononGreensMatrix got =
         phonon_greens_matrix(c.grid(), W, {1, 1, 1}, o);
     for (Index w = 0; w < W.size(); ++w) {
-        EXPECT_LE(
-            (got.gamma_pv[w] - want.gamma_pv[w]).cwiseAbs().maxCoeff(),
-            1e-12 * want.gamma_pv[w].cwiseAbs().maxCoeff());
-        EXPECT_LE((got.gamma_delta[w] - want.gamma_delta[w])
-                      .cwiseAbs()
-                      .maxCoeff(),
-                  1e-12 * want.gamma_delta[w].cwiseAbs().maxCoeff());
+        EXPECT_LE((got.pv[w] - want.pv[w]).cwiseAbs().maxCoeff(),
+                  1e-12 * want.pv[w].cwiseAbs().maxCoeff());
+        EXPECT_LE((got.delta[w] - want.delta[w]).cwiseAbs().maxCoeff(),
+                  1e-12 * want.delta[w].cwiseAbs().maxCoeff());
     }
     std::vector<std::string> stages;
     for (std::size_t k = 0; k < seen.size(); ++k) {
@@ -469,9 +465,9 @@ TEST(Phonons, CInterfaceProjectedPaths)
         for (Index i = 0; i < dim; ++i)
             for (Index j = 0; j < dim; ++j) {
                 EXPECT_EQ(pv[(w * dim + i) * dim + j],
-                          want_m.gamma_pv[w](i, j));
+                          want_m.pv[w](i, j));
                 EXPECT_EQ(delta[(w * dim + i) * dim + j],
-                          want_m.gamma_delta[w](i, j));
+                          want_m.delta[w](i, j));
             }
     EXPECT_EQ(tsrls_phonon_result_pdos(res, pdos.data()),
               TSRLS_INVALID_INPUT);
@@ -492,8 +488,7 @@ TEST(Phonons, CInterfaceProjectedPaths)
     for (Index w = 0; w < W.size(); ++w)
         for (Index i = 0; i < 3; ++i)
             for (Index j = 0; j < 3; ++j)
-                EXPECT_EQ(pv1[(w * 3 + i) * 3 + j],
-                          want_d.gamma_pv[w](i, j));
+                EXPECT_EQ(pv1[(w * 3 + i) * 3 + j], want_d.pv[w](i, j));
     const int64_t nnz = tsrls_phonon_result_n_delta_weights(res);
     ASSERT_EQ(nnz, int64_t(want_d.value.size()));
     std::vector<int64_t> start(W.size() + 1), node(nnz), row(nnz),

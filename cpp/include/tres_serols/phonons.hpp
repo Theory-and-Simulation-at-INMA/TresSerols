@@ -283,7 +283,7 @@ struct PhononGreensMatrix : PhononRun
 {
     Eigen::VectorXd W;
     std::array<int, 3> supercell{1, 1, 1};
-    std::vector<Eigen::MatrixXcd> gamma_pv, gamma_delta; ///< per energy
+    std::vector<Eigen::MatrixXcd> pv, delta; ///< per energy
 
     /// \f$G\f$ at energy index w
     Eigen::MatrixXcd greens(Index w) const;

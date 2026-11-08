@@ -1,6 +1,6 @@
 """
 Tests for the joint integration of the three acoustic bands around Gamma
-through their effective 3x3 block (tres_serols.acoustic,
+through their effective 3x3 block (tres_serols._acoustic,
 block3_quadrature.cpp), from grid data only.
 """
 
@@ -22,14 +22,14 @@ from tres_serols import (
     band_patches,
     phonon_dos,
 )
-from tres_serols.acoustic import (
+from tres_serols._acoustic import (
     acoustic_block_patches,
     gamma_region,
     hermitian3_components,
     hermitian3_from_components,
     integrate_block3_patches,
 )
-from tres_serols.pairs import _block_window_data, _frames
+from tres_serols._pairs import _block_window_data, _frames
 
 
 def _patch_at(coeffs, t):
@@ -471,7 +471,7 @@ def test_radial_quadrature_over_the_whole_box():
     # the model integrated over the 64 cubes within 2 steps of Gamma (the
     # octants scaled by 2): isotropic linear branches, isosurfaces spheres of
     # radius 1.5 steps -- beyond the 8 cubes touching Gamma, inside the box
-    from tres_serols.acoustic import GammaModel, integrate_gamma_cubes
+    from tres_serols._acoustic import GammaModel, integrate_gamma_cubes
 
     mu = (2.0, 3.0, 5.0)
     c = _gamma_model_coeffs(
@@ -512,7 +512,7 @@ def test_gamma_treatment_rejects_a_crossing_within_reach():
     # acoustic band meets an optical one)
     from fixtures import tetragonal_crystal
 
-    from tres_serols.acoustic import GammaIsolationError
+    from tres_serols._acoustic import GammaIsolationError
 
     crystal = tetragonal_crystal()
     W, gW, U, V = crystal.grid_data((8, 8, 6))

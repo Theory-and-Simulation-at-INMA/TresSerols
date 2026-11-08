@@ -125,8 +125,8 @@ total_dos = d%total_dos()           ! or sum(d%dos, dim=2)
 | `phonon_dos(..., omega, result, ...)` | `phonon_dos_result_t` | `n`, `dos`: `(n_omega, n_channels)` |
 | `phonon_greens(..., W, result, ...)` | `phonon_greens_result_t` | `re_g`, `im_g`: `(n_W, n_channels)` |
 | `phonon_pdos(..., omega, result, ...)` | `phonon_pdos_result_t` | `pdos`: `(n_omega, n_modes)` |
-| `phonon_greens_matrix(..., W, supercell, result, ...)` | `phonon_greens_matrix_result_t` | `gamma_pv`, `gamma_delta`: `(dim, dim, n_W)` complex |
-| `phonon_delta_weights(..., W, result, ...)` | `phonon_delta_weights_result_t` | `gamma_pv`, `gamma_delta`: `(n, n, n_W)`; the node weights `first`, `nodes(3, :)`, `bands(2, :)`, `weights(:)` |
+| `phonon_greens_matrix(..., W, supercell, result, ...)` | `phonon_greens_matrix_result_t` | `pv`, `delta`: `(dim, dim, n_W)` complex |
+| `phonon_delta_weights(..., W, result, ...)` | `phonon_delta_weights_result_t` | `pv`, `delta`: `(n, n, n_W)`; the node weights `first`, `nodes(3, :)`, `bands(2, :)`, `weights(:)` |
 | `phonon_velocity_dos(..., omega, result, ...)` | `phonon_velocity_dos_result_t` | `tensor`: `(3, 3, n_omega, n_channels)` (reduced coordinates; `(2, 2, ...)` and `(1, 1, ...)` for layers and wires), `dos`: `(n_omega, n_channels)` |
 | `three_phonon_weights(..., q, sign, omega, result, ...)` | `three_phonon_weights_result_t` | the node weights of three-phonon processes: `first`, `nodes(3, :)` (the second phonon's), `bands(2, :)` (second, third), `weights(:)` |
 

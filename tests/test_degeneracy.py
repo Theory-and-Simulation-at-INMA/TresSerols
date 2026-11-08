@@ -1,5 +1,5 @@
 """
-Tests for tres_serols.degeneracy: detecting touching band pairs, planning
+Tests for tres_serols._degeneracy: detecting touching band pairs, planning
 the per-cube treatment, and the phonon driver.
 """
 
@@ -15,7 +15,7 @@ from fixtures import (
 )
 
 from tres_serols import BandGrid, PhononGrid
-from tres_serols.degeneracy import (
+from tres_serols._degeneracy import (
     DegeneracyReport,
     PairContact,
     diagnose_degeneracies,

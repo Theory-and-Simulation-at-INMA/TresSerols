@@ -113,7 +113,7 @@ program test_phonons
     call check(all(shape(d%n) == [n_w, size(d%channels)]) .and. &
                all(shape(g%re_g) == [n_w, size(g%channels)]) .and. &
                all(shape(pd%pdos) == [n_w, n]) .and. &
-               all(shape(gm%gamma_pv) == [2 * n, 2 * n, n_m]), &
+               all(shape(gm%pv) == [2 * n, 2 * n, n_m]), &
                "result shapes")
     associate (n_tot => d%total_n())
         call check(abs(n_tot(n_w) - n) < 1e-9_c_double .and. &
@@ -141,23 +141,23 @@ program test_phonons
                all(vd%tensor(1, 1, :, :) >= 0) .and. &
                all(vd%tensor(3, 3, :, :) >= 0), "velocity DOS tensor")
     do p = 1, n_m
-        call check(maxval(abs(gm%gamma_pv(:, :, p) - &
-                              conjg(transpose(gm%gamma_pv(:, :, p))))) &
+        call check(maxval(abs(gm%pv(:, :, p) - &
+                              conjg(transpose(gm%pv(:, :, p))))) &
                    < 1e-12_c_double * max(1.0_c_double, &
-                                          maxval(abs(gm%gamma_pv))), &
-                   "gamma_pv Hermitian")
+                                          maxval(abs(gm%pv))), &
+                   "pv Hermitian")
     end do
 
     ! the delta weights: their one-cell matrices are the supercell's
-    ! diagonal blocks, and they contract to gamma_delta
+    ! diagonal blocks, and they contract to delta
     call phonon_delta_weights(values, gradients, wm, dw, eigenvectors=u, &
                               velocities=v, options=projected)
     call check(size(dw%first) == n_m + 1 .and. &
                dw%first(n_m + 1) == size(dw%weights) + 1, "weights' layout")
     do p = 1, n_m
-        call check(same_c(dw%gamma_pv(:, :, p), gm%gamma_pv(1:n, 1:n, p)) &
-                   .and. same_c(dw%gamma_delta(:, :, p), &
-                                gm%gamma_delta(1:n, 1:n, p)), &
+        call check(same_c(dw%pv(:, :, p), gm%pv(1:n, 1:n, p)) &
+                   .and. same_c(dw%delta(:, :, p), &
+                                gm%delta(1:n, 1:n, p)), &
                    "one-cell matrices")
         contracted = 0
         do i = dw%first(p), dw%first(p + 1) - 1
@@ -168,8 +168,8 @@ program test_phonons
                                                node(2), node(3)))))
             end associate
         end do
-        call check(same_c(contracted, dw%gamma_delta(:, :, p)), &
-                   "the weights contract to gamma_delta")
+        call check(same_c(contracted, dw%delta(:, :, p)), &
+                   "the weights contract to delta")
     end do
 
     ! the same data in C order through the C interface
@@ -226,7 +226,7 @@ program test_phonons
     call tsrls_phonon_result_free(h)
     ! gm_c(column, row, point)
     do p = 1, n_m
-        call check(same_c(gm%gamma_pv(:, :, p), &
+        call check(same_c(gm%pv(:, :, p), &
                           transpose(gm_c(:, :, p))), "Green's-function matrix: Fortran = C")
     end do
 

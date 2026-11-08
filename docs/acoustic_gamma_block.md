@@ -268,7 +268,7 @@ $$
 and the bands are $(S \mp \lvert\mathbf v\rvert)/2$: they touch where
 $\mathbf v = 0$. Along a line in a cube, $S$ and each $v_c$ are cubics
 (tricubic patches), so $P$ has degree 6. This is the pair path
-(`tres_serols.pairs`, `pair_quadrature.cpp`). It integrates the TA pair of Si
+(`tres_serols._pairs`, `pair_quadrature.cpp`). It integrates the TA pair of Si
 through its cones along Γ–X and Γ–L, which removes most of the error above
 2 THz. It cannot be used in the cubes around Γ: there the TA pair's
 subspace, and with it the pair's frame and block, is direction-dependent

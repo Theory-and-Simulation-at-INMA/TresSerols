@@ -112,14 +112,14 @@ class PhononGrid(BandGrid):
         Eigenvectors of the dynamical matrix at the nodes, as columns in the
         order of ``values`` (``numpy.linalg.eigh`` convention), in a gauge
         periodic in reduced coordinates (see
-        :func:`tres_serols.pairs.remove_position_phases`). Needed for the
+        :func:`tres_serols.remove_position_phases`). Needed for the
         pair treatment and the :math:`\Gamma` treatment.
     velocity_matrices : array_like, shape (Na, Nb, Nc, 3, n, n), optional
         :math:`U^\dagger (\partial D/\partial u_a) U` at the nodes: the
         dynamical matrix's derivatives
         with respect to the reduced coordinates, in the eigenbasis given by
         ``eigenvectors`` and in the same gauge (see
-        :func:`tres_serols.pairs.velocity_matrices_to_periodic_gauge`).
+        :func:`tres_serols.velocity_matrices_to_periodic_gauge`).
         Only the blocks' own elements are read. Makes the blocks' gradients
         exact instead of finite differences; needed for the :math:`\Gamma`
         treatment.

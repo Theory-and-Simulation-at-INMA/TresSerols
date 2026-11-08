@@ -189,10 +189,10 @@ TEST(Projected2D, SumRules)
     const PhononDeltaWeights2D dw =
         phonon_delta_weights(lat.grid(), W, o);
     for (Index w = 0; w < W.size(); ++w) {
-        EXPECT_NEAR(dw.gamma_pv[w].trace().real(), g.re_g.col(w).sum(),
+        EXPECT_NEAR(dw.pv[w].trace().real(), g.re_g.col(w).sum(),
                     1e-9 * (1.0 + std::abs(g.re_g.col(w).sum())))
             << W[w];
-        EXPECT_NEAR(-M_PI * dw.gamma_delta[w].trace().real(),
+        EXPECT_NEAR(-M_PI * dw.delta[w].trace().real(),
                     g.im_g.col(w).sum(),
                     1e-9 * (1.0 + std::abs(g.im_g.col(w).sum())))
             << W[w];
@@ -203,8 +203,7 @@ TEST(Projected2D, SumRules)
                 v[a] = lat.U[(dw.node[e] * 2 + a) * 2 + dw.row[e]];
             G += dw.value[e] * v * v.adjoint();
         }
-        EXPECT_LT((G - dw.gamma_delta[w]).norm(),
-                  1e-12 * (1.0 + G.norm()));
+        EXPECT_LT((G - dw.delta[w]).norm(), 1e-12 * (1.0 + G.norm()));
     }
 }
 
@@ -219,17 +218,15 @@ TEST(Projected2D, SupercellAgainstTheExactDynamicalMatrix)
         o.gamma_acoustic_radius = 2;
         const PhononGreensMatrix2D gm =
             phonon_greens_matrix(lat.grid(), W, {2, 2}, o);
-        ASSERT_EQ(gm.gamma_pv[0].rows(), 8);
+        ASSERT_EQ(gm.pv[0].rows(), 8);
         double err = 0.0;
         for (Index w = 0; w < W.size(); ++w) {
-            EXPECT_LT(
-                (gm.gamma_pv[w] - gm.gamma_pv[w].adjoint()).norm(),
-                1e-12);
+            EXPECT_LT((gm.pv[w] - gm.pv[w].adjoint()).norm(), 1e-12);
             // cells in C order: (0, 0), (0, 1), (1, 0), (1, 1)
             for (int c = 0; c < 4; ++c) {
                 const int R1 = c / 2, R2 = c % 2;
                 const Eigen::Matrix2cd got =
-                    gm.gamma_pv[w].block(2 * c, 0, 2, 2);
+                    gm.pv[w].block(2 * c, 0, 2, 2);
                 err = std::max(
                     err, (got - pv_reference(W[w], R1, R2)).norm() /
                              pv_reference(W[w], 0, 0).norm());
@@ -437,7 +434,7 @@ TEST(Projected2D, CInterface)
         for (int i = 0; i < 4; ++i)
             for (int j = 0; j < 4; ++j)
                 EXPECT_DOUBLE_EQ(pv[2 * ((w * 4 + i) * 4 + j)],
-                                 gm.gamma_pv[w](i, j).real());
+                                 gm.pv[w](i, j).real());
     tsrls_phonon_result_free(r);
     ASSERT_EQ(tsrls_phonon_delta_weights_2d(&grid, W.data(), 2, &o, &r),
               TSRLS_OK)
@@ -483,8 +480,8 @@ TEST(Projected2D, Progress)
     const auto got = phonon_greens_matrix(lat.grid(), W, {2, 2}, o);
     for (Index w = 0; w < W.size(); ++w)
         for (const auto& [a, b] :
-             {std::pair(&got.gamma_pv[w], &want.gamma_pv[w]),
-              std::pair(&got.gamma_delta[w], &want.gamma_delta[w])})
+             {std::pair(&got.pv[w], &want.pv[w]),
+              std::pair(&got.delta[w], &want.delta[w])})
             EXPECT_LE((*a - *b).cwiseAbs().maxCoeff(),
                       1e-12 * b->cwiseAbs().maxCoeff());
     EXPECT_EQ(log.stages, test_fixtures::ProgressLog::low_dim(3));

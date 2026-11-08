@@ -874,14 +874,14 @@ module tres_serols_c
             integer(c_int64_t) :: tsrls_phonon_result_matrix_dim
         end function tsrls_phonon_result_matrix_dim
 
-        ! gamma_pv, gamma_delta: n * dim * dim interleaved complex numbers
+        ! pv, delta: n * dim * dim interleaved complex numbers
         ! (e.g. c_loc of a complex(c_double_complex) array), or c_null_ptr
-        function tsrls_phonon_result_greens_matrix(result, gamma_pv, &
-                                                   gamma_delta) &
+        function tsrls_phonon_result_greens_matrix(result, pv, &
+                                                   delta) &
             bind(c, name="tsrls_phonon_result_greens_matrix")
             import :: c_int, c_ptr
             implicit none
-            type(c_ptr), value, intent(in) :: result, gamma_pv, gamma_delta
+            type(c_ptr), value, intent(in) :: result, pv, delta
             integer(c_int) :: tsrls_phonon_result_greens_matrix
         end function tsrls_phonon_result_greens_matrix
 

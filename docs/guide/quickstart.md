@@ -106,11 +106,11 @@ holds one state, and the zone has volume 1 in reduced coordinates.
 
 The sum rule ($N$ above all bands equals the number of bands, with the
 default normalization) and the Hilbert-transform cross-check
-{py:func}`tres_serols.validation.hilbert_transform_re` are the right tools
+{py:func}`tres_serols.hilbert_transform_re` are the right tools
 to judge whether the grid and `max_depth` are fine enough:
 
 ```python
-from tres_serols.validation import hilbert_transform_re
+from tres_serols import hilbert_transform_re
 
 re_g_ht = hilbert_transform_re(energies, -g.im_g.total / np.pi)
 ```
