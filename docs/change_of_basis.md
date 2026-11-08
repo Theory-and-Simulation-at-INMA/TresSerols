@@ -253,7 +253,7 @@ grid data only:
   (where it is not, the sorted bands' gradients are not those of the
   block). phonopy provides $\partial D/\partial \mathbf q$
   through `phonopy.harmonic.derivative_dynmat.DerivativeOfDynamicalMatrix`
-  (see `examples/phonopy_silicon_demo.py`).
+  (see `validation/phonopy_silicon_demo.py`).
 
 Not interpolated: the two bands, the gap $\lvert\mathbf v\rvert$, and
 $D = \lvert\mathbf v\rvert^2$ (computed from the interpolated $\mathbf v$).
@@ -471,7 +471,7 @@ offset $\delta = 0.037$, gradients of $\mathbf v$ by finite differences):
 | 16 | 2.43 | 0.48 |
 
 Whole calculation on a Γ-centred grid with $N = 12$, with the velocity
-matrices, on the Green's-function path (`examples/phonopy_silicon_demo.py`):
+matrices, on the Green's-function path (`validation/phonopy_silicon_demo.py`):
 relative $L^2$ errors for $W > 30\ (\mathrm{rad/ps})^2$ against the
 Hilbert transform of phonopy's tetrahedron DOS on a $64^3$ mesh.
 
@@ -529,7 +529,7 @@ bands meet; the acoustic block of
 | trivariate polynomials for certification (products, restriction, Bernstein) | `cpp/src/poly3.hpp` |
 | Aberth–Ehrlich roots with warm start | `cpp/src/poly_roots.{hpp,cpp}` |
 | tests (synthetic touching-pair model) | `tests/test_pairs.py`, `tests/test_degeneracy.py` |
-| Si example | `examples/phonopy_silicon_demo.py` |
+| Si example | `validation/phonopy_silicon_demo.py` |
 
 Public entry points: `phonon_dos` and `phonon_greens` (detection + per-cube
 treatment; C++ `tres_serols/phonons.hpp`, C `tsrls_phonon_dos` and

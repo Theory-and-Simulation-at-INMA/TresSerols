@@ -33,7 +33,7 @@ to the regular interpolants outside it.
 
 Runtime: about 10 minutes on a 20-core machine (plus ~1 with --eta-check).
 
-Run from the repository root:  python3 examples/phonopy_silicon_low_frequency_demo.py [--eta-check]
+Run from the repository root:  python3 validation/phonopy_silicon_low_frequency_demo.py [--eta-check]
 (needs the optional "phonopy" dependency: pip install -e ".[phonopy-example]")
 """
 

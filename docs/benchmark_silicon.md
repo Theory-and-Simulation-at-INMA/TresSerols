@@ -5,7 +5,7 @@ on a Gamma-centred 32³ mesh, for silicon (phonopy force constants,
 `examples/si_phonopy_data`), along both of TresSerols' paths: the DOS
 path (`phonon_dos`: N and g), which is what phonopy computes, and the
 Green's-function path (`phonon_greens`: Re G and Im G). Measured with
-`examples/benchmark_silicon.py`, which runs each workload in its own
+`validation/benchmark_silicon.py`, which runs each workload in its own
 process and records wall-clock times and the peak resident memory
 (`ru_maxrss`).
 
@@ -25,7 +25,7 @@ process and records wall-clock times and the peak resident memory
 ## Settings
 
 - TresSerols, both paths: the settings of
-  `examples/phonopy_silicon_demo.py`: `max_depth=3` for the per-band cubes,
+  `validation/phonopy_silicon_demo.py`: `max_depth=3` for the per-band cubes,
   pairs at depth 1, the acoustic 3×3 block within 2 cubes of Γ
   (`gamma_acoustic_radius=2`), exact block gradients from the velocity
   matrices.
@@ -107,7 +107,7 @@ importing NumPy and phonopy and loading the force constants (about
 
 - The tetrahedron DOS's 3 GiB is consistent with two integration-weight arrays over every q-point of the
   full mesh, band and frequency (32768 × 6 × 1000 × 8 B = 1.5 GiB each).
-  That is why `examples/phonopy_silicon_demo.py` computes it
+  That is why `validation/phonopy_silicon_demo.py` computes it
   in 1-THz chunks; the memory grows with mesh size × frequencies.
 - TresSerols' input is small: W and its gradients 0.3 MiB, the
   eigenvectors 0.9 MiB and the velocity matrices 2.8 MiB. Inside the
@@ -121,7 +121,7 @@ importing NumPy and phonopy and loading the force constants (about
 ## Reproducing
 
 ```
-uv run python examples/benchmark_silicon.py
+uv run python validation/benchmark_silicon.py
 ```
 
 This writes `benchmark_silicon.json` with the raw numbers. Times vary with

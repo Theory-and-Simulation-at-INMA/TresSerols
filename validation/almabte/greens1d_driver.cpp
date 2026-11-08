@@ -1,5 +1,5 @@
 // almaBTE's Green1d_factory on a line through a crystal's zone, for
-// examples/almabte_line_crosscheck.py.
+// validation/almabte_line_crosscheck.py.
 // Usage: greens1d_driverPOSCAR FORCE_CONSTANTS na nb nc q0_1 q0_2 q0_3
 //        G_1 G_2 G_3 nq ncells omega...
 // (q0 in reduced coordinates; G integer, in the reciprocal basis; na nb nc

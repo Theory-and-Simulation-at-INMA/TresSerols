@@ -25,7 +25,7 @@ then the run is clean. On 24 x 24 nodes, with the acoustic model at Gamma
 
 Data: lowdim_data/MoS2_monolayer. Run from the repository root:
 
-    python3 examples/lowdim_mos2_demo.py
+    python3 validation/lowdim_mos2_demo.py
 """
 
 from __future__ import annotations

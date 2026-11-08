@@ -4,7 +4,7 @@
 `src/tres_serols/acoustic.py`,
 `cpp/src/block3_quadrature.{hpp,cpp}` (block patches),
 `cpp/src/gamma_quadrature.{hpp,cpp}` (the model's box around Γ),
-examples: `examples/phonopy_silicon_demo.py`, `examples/phonopy_graphite_demo.py`,
+examples: `validation/phonopy_silicon_demo.py`, `validation/phonopy_graphite_demo.py`,
 hooked into the phonon driver (`tres_serols.phonon_dos` and `phonon_greens`,
 `cpp/src/phonons.cpp`) through the argument `gamma_acoustic_radius`. Tests:
 `tests/test_acoustic.py`.*
@@ -978,7 +978,7 @@ These pass with tolerances set to the measured accuracy, explained here:
   $g$.
 
 **Si (phonopy data, the problem this addresses).**
-`examples/phonopy_silicon_demo.py`: Γ-centred 12³ grid, gradients from the
+`validation/phonopy_silicon_demo.py`: Γ-centred 12³ grid, gradients from the
 acoustic velocity block (§7), `max_depth=3`, `gamma_acoustic_radius=2` (the
 model of §9–§9b over the 64 cubes within 2 steps, block patches in the 152
 cubes of the next layer), against phonopy's tetrahedron method on a 64³
@@ -995,7 +995,7 @@ Sum rule to $3 \times 10^{-14}$; about 300 s for 999 $W$ points on 20
 threads. Rule 4 holds with margin (adjacent-node overlap ≥ 0.87 within 4
 steps; overlap with the Γ frame 0.22 within 2 steps). The global measures
 are dominated by higher frequencies; the low-frequency comparison
-(`examples/phonopy_silicon_low_frequency_demo.py`,
+(`validation/phonopy_silicon_low_frequency_demo.py`,
 $\omega = 0.01$–$5$ rad/ps, against the contour-integral reference of
 `docs/low_frequency_reference.md`) shows the difference between the
 variants:
@@ -1016,7 +1016,7 @@ interpolation and its quadrature also contribute. The model remains active
 inside the full box. Reference details and example command:
 `low_frequency_reference.md`.
 
-**Graphite** (`examples/phonopy_graphite_demo.py`). Rule 4 needs a
+**Graphite** (`validation/phonopy_graphite_demo.py`). Rule 4 needs a
 160 × 160 × 12 grid (§10), and then allows only the model's box there
 (block patches at radius 2 would read 4 steps; about 320 in-plane would be
 needed). Against the contour-integral reference,

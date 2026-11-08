@@ -29,7 +29,7 @@ thin along c (its inradius is 0.076 1/Angstrom), which, with the slow
 velocity along c, is why the low-frequency reference stops at 1.75 rad/ps:
 every acoustic pole must fit inside the inner ball, well within the zone.
 
-Data (NOT distributed with TresSerols): examples/graphite_data/POSCAR and
+Data (NOT distributed with TresSerols): validation/graphite_data/POSCAR and
 FORCE_CONSTANTS (phonopy format, 5 x 5 x 3 supercell), from
 https://github.com/xinqian-mit/API_Phonons, directory
 Example_Scripts/APTSymm-SecSound. That repository has no license, so the
@@ -41,7 +41,7 @@ the 307 200-node grid about 18 minutes, 12 GB peak); the whole-spectrum part,
 skipped with --low-frequency-only, takes several hours (every cube for
 every W value).
 
-Run from the repository root:  python3 examples/phonopy_graphite_demo.py [--low-frequency-only] [--eta-check]
+Run from the repository root:  python3 validation/phonopy_graphite_demo.py [--low-frequency-only] [--eta-check]
 (needs the optional "phonopy" dependency: pip install -e ".[phonopy-example]")
 """
 

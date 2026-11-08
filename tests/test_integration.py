@@ -1,10 +1,8 @@
 """
 End-to-end test of the per-band engine on a synthetic multi-band model:
 BandGrid -> band_dos / band_greens -> sum rules, agreement of the two paths,
-Hilbert-transform consistency, the degeneracy factor and memory layouts.
-
-Kept to a small grid for runtime; examples/synthetic_phonon_demo.py has the
-fuller comparison against phonopy's tetrahedron method.
+Hilbert-transform consistency, the degeneracy factor and memory layouts,
+on a small grid.
 """
 
 import numpy as np

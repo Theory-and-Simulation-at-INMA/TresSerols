@@ -23,7 +23,7 @@ reference):
 
 Data: lowdim_data/graphene. Run from the repository root:
 
-    python3 examples/lowdim_graphene_demo.py
+    python3 validation/lowdim_graphene_demo.py
 """
 
 from __future__ import annotations

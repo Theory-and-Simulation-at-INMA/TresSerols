@@ -517,7 +517,7 @@ columns.
 Four scripts in `examples/` exercise the one- and two-dimensional paths
 on real force constants (from `lowdim_data/` in the repository, one
 directory per system with a README on its origin). Each writes a PDF;
-`examples/lowdim_phonopy.py` samples phonopy's dynamical matrix on a
+`validation/lowdim_phonopy.py` samples phonopy's dynamical matrix on a
 section of the zone, in the gauge periodic in reduced coordinates, with the
 velocity matrices. Frequencies are $f$ in THz where they come from phonopy,
 and $\omega = 2\pi f$ in rad/ps where almaBTE's units are used.
@@ -527,7 +527,7 @@ and $\omega = 2\pi f$ in rad/ps where almaBTE's units are used.
 | `lowdim_graphene_demo.py`: graphene, 24 × 24 nodes | phonopy's tetrahedra on 600 × 600; an exact ray-by-ray count at low $f$ | mean DOS error 1.6 % (tetrahedra on 24 × 24: 8.2 %); projected DOS in and out of plane on top of the reference; the acoustic count right to $10^{-4}$ below 0.4 THz (plain patches: 24 % at 0.05 THz) |
 | `lowdim_mos2_demo.py`: MoS₂, raw and hiphive-corrected constants, 24 × 24 | the same | the raw constants warned about (imaginary ZA), the corrected ones clean; acoustic count to $8 \times 10^{-4}$ (plain: 33 %; raw: 5 times too many states at 0.03 THz); mean DOS error 0.26 % (tetrahedra: 6.4 %) |
 | `lowdim_ws2_nanotube_demo.py`: WS₂ (6,6) tube, 64 nodes, `n_flexural=2` | dense sampling; phonopy's tetrahedra on 1 × 1 × 4096 | acoustic count to $3 \times 10^{-3}$ at 0.005 THz (plain: 25 %, tetrahedra on 64 nodes: −99 %); mean DOS error 3.6 % (tetrahedra: 9.9 %) |
-| `almabte_line_crosscheck.py`: a line through graphene's zone, against almaBTE's `Green1d_factory` | almaBTE on the same nodes, through `examples/almabte/greens1d_driver.cpp` | within a cell the two agree to $10^{-11}$ (the same cubic Hermite segments); between cells 0 and 7 the exact phases give mean errors 4 to 8 times smaller than almaBTE's node phases (7.8 % against 59 % on 16 nodes, 1.2 % against 5.3 % on 64) |
+| `almabte_line_crosscheck.py`: a line through graphene's zone, against almaBTE's `Green1d_factory` | almaBTE on the same nodes, through `validation/almabte/greens1d_driver.cpp` | within a cell the two agree to $10^{-11}$ (the same cubic Hermite segments); between cells 0 and 7 the exact phases give mean errors 4 to 8 times smaller than almaBTE's node phases (7.8 % against 59 % on 16 nodes, 1.2 % against 5.3 % on 64) |
 
 The phonopy references need memory: phonopy's tetrahedron weights take
 about 90 bytes per q-point and frequency for graphene's six bands (32 GB

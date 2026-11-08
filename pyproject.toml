@@ -33,6 +33,9 @@ docs = [
 
 [tool.scikit-build]
 wheel.packages = ["src/tres_serols"]
+# the source distribution: the library, its tests and the examples; not
+# the 1D/2D force constants, the comparisons of validation/ or the docs
+sdist.exclude = ["lowdim_data/", "validation/", "docs/"]
 build-dir = "build/{wheel_tag}"
 cmake.build-type = "Release"
 cmake.define.TRES_SEROLS_BUILD_PYTHON = "ON"

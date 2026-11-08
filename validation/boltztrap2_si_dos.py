@@ -22,7 +22,7 @@ The data: Si.vasp in BoltzTraP2's data directory, a Gamma-centred 17^3 mesh
 Needs BoltzTraP2 (https://gitlab.com/sousaw/BoltzTraP2). Run from the
 repository root, e.g. with BoltzTraP2's source tree next to it:
 
-    uv run --with-editable ../boltztrap2 python examples/boltztrap2_si_dos.py \\
+    uv run --with-editable ../boltztrap2 python validation/boltztrap2_si_dos.py \\
         ../boltztrap2/data
 """
 

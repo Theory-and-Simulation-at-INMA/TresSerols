@@ -19,14 +19,14 @@ without it (is_nac=False): TresSerols and both references use the same
 analytic dynamical matrix, which is what this validation needs, but the
 optical branches lack the physical LO-TO splitting at Gamma.
 
-Data (NOT distributed with TresSerols): examples/tinisn_data/
+Data (NOT distributed with TresSerols): validation/tinisn_data/
 phonopy_params.yaml.xz from PhononDB (A. Togo, NIMS), "Ab-initio phonon
 calculation for TiNiSn / F-43m (216) / materials id 924130",
 https://mdr.nims.go.jp/datasets/1c283450-2280-41cc-bc00-8ee8dc747e69
 (collection DOI 10.48505/nims.4197), licensed CC BY 4.0: VASP forces in a
 2 x 2 x 2 supercell of the conventional cell (96 atoms).
 
-Run from the repository root:  python3 examples/phonopy_tinisn_demo.py [--low-frequency-only] [--eta-check]
+Run from the repository root:  python3 validation/phonopy_tinisn_demo.py [--low-frequency-only] [--eta-check]
 (needs the optional "phonopy" dependency: pip install -e ".[phonopy-example]")
 """
 

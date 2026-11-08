@@ -44,10 +44,10 @@ e_l and the frequencies (checked against ``BTE.omega``).
 Units: omega in rad/ps (W in (rad/ps)^2), rates in 1/ps, as ShengBTE.
 
 Data: a ShengBTE source checkout and its Test-VASP case run on a 12x12x12
-grid; ``examples/run_shengbte_inas.sh`` downloads, builds and runs it
+grid; ``validation/run_shengbte_inas.sh`` downloads, builds and runs it
 (outside this repository). Then, from the repository root:
 
-    python3 examples/shengbte_inas_isotopes.py SHENGBTE_DIR RUN_DIR
+    python3 validation/shengbte_inas_isotopes.py SHENGBTE_DIR RUN_DIR
 
 Output: tres_serols_shengbte_inas_isotopes.png / .pdf in the working
 directory: the three rates against omega, and their ratios to TresSerols'

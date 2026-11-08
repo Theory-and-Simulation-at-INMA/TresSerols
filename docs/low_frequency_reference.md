@@ -1,6 +1,6 @@
 # A reference Green's function at very low frequency
 
-*Implemented in `examples/phonopy_silicon_low_frequency_demo.py` (class
+*Implemented in `validation/phonopy_silicon_low_frequency_demo.py` (class
 `LowFrequencyReference`). §6 gives its internal convergence, §12 the
 example's self-checks and the comparison with TresSerols.*
 
@@ -168,7 +168,7 @@ stands. Two details:
   costs less than one significant digit of cancellation.
 - **Units.** Multiply by $(2\pi \cdot \texttt{unit\_conversion\_factor})^2$
   so that the eigenvalues are $W$ in $(\mathrm{rad/ps})^2$, as in
-  `examples/phonopy_silicon_demo.py`.
+  `validation/phonopy_silicon_demo.py`.
 
 No property of the band structure is needed beyond $D$ itself: the trace in
 (2.1) is independent of band order and of the eigenvector gauge.
@@ -510,11 +510,11 @@ converge well past the target, and the convergence check (§8) guards them.
 
 ## 11. What the example shows
 
-`examples/phonopy_silicon_low_frequency_demo.py`:
+`validation/phonopy_silicon_low_frequency_demo.py`:
 
 - **The reference.** $G_\text{ref}(W)$ on a logarithmic $W$ grid from
   $10^{-4}$ to $25\ (\mathrm{rad/ps})^2$, with the checks of §8.
-- **tres_serols.** The same settings as `examples/phonopy_silicon_demo.py`:
+- **tres_serols.** The same settings as `validation/phonopy_silicon_demo.py`:
   Γ-centred grid, pairs with exact gradients, the acoustic model at Γ. It
   uses only grid data.
 - **Plots, against $\omega$ on a logarithmic axis from 0.01 to 5 rad/ps:**
@@ -576,5 +576,5 @@ of the same section leaves these numbers unchanged. To exercise this transition 
 reference self-checks, run
 
 ```sh
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python examples/phonopy_silicon_low_frequency_demo.py --grid 24 --omega-points 31
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python validation/phonopy_silicon_low_frequency_demo.py --grid 24 --omega-points 31
 ```

@@ -22,7 +22,7 @@ Data: lowdim_data/WS2_nanotube_6_6 (the force constants corrected for the
 invariances of a quasi-one-dimensional system, see its README). Run from
 the repository root:
 
-    python3 examples/lowdim_ws2_nanotube_demo.py
+    python3 validation/lowdim_ws2_nanotube_demo.py
 """
 
 from __future__ import annotations

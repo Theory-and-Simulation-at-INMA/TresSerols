@@ -2,7 +2,7 @@
 Timing and memory benchmark on silicon (phonopy force constants,
 examples/si_phonopy_data): phonopy's tetrahedron DOS on a Gamma-centred
 32^3 mesh against TresSerols on a Gamma-centred 12^3 grid, with the
-settings of examples/phonopy_silicon_demo.py (max_depth 3, the acoustic
+settings of validation/phonopy_silicon_demo.py (max_depth 3, the acoustic
 block within 2 cubes of Gamma), along both of TresSerols' paths:
 
 - the DOS path (tres_serols.phonon_dos: N and g), at 1000 frequencies over
@@ -24,7 +24,7 @@ Each workload runs in its own process, so its peak resident memory
   pairs' patches and integrals, the per-band scan), checked to add up to
   the driver's totals.
 
-Run from the repository root:  uv run python examples/benchmark_silicon.py
+Run from the repository root:  uv run python validation/benchmark_silicon.py
 Writes benchmark_silicon.json in the current directory.
 """
 

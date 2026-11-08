@@ -42,7 +42,7 @@ Units and conventions:
 
 Runtime: about 5 minutes on a 20-core machine.
 
-Run from the repository root:  python3 examples/phonopy_silicon_demo.py
+Run from the repository root:  python3 validation/phonopy_silicon_demo.py
 (needs the optional "phonopy" dependency: pip install -e ".[phonopy-example]")
 """
 
@@ -54,25 +54,21 @@ import time
 import matplotlib
 import numpy as np
 import phonopy
-from phonopy.harmonic.derivative_dynmat import DerivativeOfDynamicalMatrix
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from tres_serols import (
-    PhononGrid,
-    hilbert_transform_re,
-    phonon_greens,
-    remove_position_phases,
-    velocity_matrices_to_periodic_gauge,
-)
+from tres_serols import PhononGrid, hilbert_transform_re, phonon_greens
+from tres_serols._phonopy import _bands, _modes
 
 N = 12
 REFERENCE_MESH = 64
 GAMMA_RADIUS = 2  # cubes around Gamma where the acoustic 3x3 block is used
 LOW_W_MAX = 450.0  # (rad/ps)^2: the first van Hove point of the TA bands
 
-_DATA_DIR = os.path.join(os.path.dirname(__file__), "si_phonopy_data")
+_DATA_DIR = os.path.join(
+    os.path.dirname(__file__), "..", "examples", "si_phonopy_data"
+)
 _OUTPUT_STEM = "tres_serols_phonopy_silicon"
 
 
@@ -96,61 +92,16 @@ def grid_qpoints(shape) -> np.ndarray:
 
 def sample_bands_on_grid(ph: phonopy.Phonopy, shape, chunk: int = 20000):
     """W (n, Na, Nb, Nc) and grad_W (n, Na, Nb, Nc, 3) at the grid nodes,
-    from phonopy's frequencies and group velocities."""
-    shape = mesh_shape(shape)
-    b = np.linalg.inv(ph.primitive.cell).T  # rows b_i, 2 pi-free
-    q = grid_qpoints(shape)
-    n = 3 * len(ph.primitive)
-    omega = np.empty((len(q), n))
-    grad_omega = np.empty((len(q), n, 3))
-    for k in range(0, len(q), chunk):
-        ph.run_qpoints(q[k : k + chunk], with_group_velocities=True)
-        omega[k : k + chunk] = 2.0 * np.pi * ph.qpoints.frequencies
-        grad_omega[k : k + chunk] = np.einsum(
-            "qna,ia->qni", 2.0 * np.pi * ph.qpoints.group_velocities, b
-        )
-    W = np.moveaxis((omega**2).reshape(*shape, n), -1, 0)
-    grad_W = np.moveaxis(
-        (2.0 * omega[..., None] * grad_omega).reshape(*shape, n, 3), -2, 0
-    )
-    return W, grad_W
+    from phonopy's frequencies and group velocities (phonopy_grid's)."""
+    return _bands(ph, mesh_shape(shape), chunk)
 
 
 def grid_eigenvectors_and_velocity_matrices(
     ph: phonopy.Phonopy, shape, chunk: int = 4096
 ):
-    """Eigenvectors (Na, Nb, Nc, n, n) and velocity matrices U^H (dD/du_a) U
-    (Na, Nb, Nc, 3, n, n) at the grid nodes, reduced coordinates, W units, in
-    the periodic gauge (converted chunk by chunk, which keeps the memory
-    footprint at the size of the output on dense grids)."""
-    shape = mesh_shape(shape)
-    scale = (
-        2.0 * np.pi * ph.unit_conversion_factor
-    ) ** 2  # eigenvalues -> W in (rad/ps)^2
-    b = np.linalg.inv(ph.primitive.cell).T
-    positions = ph.primitive.scaled_positions
-    dm = ph.dynamical_matrix
-    ddm = DerivativeOfDynamicalMatrix(dm)
-    q = grid_qpoints(shape)
-    n = 3 * len(ph.primitive)
-    U = np.empty((len(q), n, n), dtype=complex)
-    V = np.empty((len(q), 3, n, n), dtype=complex)
-    for k0 in range(0, len(q), chunk):
-        qc = q[k0 : k0 + chunk]
-        Wc = np.empty((len(qc), n))
-        Uc = U[k0 : k0 + chunk]
-        Vc = V[k0 : k0 + chunk]
-        for k, qk in enumerate(qc):
-            dm.run(qk)
-            Wc[k], Uc[k] = np.linalg.eigh(dm.dynamical_matrix * scale)
-            ddm.run(qk)
-            dD = (
-                np.einsum("ia,anm->inm", b, ddm.d_dynamical_matrix) * scale
-            )  # dD/du_i
-            Vc[k] = np.conj(Uc[k].T)[None] @ dD @ Uc[k][None]
-        Vc[...] = velocity_matrices_to_periodic_gauge(Vc, Wc, Uc, positions)
-        Uc[...] = remove_position_phases(Uc, qc, positions)
-    return U.reshape(*shape, n, n), V.reshape(*shape, 3, n, n)
+    """Eigenvectors and velocity matrices at the grid nodes, in the periodic
+    gauge (phonopy_grid's)."""
+    return _modes(ph, mesh_shape(shape), chunk)
 
 
 def mesh_shape(mesh) -> tuple:

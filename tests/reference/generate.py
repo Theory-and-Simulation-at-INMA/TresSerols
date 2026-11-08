@@ -365,7 +365,7 @@ def tinisn():
     import phonopy
 
     path = os.path.join(
-        ROOT, "examples", "tinisn_data", "phonopy_params.yaml.xz"
+        ROOT, "validation", "tinisn_data", "phonopy_params.yaml.xz"
     )
     if not os.path.exists(path):
         raise FileNotFoundError(f"TiNiSn data not found ({path})")

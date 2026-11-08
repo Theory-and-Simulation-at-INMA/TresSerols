@@ -357,7 +357,7 @@ another one within the nodes read: the grid must then be refined. See
 
 ## Example: silicon from phonopy
 
-`examples/phonopy_silicon_demo.py` builds all of the above from phonopy's
+`validation/phonopy_silicon_demo.py` builds all of the above from phonopy's
 force constants for Si on a $\Gamma$-centred 12³ grid, and compares the
 results with phonopy's tetrahedron method on the same grid and on a 64³
 reference. {doc}`../benchmark_silicon` gives the timings of both paths

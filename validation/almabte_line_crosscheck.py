@@ -28,10 +28,10 @@ q0 . a1 / (2 pi) = 2 pi q0_1 in reduced coordinates; on a hexagonal lattice
 with q0 off the line these differ by a constant, removed here before the
 comparison (it multiplies every block between cells).
 
-Needs almaBTE built, and examples/almabte/greens1d_driver.cpp compiled
+Needs almaBTE built, and validation/almabte/greens1d_driver.cpp compiled
 against it (see that file). Run from the repository root:
 
-    python3 examples/almabte_line_crosscheck.py path/to/greens1d_driver
+    python3 validation/almabte_line_crosscheck.py path/to/greens1d_driver
 
 -> tres_serols_almabte_line_crosscheck.pdf
 """
