@@ -18,3 +18,7 @@ tres_serols_*_convergence_*.pdf
 docs/_build/
 docs/auto_examples/
 docs/sg_execution_times.rst
+
+# datasets downloaded for validation/, not distributed (data/README.md)
+data/graphite/
+data/tinisn/
