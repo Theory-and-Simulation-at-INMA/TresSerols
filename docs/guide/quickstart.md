@@ -49,7 +49,7 @@ g.im_g.total, g.im_g.per_band  # Im G(E) = -π g(E)
 {py:func}`~tres_serols.band_dos` returns a {py:class}`~tres_serols.BandDos`,
 {py:func}`~tres_serols.band_greens` a {py:class}`~tres_serols.BandGreens`. Ask
 for the DOS path when you do not need $\mathrm{Re}\,G$: it is several times
-cheaper (see {doc}`../benchmark_silicon`).
+cheaper (see {doc}`performance`).
 
 ## Velocity-weighted DOS
 

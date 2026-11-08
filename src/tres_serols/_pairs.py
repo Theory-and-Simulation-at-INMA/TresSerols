@@ -43,8 +43,8 @@ gets its own frame -- the one closest to the pair's eigenvectors at the
 cube's reference corner -- in which :math:`\mathbf v` is computed over the
 nodes the cube's patch depends on; its gradients come from finite
 differences over those nodes (:math:`S`'s gradient is exact:
-:math:`\nabla W_i + \nabla W_j`). See docs/change_of_basis.md for the full
-derivation and for exactly what is interpolated. Only the pair's total is
+:math:`\nabla W_i + \nabla W_j`). The article (touching pairs) gives the
+derivation and exactly what is interpolated. Only the pair's total is
 available: the two bands are never separated.
 """
 
@@ -621,7 +621,7 @@ def compute_pair_integral(
     max_depth : int, default 1
         Octant-subdivision limit. A leaf is certified when, along some axis,
         both bands are provably monotone throughout it (see
-        docs/change_of_basis.md); leaves still uncertified at this depth are
+        the article, on touching pairs); leaves still uncertified at this depth are
         integrated with the same exact line integrals, without the no-fold
         guarantee. ``stats`` reports how much volume that was. The
         uncertified volume is dominated by genuine kinks of the bands where

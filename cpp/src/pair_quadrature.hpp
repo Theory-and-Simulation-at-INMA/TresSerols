@@ -1,7 +1,7 @@
 // Joint integration of a *pair* of bands that touch each other (e.g. the two
 // transverse-acoustic branches of a cubic crystal, degenerate along whole
 // symmetry lines), through the pair's effective 2x2 block instead of the two
-// (non-smooth) bands. See docs/change_of_basis.md for the derivation.
+// (non-smooth) bands. The article derives it (touching pairs).
 //
 // Input per cube: tricubic patches of the block's smooth components in the
 // Pauli decomposition

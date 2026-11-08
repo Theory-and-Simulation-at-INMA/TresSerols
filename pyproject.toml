@@ -29,6 +29,9 @@ docs = [
     "myst-parser==5.1.0",
     "breathe==5.0.0",
     "sphinx-copybutton==0.5.2",
+    "sphinx-gallery==0.19.0",
+    "matplotlib==3.11.2",
+    "phonopy==4.5.0",
 ]
 
 [tool.scikit-build]

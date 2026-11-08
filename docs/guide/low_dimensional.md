@@ -512,9 +512,9 @@ n_d)` in the grids' order (the first index fastest), and
 `section_vectors(G, recip, vectors)` with the reciprocal vectors as
 columns.
 
-## Examples
+## Comparisons on real force constants
 
-Four scripts in `examples/` exercise the one- and two-dimensional paths
+Four scripts in `validation/` exercise the one- and two-dimensional paths
 on real force constants (from `lowdim_data/` in the repository, one
 directory per system with a README on its origin). Each writes a PDF;
 `validation/lowdim_phonopy.py` samples phonopy's dynamical matrix on a

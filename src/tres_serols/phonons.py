@@ -4,10 +4,10 @@ Phonon spectra with the joint treatment of touching bands (the C++ driver,
 
 - where two adjacent bands touch on an extended set (a line or surface of
   degeneracy): the pair goes through its effective 2x2 block in those cubes
-  (:mod:`tres_serols._degeneracy`, docs/change_of_basis.md);
+  (:mod:`tres_serols._degeneracy`, the article, on touching pairs);
 - optionally, around Gamma: the three acoustic bands go through their
   effective 3x3 block (:mod:`tres_serols._acoustic`,
-  docs/acoustic_gamma_block.md).
+  the article, on the acoustic bands at Gamma).
 
 Two paths, each costing only what it returns:
 
@@ -397,7 +397,7 @@ _OPTIONS_DOC = r"""
         When given, the three acoustic bands (0, 1, 2) are integrated
         jointly through their effective 3×3 block around :math:`\Gamma`,
         instead of whatever the plan assigns them there
-        (docs/acoustic_gamma_block.md): a polynomial model fitted to the
+        (the article, on the acoustic bands at Gamma): a polynomial model fitted to the
         grid data at the nodes within 2 steps of :math:`\Gamma`, integrated
         radially over the 64 cubes of that box, plus, for a radius
         :math:`\ge 2`, tricubic patches of the block in the cubes up to that

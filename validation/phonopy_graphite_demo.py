@@ -8,13 +8,12 @@ for silicon, on a Gamma-centred 160 x 160 x 12 grid:
    -> tres_serols_phonopy_graphite_demo.png / .pdf
 2. At low frequency (as phonopy_silicon_low_frequency_demo.py): omega from
    0.01 to 1.75 rad/ps against the self-checking contour-integral reference
-   from the exact dynamical matrix (docs/low_frequency_reference.md).
+   from the exact dynamical matrix (the article's supplement, on the low-frequency reference).
    -> tres_serols_phonopy_graphite_low_frequency_demo.png / .pdf
 
 Why so dense a grid: the acoustic treatment at Gamma reads the nodes within
 two steps of Gamma, and no acoustic band may meet another band there
-(docs/acoustic_gamma_block.md, rule 4; the calculation is rejected
-otherwise). In graphite the interlayer shear mode, at W ~ 73 (rad/ps)^2 at
+(the calculation is rejected otherwise). In graphite the interlayer shear mode, at W ~ 73 (rad/ps)^2 at
 Gamma, crosses the stiff in-plane acoustic branches at |q| ~ 0.0065
 1/Angstrom, so two in-plane steps must stay below that: 160 per axis (144
 fails the check). Along c, 12 steps pass (8 do not).
@@ -62,7 +61,7 @@ _DATA_DIR = os.path.join(os.path.dirname(__file__), "graphite_data")
 _OUTPUT_STEM = "tres_serols_phonopy_graphite"
 
 # The acoustic bands must not meet another band within the nodes the Gamma
-# treatment reads (2 steps from Gamma; docs/acoustic_gamma_block.md). In
+# treatment reads (2 steps from Gamma; the article, on the acoustic bands at Gamma). In
 # graphite the interlayer shear mode (W ~ 73 at Gamma) crosses the in-plane
 # acoustic branches at |q| ~ 0.0065 1/Angstrom, and along c the acoustic and
 # shear branches nearly meet at c*/4: 160 steps in-plane and 12 along c pass

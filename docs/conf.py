@@ -44,7 +44,22 @@ extensions = [
     "sphinx.ext.intersphinx",
     "sphinx_copybutton",
     "breathe",
+    "sphinx_gallery.gen_gallery",
 ]
+
+# The gallery: the scripts examples/plot_*.py, run at build time (their
+# figures and output go into the pages); the subdirectories hold data and
+# the Fortran example, not gallery scripts.
+sphinx_gallery_conf = {
+    "examples_dirs": os.path.join("..", "examples"),
+    "gallery_dirs": "auto_examples",
+    "filename_pattern": r"/plot_",
+    "ignore_pattern": r"__init__\.py",
+    "within_subsection_order": "FileNameSortKey",
+    "download_all_examples": False,
+    "remove_config_comments": True,
+    "matplotlib_animations": False,
+}
 source_suffix = {".md": "markdown", ".rst": "restructuredtext"}
 exclude_patterns = ["_build", "Doxyfile"]
 templates_path = []

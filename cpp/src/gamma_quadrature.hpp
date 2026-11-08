@@ -1,6 +1,6 @@
 // The three acoustic bands in the cubes that touch Gamma, integrated jointly
 // through a polynomial model of their 3x3 block, in radial (pyramid)
-// coordinates with the apex at Gamma. See docs/acoustic_gamma_block.md.
+// coordinates with the apex at Gamma. See the article (the acoustic bands at Gamma).
 //
 // Model: the Hermitian block H(x) as nine real components (order as in
 // block3_quadrature.hpp), each a polynomial in the grid-index offsets

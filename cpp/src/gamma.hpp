@@ -1,4 +1,4 @@
-// The acoustic bands at Gamma (docs/acoustic_gamma_block.md): locating the
+// The acoustic bands at Gamma (derived in the article): locating the
 // Gamma node, the ground rules' checks, the region of cubes, and the
 // polynomial model of the acoustic 3x3 block fitted to the nodes within
 // BOX steps of Gamma (the C1 stencil of the cubes that touch it), integrated

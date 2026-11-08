@@ -10,12 +10,12 @@ the eigenvectors and the velocity matrices at the nodes, through
 
 - integrates bands that touch along lines (the two TA bands along Gamma-X
   and Gamma-L, ...) jointly through their effective 2x2 blocks
-  (docs/change_of_basis.md), with exact block gradients from the velocity
+  (the article, on touching pairs), with exact block gradients from the velocity
   matrices;
 - integrates the three acoustic bands jointly through their effective 3x3
   block in the cubes within ``GAMMA_RADIUS`` cubes of Gamma, where all three
   meet at W = 0 and neither the bands nor the TA pair's block are smooth
-  (docs/acoustic_gamma_block.md);
+  (the article, on the acoustic bands at Gamma);
 - integrates every other (band, cube) per band.
 
 Plots (tres_serols_phonopy_silicon_demo.png / .pdf): the DOS as a function

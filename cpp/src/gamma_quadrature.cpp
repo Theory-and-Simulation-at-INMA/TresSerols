@@ -808,7 +808,7 @@ std::vector<line::TurningCurves> pyramid_turning(
 // curve) separates rays with two more roots from rays without them, and
 // the face integrand diverges as the inverse square root of the distance
 // to it. Like the cut curves, the fold curves split the face quadrature
-// (FoldTable below; docs/acoustic_gamma_block.md, section 9). Sheets
+// (FoldTable below; the article). Sheets
 // monotonic along every ray (the usual case near Gamma) have none.
 
 // The model along the rays of one pyramid: H(rho d(s, t)), d = (sigma_a,

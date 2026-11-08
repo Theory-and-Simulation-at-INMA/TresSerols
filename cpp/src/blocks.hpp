@@ -1,8 +1,8 @@
 // Effective blocks of a group of M bands (M = 2: a touching pair; M = 3: the
 // acoustic bands), from grid data only: the frame of the group's subspace
 // closest to a reference, the block H = F^H D F in it, its gradients, and
-// tricubic patches of the block's real components per cube. See
-// docs/change_of_basis.md and docs/acoustic_gamma_block.md.
+// tricubic patches of the block's real components per cube (the
+// article derives both, for touching pairs and the acoustic bands).
 //
 // A block is a contiguous range of bands b0 .. b0 + M - 1 (pairs are always
 // adjacent bands, the acoustic block is 0 .. 2), read in place from the

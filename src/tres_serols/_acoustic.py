@@ -32,8 +32,8 @@ integrates the three bands' total through the characteristic polynomial
     g = \int \delta(P) \, \lvert\partial_W P\rvert \, d^3k.
 
 It is applied only to the three lowest bands, and only in the cubes within
-a few grid spacings of :math:`\Gamma` (:func:`gamma_region`); see
-docs/acoustic_gamma_block.md for the derivation, and
+a few grid spacings of :math:`\Gamma` (:func:`gamma_region`); the
+article derives it; see
 :func:`tres_serols.phonon_dos` and :func:`tres_serols.phonon_greens`
 (argument ``gamma_acoustic_radius``) for how it combines with the other
 treatments. The functions here are the C++ driver's building blocks,

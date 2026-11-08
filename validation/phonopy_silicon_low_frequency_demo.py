@@ -5,7 +5,7 @@ TresSerols on a Gamma-centred 12^3 grid (the same settings as
 phonopy_silicon_demo.py) against a reference accurate to better than 1e-6
 relative.
 
-The reference (docs/low_frequency_reference.md) integrates the trace of the
+The reference (the article's supplement, on the low-frequency reference) integrates the trace of the
 resolvent of phonopy's exact dynamical matrix,
     G(W) = int Tr (W + i0 - D(u))^-1 d^3u,
 split with a smooth partition of unity into
@@ -270,7 +270,7 @@ def angular_rule(st: ReferenceSettings):
 
 class LowFrequencyReference:
     """G(W) = G_in(W) + G_out(W) for 0 < W <= W_max, see
-    docs/low_frequency_reference.md."""
+    the article's supplement, on the low-frequency reference."""
 
     def __init__(self, ph, W_max, settings=ReferenceSettings()):
         self.ph = ph

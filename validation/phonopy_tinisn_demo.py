@@ -9,12 +9,12 @@ on a Gamma-centred 12^3 grid:
    -> tres_serols_phonopy_tinisn_demo.png / .pdf
 2. At low frequency (as phonopy_silicon_low_frequency_demo.py): omega from
    0.01 to 5 rad/ps against the self-checking contour-integral reference
-   from the exact dynamical matrix (docs/low_frequency_reference.md).
+   from the exact dynamical matrix (the article's supplement, on the low-frequency reference).
    -> tres_serols_phonopy_tinisn_low_frequency_demo.png / .pdf
 
 TiNiSn is polar (it has Born effective charges), and the acoustic treatment
 at Gamma does not cover the non-analytic (LO-TO) term of polar crystals
-(docs/acoustic_gamma_block.md). The dynamical matrix is therefore built
+(the article, on the acoustic bands at Gamma). The dynamical matrix is therefore built
 without it (is_nac=False): TresSerols and both references use the same
 analytic dynamical matrix, which is what this validation needs, but the
 optical branches lack the physical LO-TO splitting at Gamma.

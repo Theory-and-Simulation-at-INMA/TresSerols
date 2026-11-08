@@ -6,7 +6,7 @@
 /// kink that a per-band tricubic patch cannot represent, so there the pair
 /// goes through its effective 2×2 block; at isolated point contacts the
 /// damage is confined to a few cubes and the per-band path is kept. See
-/// docs/change_of_basis.md.
+/// the article, on touching pairs.
 ///
 /// Detection: for each adjacent pair \f$(n, n+1)\f$ with gap
 /// \f$g = W_{n+1} - W_n\f$, \f$g/\lvert\nabla g\rvert\f$ (in grid cells)

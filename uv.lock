@@ -1713,6 +1713,19 @@ wheels = [
 ]
 
 [[package]]
+name = "sphinx-gallery"
+version = "0.19.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pillow" },
+    { name = "sphinx" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/cd/e5/9ccd6ecd492043123adb465cba504217b9f0a82e2cb5b1d7249c648497c6/sphinx_gallery-0.19.0.tar.gz", hash = "sha256:8400cb5240ad642e28a612fdba0667f725d0505a9be0222d0243de60e8af2eb3", size = 471479, upload-time = "2025-02-13T03:24:50.081Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/77/c7/52b48aec16b26c52aba854d03a3a31e0681150301dac1bea2243645a69e7/sphinx_gallery-0.19.0-py3-none-any.whl", hash = "sha256:4c28751973f81769d5bbbf5e4ebaa0dc49dff8c48eb7f11131eb5f6e4aa25f0e", size = 455923, upload-time = "2025-02-13T03:24:47.697Z" },
+]
+
+[[package]]
 name = "sphinxcontrib-applehelp"
 version = "2.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1803,9 +1816,12 @@ dev = [
 docs = [
     { name = "breathe" },
     { name = "furo" },
+    { name = "matplotlib" },
     { name = "myst-parser" },
+    { name = "phonopy" },
     { name = "sphinx" },
     { name = "sphinx-copybutton" },
+    { name = "sphinx-gallery" },
 ]
 
 [package.metadata]
@@ -1824,9 +1840,12 @@ dev = [
 docs = [
     { name = "breathe", specifier = "==5.0.0" },
     { name = "furo", specifier = "==2025.12.19" },
+    { name = "matplotlib", specifier = "==3.11.2" },
     { name = "myst-parser", specifier = "==5.1.0" },
+    { name = "phonopy", specifier = "==4.5.0" },
     { name = "sphinx", specifier = "==8.2.3" },
     { name = "sphinx-copybutton", specifier = "==0.5.2" },
+    { name = "sphinx-gallery", specifier = "==0.19.0" },
 ]
 
 [[package]]

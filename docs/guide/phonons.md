@@ -224,14 +224,14 @@ Layers and wires work the same way (see {doc}`low_dimensional`).
 
 The tensor is more sensitive than $g$ to which cubes go through the pair
 treatment, since it weights the steep parts of the bands, and the anisotropy
-of a cubic crystal shows that treatment's error directly. Two parameters
-decide it:
+of a cubic crystal shows that treatment's error directly. Two of the
+{py:class}`~tres_serols.BlockOptions` decide it (passed as `blocks=`):
 
 - `alpha` sets which cubes are paired. A node is flagged when
   $g/\lvert\nabla g\rvert$, the estimated distance to a contact of the two
   bands ($g$ their gap), is below `alpha` grid cells. A cube is paired
-  when one of its corners is flagged as part of an extended contact (see
-  {doc}`../change_of_basis`, §9). The default, 1, pairs every cube that a
+  when one of its corners is flagged as part of an extended contact (the
+  article describes the detection). The default, 1, pairs every cube that a
   conical contact passes through. It also pairs some neighbouring cubes
   that hold no contact; per-band patches would integrate those just as
   well. Where contacts are dense (CsCl's bands 3 and 4 at $N = 16$), only
@@ -248,7 +248,7 @@ Typical errors in CsCl (σ = 0.05 smearing, against a brute-force sum), with
 the default plan at depth 1 → 3: in the trace, 1.4 → 0.6 % at $N = 16$ and
 0.9 → 0.5 % at $N = 24$; in the anisotropy, $1.4 \to 0.5 \cdot 10^{-3}$
 and $0.8 \to 0.2 \cdot 10^{-3}$. To check a material, compare against
-`pair_max_depth=3`, and against `allowed_pairs=()`, which integrates every
+`blocks=BlockOptions(pair_max_depth=3)`, and against `allowed_pairs=()`, which integrates every
 band on its own. The defaults are the best compromise for $g$ and
 $\operatorname{Re} G$ in silicon. Pairing only the cubes that actually
 contain a contact makes CsCl's tensor 2–3× more accurate, but silicon's $g$
@@ -331,7 +331,7 @@ $H_\text{eff} = \tfrac{S}{2}\,\one + \tfrac12\,\mathbf v\cdot\boldsymbol\sigma$:
 $S$ and the three components of $\mathbf v$ are interpolated instead of the
 two bands, and $N$, $g$ and $G$ of the pair follow from
 $\det(W - H_\text{eff})$. Everything else goes through the per-band path.
-See {doc}`../change_of_basis` for the derivation and the detection rules.
+See the article (touching pairs) for the derivation and the detection rules.
 
 (phonons-acoustic-gamma)=
 
@@ -353,12 +353,24 @@ Linear and quadratic branches are both handled without being declared. The
 acoustic bands are set to exactly 0 at $\Gamma$, and the calculation stops
 with {py:class}`~tres_serols.GammaIsolationError` if an acoustic band meets
 another one within the nodes read: the grid must then be refined. See
-{doc}`../acoustic_gamma_block`.
+the article (the acoustic bands at Gamma).
 
-## Example: silicon from phonopy
+## From phonopy
 
-`validation/phonopy_silicon_demo.py` builds all of the above from phonopy's
-force constants for Si on a $\Gamma$-centred 12³ grid, and compares the
-results with phonopy's tetrahedron method on the same grid and on a 64³
-reference. {doc}`../benchmark_silicon` gives the timings of both paths
-against phonopy's tetrahedron DOS on a 32³ mesh.
+{py:func}`~tres_serols.phonopy_grid` builds the whole input from a phonopy
+calculation ($W$, its gradients, and the eigenvectors and velocity
+matrices in the periodic gauge):
+
+```python
+import phonopy
+from tres_serols import phonon_dos, phonopy_grid
+
+ph = phonopy.load("phonopy_params.yaml")
+grid = phonopy_grid(ph, 12)  # a Gamma-centred 12 x 12 x 12 grid
+dos = phonon_dos(grid, omega, gamma_acoustic_radius=2)
+```
+
+The {doc}`../auto_examples/index` work through silicon's DOS, Green's
+function, projected DOS, transport distribution, a mass defect and
+three-phonon phase space this way. `validation/phonopy_silicon_demo.py`
+compares the results with phonopy's tetrahedron method.

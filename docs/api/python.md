@@ -1,9 +1,9 @@
 # Python API
 
-Everything most calculations need is exported by the package itself:
-the grids, the two paths of the per-band engine and of the phonon driver,
-and the exceptions. The submodules below expose the drivers' building
-blocks, for diagnostics and for custom workflows.
+Everything is exported by the package itself (``import tres_serols``):
+the grids, the two paths of the per-band engine and of the phonon functions,
+their projected and transport variants, three-phonon weights, the helpers
+for phonopy and for subperiodic systems, and the exceptions.
 
 ```{eval-rst}
 .. currentmodule:: tres_serols
@@ -17,6 +17,8 @@ blocks, for diagnostics and for custom workflows.
 
 .. autoclass:: PhononGrid
    :members:
+
+.. autofunction:: phonopy_grid
 ```
 
 ## Any band structure
@@ -89,6 +91,25 @@ blocks, for diagnostics and for custom workflows.
 
 .. autoclass:: ChannelResolved
    :members:
+
+.. autoclass:: BlockOptions
+   :members:
+```
+
+## Touching bands and the gauge of the eigenvectors
+
+```{eval-rst}
+.. autofunction:: diagnose_degeneracies
+
+.. autoclass:: DegeneracyReport
+   :members:
+
+.. autoclass:: ChannelPlan
+   :members:
+
+.. autofunction:: remove_position_phases
+
+.. autofunction:: velocity_matrices_to_periodic_gauge
 ```
 
 ## Three-phonon processes
@@ -130,32 +151,8 @@ blocks, for diagnostics and for custom workflows.
    :members:
 ```
 
-## Validation
+## Checks
 
 ```{eval-rst}
-.. automodule:: tres_serols._validation
-   :members:
-```
-
-## Building blocks
-
-### Degeneracy detection and the per-cube plan
-
-```{eval-rst}
-.. automodule:: tres_serols._degeneracy
-   :members:
-```
-
-### Touching band pairs
-
-```{eval-rst}
-.. automodule:: tres_serols._pairs
-   :members:
-```
-
-### The acoustic bands at Γ
-
-```{eval-rst}
-.. automodule:: tres_serols._acoustic
-   :members:
+.. autofunction:: tres_serols.hilbert_transform_re
 ```

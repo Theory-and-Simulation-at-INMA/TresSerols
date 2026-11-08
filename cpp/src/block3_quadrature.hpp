@@ -1,7 +1,7 @@
 // Joint integration of three bands through their effective 3x3 block (used
 // for the three acoustic bands in the cubes around Gamma, where they all
 // meet at W = 0 and neither the individual bands nor the TA pair's 2x2 block
-// are smooth). See docs/acoustic_gamma_block.md for the derivation.
+// are smooth). The article derives it (the acoustic bands at Gamma).
 //
 // Input per cube: tricubic patches of the nine real components of the
 // Hermitian block H (see Block3Patch). Everything follows from the

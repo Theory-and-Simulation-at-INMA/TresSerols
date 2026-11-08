@@ -3,11 +3,11 @@
 /// engine (bands.hpp) everywhere, except
 /// - where two adjacent bands touch on an extended set (a line or surface of
 ///   degeneracy): the pair goes through its effective 2×2 block in those
-///   cubes (degeneracy.hpp, docs/change_of_basis.md);
+///   cubes (degeneracy.hpp, the article, on touching pairs);
 /// - optionally, around \f$\Gamma\f$: the three acoustic bands go through
 ///   their effective 3×3 block, a polynomial model fitted to the nodes
 ///   within two steps of \f$\Gamma\f$ plus tricubic patches of the block
-///   further out (docs/acoustic_gamma_block.md).
+///   further out (the article, on the acoustic bands at Gamma).
 ///
 /// Contacts are found numerically from the bands (degeneracy.hpp).
 ///

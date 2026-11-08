@@ -13,5 +13,8 @@ tres_serols_demo.pdf
 tres_serols_*_convergence_*.png
 tres_serols_*_convergence_*.pdf
 
-# documentation build (Sphinx, Doxygen XML)
+# documentation build (Sphinx, Doxygen XML, the gallery sphinx-gallery
+# generates from examples/)
 docs/_build/
+docs/auto_examples/
+docs/sg_execution_times.rst

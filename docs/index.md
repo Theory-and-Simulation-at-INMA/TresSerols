@@ -54,22 +54,40 @@ print(d.summary())
 ```
 
 Start with {doc}`guide/installation` and the {doc}`guide/quickstart`; the
-{doc}`guide/phonons` page covers the phonon-specific treatments, and
-{doc}`guide/how_it_works` the method.
+{doc}`guide/phonons` page covers the phonon-specific treatments, the
+{doc}`auto_examples/index` work through calculations of each kind, and
+{doc}`guide/accuracy` says how to check a result.
+
+```{toctree}
+:caption: Getting started
+:maxdepth: 2
+:hidden:
+
+guide/installation
+guide/quickstart
+```
 
 ```{toctree}
 :caption: User guide
 :maxdepth: 2
 :hidden:
 
-guide/installation
-guide/quickstart
 guide/phonons
 guide/low_dimensional
+guide/accuracy
 guide/how_it_works
+guide/performance
 guide/parallelization
 guide/c_cpp
 guide/fortran
+```
+
+```{toctree}
+:caption: Examples
+:maxdepth: 1
+:hidden:
+
+auto_examples/index
 ```
 
 ```{toctree}
@@ -82,17 +100,10 @@ api/cpp
 api/c
 ```
 
-```{toctree}
-:caption: Technical notes
-:maxdepth: 1
-:hidden:
+## Citing
 
-change_of_basis
-acoustic_gamma_block
-low_frequency_reference
-benchmark_silicon
-re_g_ripple
-```
+If you use TresSerols in published work, please cite the article that
+describes it (reference to be added on publication).
 
 ## License
 
