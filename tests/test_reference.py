@@ -1,7 +1,7 @@
 """
-Regression against the reference data of tests/reference (generated from
-a fixed revision with tests/reference/generate.py): the results must not
-change beyond rounding as the implementation moves to C++.
+Regression against the reference data of tests/reference (generated with
+tests/reference/generate.py): the results must not change beyond rounding
+unless a change of results is intended.
 """
 
 import importlib.util
@@ -18,11 +18,10 @@ generate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(generate)
 
 # Relative to each quantity's largest magnitude: rounding level. The
-# results are sensitive to rounding-level changes of the patches (g at an
-# energy next to a van Hove point, the dense-sample fallback next to critical
-# points), so whenever a porting step changes how patches are rounded, the
-# data are re-baselined after checking that the step's old inputs give the
-# old results through the new code (see generate.py).
+# results are sensitive to rounding-level changes (g at an energy next to a
+# van Hove point, the dense-sample fallback next to critical points), so a
+# change that only reorders arithmetic can need a re-baseline too, after
+# checking it (see generate.py).
 RTOL = 1e-9
 
 
