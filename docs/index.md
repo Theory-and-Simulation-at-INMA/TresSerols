@@ -55,9 +55,7 @@ print(d.summary())
 
 Start with {doc}`guide/installation` and the {doc}`guide/quickstart`; the
 {doc}`guide/phonons` page covers the phonon-specific treatments, and
-{doc}`guide/how_it_works` the method. The mathematics in full is in the
-book *The Mathematics of TresSerols*, in the repository's `math/`
-directory.
+{doc}`guide/how_it_works` the method.
 
 ```{toctree}
 :caption: User guide

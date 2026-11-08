@@ -542,7 +542,7 @@ The $\sqrt W$ law: $g/(A\sqrt W) - 1 = -1.6 \times 10^{-8}$ at
 $\omega = 0.01$ rad/ps. The $\eta$ route is limited by its own extrapolation
 ($\operatorname{Im} G$), not by the reference.
 
-TresSerols (`math/scripts/validation/lowfreq.py`, 31 values of $\omega$
+TresSerols (31 values of $\omega$
 from 0.01 to 5 rad/ps, Γ-centred grids, pairs with exact gradients, the
 acoustic model over the 64 cubes around Γ, `gamma_acoustic_radius=2`):
 the relative deviations from this reference at $\omega = 0.01$ rad/ps are
@@ -578,4 +578,3 @@ reference self-checks, run
 ```sh
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python examples/phonopy_silicon_low_frequency_demo.py --grid 24 --omega-points 31
 ```
-The math book (`math/`, chapter 21) discusses these results.

@@ -1,10 +1,6 @@
 # How it works
 
-This page summarizes the method. The full mathematics, derived from the
-ground up with every numerical tool explained and every claim measured, is
-in the book *The Mathematics of TresSerols*, in the repository's `math/`
-directory (LuaLaTeX; `math/README.md` explains how to build it and how to
-regenerate its figures from the library).
+This page summarizes the method; the design notes give the details.
 
 ## The per-band engine
 

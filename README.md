@@ -46,8 +46,7 @@ The work is done by **libtres_serols**, a C++17 library with a C
 interface, usable directly from C and C++, and a Fortran 2018 interface on
 top of the C one (`-DTRES_SEROLS_BUILD_FORTRAN=ON`, see
 [docs/guide/fortran.md](docs/guide/fortran.md)); the Python package is a
-thin layer over it. The mathematics is explained from the ground up in a
-book, *The Mathematics of TresSerols*, in [math/](math/README.md).
+thin layer over it.
 
 ## Why W = ω², not ω
 
@@ -161,8 +160,7 @@ per unit volume.
 
 ## How it works
 
-A summary; the full mathematics is in the book in `math/` (*The
-Mathematics of TresSerols*, LuaLaTeX; see `math/README.md` to build it).
+A summary; the design notes in `docs/` give the details.
 
 1. **Interpolation** (`cpp/src/band_patches.cpp`, `hermite.cpp`): a
    tricubic Hermite patch per band per grid cube, built on the fly inside
@@ -547,8 +545,6 @@ examples/
                                (POSCAR-unitcell, FORCE_SETS)
 lowdim_data/            force constants of graphene, an MoS2 monolayer and a
                         WS2 nanotube, with a README per system on its origin
-math/                   the book The Mathematics of TresSerols (LuaLaTeX), its
-                        figure data and the scripts that produce them
 docs/                   Sphinx documentation: user's guide, design notes, API
 ```
 
@@ -563,8 +559,7 @@ are rendered to SVG):
 uv run --group docs sphinx-build docs docs/_build/html
 ```
 
-Then open `docs/_build/html/index.html`. The book is built separately; see
-[math/README.md](math/README.md).
+Then open `docs/_build/html/index.html`.
 
 ## Testing
 

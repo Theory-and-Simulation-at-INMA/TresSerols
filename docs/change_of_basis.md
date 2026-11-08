@@ -471,8 +471,7 @@ offset $\delta = 0.037$, gradients of $\mathbf v$ by finite differences):
 | 16 | 2.43 | 0.48 |
 
 Whole calculation on a Γ-centred grid with $N = 12$, with the velocity
-matrices, on the Green's-function path (`examples/phonopy_silicon_demo.py`;
-the book's table of plans, `math/scripts/phonons/phonon_parts.py`):
+matrices, on the Green's-function path (`examples/phonopy_silicon_demo.py`):
 relative $L^2$ errors for $W > 30\ (\mathrm{rad/ps})^2$ against the
 Hilbert transform of phonopy's tetrahedron DOS on a $64^3$ mesh.
 

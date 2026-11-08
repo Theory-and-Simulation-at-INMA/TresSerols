@@ -1013,8 +1013,8 @@ turning points of §9 changes the relative $\operatorname{Im}G$ error from
 +0.000234 %, without changing the spatial grid or fitted polynomial. The
 residual is not attributed solely to the interface: the surrounding
 interpolation and its quadrature also contribute. The model remains active
-inside the full box. Reproducible data: `math/scripts/validation/lowfreq.py`;
-reference details and example command: `low_frequency_reference.md`.
+inside the full box. Reference details and example command:
+`low_frequency_reference.md`.
 
 **Graphite** (`examples/phonopy_graphite_demo.py`). Rule 4 needs a
 160 × 160 × 12 grid (§10), and then allows only the model's box there
