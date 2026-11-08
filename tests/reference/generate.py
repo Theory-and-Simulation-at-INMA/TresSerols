@@ -238,6 +238,10 @@ History of the stored tests/reference/<case>.npz:
   batch); Si at 8113.35 by 1.6e-5 (g) and 5.2e-6 (Re G), an energy
   sensitive to rounding either way (Re G jumps by 3e-5 at +-1e-9 relative
   before, 7e-6 after, and its value now depends on the batch by 6e-6).
+- cscl and tetragonal re-baselined when the pair, 3x3 and Gamma paths
+  moved to the shared line kernel (rational_line.hpp): Re G by 1.1e-8
+  (CsCl) and 1.8e-6 (tetragonal, one energy) of the maxima, g by 9e-10;
+  the other cases moved below 1e-9.
 
     python tests/reference/generate.py [repository root] [case ...]
 
