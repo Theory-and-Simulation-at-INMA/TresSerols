@@ -45,13 +45,13 @@ def test_poly_roots_matches_numpy():
     for _ in range(300):
         deg = int(rng.integers(1, 7))
         a = rng.normal(size=deg + 1) * 10.0 ** rng.uniform(-2, 2, size=deg + 1)
-        r = np.array(_core.poly_roots(a))
+        r = np.array(_core._testing.poly_roots(a))
         for x in np.roots(a[::-1]):
             assert np.min(np.abs(r - x)) < 1e-8 * (1 + abs(x))
 
 
 def test_poly_roots_trims_negligible_leading_coefficients():
-    r = sorted(np.real(_core.poly_roots([2.0, -3.0, 1.0, 1e-20])))
+    r = sorted(np.real(_core._testing.poly_roots([2.0, -3.0, 1.0, 1e-20])))
     assert np.allclose(r, [1.0, 2.0])
 
 

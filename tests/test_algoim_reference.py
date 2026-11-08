@@ -29,7 +29,7 @@ def _errors(rows):
     for c, e, n40, g40 in zip(
         d["coeffs"][rows], d["energies"][rows], d["N40"][rows], d["g40"][rows]
     ):
-        N, _, g = _core.integrate_patches(c[None], e, 6)
+        N, _, g = _core._testing.integrate_patches(c[None], e, 6)
         eN.append(np.abs(np.asarray(N) - n40).max())
         eg.append((np.abs(np.asarray(g) - g40) / g40.max()).max())
     return max(eN), max(eg)

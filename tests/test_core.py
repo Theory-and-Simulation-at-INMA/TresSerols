@@ -27,7 +27,7 @@ def test_cardano_roots_residual():
     a1 = rng.uniform(-3, 3, n)
     a0 = rng.uniform(-3, 3, n)
     for i in range(n):
-        z1, z2, z3 = _core.cardano_roots(a3[i], a2[i], a1[i], a0[i])
+        z1, z2, z3 = _core._testing.cardano_roots(a3[i], a2[i], a1[i], a0[i])
         for z in (z1, z2, z3):
             residual = a3[i] * z**3 + a2[i] * z**2 + a1[i] * z + a0[i]
             assert abs(residual) < 1e-6
@@ -45,7 +45,9 @@ def test_find_safe_axis_certification_is_sound():
     n_certified = 0
     for trial in range(30):
         c = rng.uniform(-2, 2, (4, 4, 4))
-        axis = _core.find_safe_axis(c, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
+        axis = _core._testing.find_safe_axis(
+            c, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]
+        )
         if axis is None:
             continue
         n_certified += 1
@@ -78,7 +80,7 @@ def test_leaf_decomposition_normal_cube_single_leaf():
     c = np.zeros((4, 4, 4))
     c[0, 0, 0] = 1.0
     c[0, 0, 1] = 5.0  # dominant linear term in zeta -> safe axis = 2
-    leaves = _core.build_leaf_decomposition(c, 2)
+    leaves = _core._testing.build_leaf_decomposition(c, 2)
     assert len(leaves) == 1
     lo, hi, axis, transverse_axis = leaves[0]
     assert axis == 2
@@ -107,7 +109,7 @@ def test_transverse_scheme_matches_dense_reference_near_band_edge():
     c = band_patches(BandGrid(W, grad_W), [(0, 7, 7, 7)])[0]
 
     W_query = np.linspace(-0.001, 0.03, 400)
-    n, _, g = _core.integrate_patches(c[None], W_query, 6)
+    n, _, g = _core._testing.integrate_patches(c[None], W_query, 6)
 
     # Dense direct-sampling reference for the same single cube.
     n_sample = 120

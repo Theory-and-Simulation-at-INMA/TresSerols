@@ -100,7 +100,7 @@ def test_diagonal_block_matches_the_per_band_path():
     N = c.shape[1]
     Wq = np.linspace(0.3, 5.5, 9)
     r = integrate_block3_patches(_components(D), Wq, N, max_depth=3)
-    ref_N, ref_re_g, ref_dos = _core.integrate_patches(
+    ref_N, ref_re_g, ref_dos = _core._testing.integrate_patches(
         c.reshape(-1, 4, 4, 4), Wq, 3
     )
     h3 = 1.0 / N**3
@@ -399,7 +399,7 @@ def test_radial_quadrature_on_linear_and_quadratic_branches():
         }
     )
     W = np.array([1e-8, 1e-4, 1e-2, 0.3, 1.2])
-    N, _, g, _ = _core.scan_gamma_cubes(c, _OCTANTS, W, 24, 0)
+    N, _, g, _ = _core._testing.scan_gamma_cubes(c, _OCTANTS, W, 24, 0)
     N_exact = (
         4 * np.pi / 3 * (W**1.5 * (mu1**-1.5 + mu2**-1.5) + (W / q) ** 0.75)
     )
@@ -425,7 +425,7 @@ def test_radial_quadrature_re_g_without_poles():
         }
     )
     for W in (-1e-3, -0.5):
-        _, ReG, _, _ = _core.scan_gamma_cubes(
+        _, ReG, _, _ = _core._testing.scan_gamma_cubes(
             c, _OCTANTS, np.array([W]), 24, 0
         )
         f = lambda z, y, x: (
@@ -450,7 +450,7 @@ def test_radial_quadrature_re_g_at_zero():
     c = _gamma_model_coeffs(
         {b: {m: mu[b] * v for m, v in _R2.items()} for b in range(3)}
     )
-    _, ReG, _, _ = _core.scan_gamma_cubes(
+    _, ReG, _, _ = _core._testing.scan_gamma_cubes(
         c, _OCTANTS, np.array([0.0, -1e-16]), 24, 0
     )
     assert np.isfinite(ReG[0]) and abs(ReG[0] / ReG[1] - 1) < 1e-6
@@ -461,7 +461,9 @@ def test_radial_quadrature_re_g_at_zero():
             2: {m: mu[2] * v for m, v in _R4.items()},
         }
     )
-    _, ReG, _, _ = _core.scan_gamma_cubes(c, _OCTANTS, np.array([0.0]), 24, 0)
+    _, ReG, _, _ = _core._testing.scan_gamma_cubes(
+        c, _OCTANTS, np.array([0.0]), 24, 0
+    )
     assert ReG[0] == -np.inf
 
 
@@ -562,7 +564,9 @@ def test_closed_face_contours_in_projected_gamma_moments(rotated):
         c, _OCTANTS, W, [(0.0, 0.0, 0.0)], degree=0, num_threads=1
     )
     assert np.allclose(delta[0, 0], exact, rtol=3e-6, atol=1e-8)
-    _, reg, dos, _ = _core.scan_gamma_cubes(c, _OCTANTS, W, num_threads=1)
+    _, reg, dos, _ = _core._testing.scan_gamma_cubes(
+        c, _OCTANTS, W, num_threads=1
+    )
     assert np.allclose(np.trace(delta[0, 0]), dos, rtol=1e-10)
     # The just-born contour puts radial poles nearly on panel endpoints;
     # the two numerator evaluations lose a few digits there.
@@ -654,9 +658,13 @@ def test_radial_folds_g_is_the_derivative_of_n():
     )
     W = np.array([0.1, 0.3, 0.36, 0.39])
     h = 1e-5
-    N_plus = _core.scan_gamma_cubes(c, _OCTANTS, W + h, num_threads=1)[0]
-    N_minus = _core.scan_gamma_cubes(c, _OCTANTS, W - h, num_threads=1)[0]
-    g = _core.scan_gamma_cubes(c, _OCTANTS, W, num_threads=1)[2]
+    N_plus = _core._testing.scan_gamma_cubes(
+        c, _OCTANTS, W + h, num_threads=1
+    )[0]
+    N_minus = _core._testing.scan_gamma_cubes(
+        c, _OCTANTS, W - h, num_threads=1
+    )[0]
+    g = _core._testing.scan_gamma_cubes(c, _OCTANTS, W, num_threads=1)[2]
     dN = (N_plus - N_minus) / (2 * h)
     assert np.all(g > 0)
     assert np.max(np.abs(g - dN)) < 1e-4 * np.max(g)

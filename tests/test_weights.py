@@ -317,7 +317,7 @@ def transverse(b, theta):
 def test_phase_weights_at_R0_are_the_plain_weights(grid):
     energies = np.linspace(grid.values.min(), grid.values.max(), 15)
     delta, pv = _core.band_node_weights(grid.values, grid.gradients, energies)
-    pd, pp = _core.band_node_phase_weights(
+    pd, pp = _core._testing.band_node_phase_weights(
         grid.values, grid.gradients, energies, [(0, 0, 0)]
     )
     assert np.abs(pd[0] - delta).max() < 1e-14 * np.abs(delta).max()
@@ -335,7 +335,7 @@ def test_phase_corner_weights_exact_for_a_band_along_one_axis():
     Rs = [(1, 0, 0), (-2, 1, 0), (0, -1, 1), (3, 2, -1)]
     mask = np.zeros(grid.values.shape, np.uint8)
     mask[cube] = 1
-    delta, pv = _core.band_node_phase_weights(
+    delta, pv = _core._testing.band_node_phase_weights(
         grid.values, grid.gradients, energies, Rs, mask, max_depth=0
     )
     h3 = 1.0 / np.prod(shape)
@@ -375,7 +375,7 @@ def test_phase_weights_over_the_grid_for_a_band_along_one_axis():
     mask[0, cubes_u] = 1
     energies = np.array([-0.6, 0.1, 0.55])
     Rs = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (1, 0, 1)]
-    delta, pv = _core.band_node_phase_weights(
+    delta, pv = _core._testing.band_node_phase_weights(
         grid.values, grid.gradients, energies, Rs, mask, max_depth=0
     )
     q = np.stack(
@@ -421,7 +421,7 @@ def test_phase_weights_one_cube_against_brute_force(grid):
     mask[CUBE] = 1
     R = (1, -1, 2)
     theta = 2 * np.pi * np.array(R) / np.array(shape)
-    delta, pv = _core.band_node_phase_weights(
+    delta, pv = _core._testing.band_node_phase_weights(
         grid.values, grid.gradients, energies, [R], mask
     )
     rng = np.random.default_rng(5)
@@ -524,7 +524,9 @@ def test_pair_corner_weights_trace_is_the_pairs_g_and_re_g():
     S[0, 0, 0] += 3.0
     V = rng.normal(size=(3, 4, 4, 4)) * 0.3
     energies = np.linspace(0.5, 2.5, 25)
-    delta, pv = _core.pair_corner_weights(S, V, energies, [(0.0, 0.0, 0.0)])
+    delta, pv = _core._testing.pair_corner_weights(
+        S, V, energies, [(0.0, 0.0, 0.0)]
+    )
     _, re_g, dos, _ = _core.scan_pair_cubes(
         S[None, None, None], V[None, None, None], energies, 1, 1
     )
@@ -549,7 +551,9 @@ def test_pair_corner_weights_exact_along_one_axis():
         (-1.1, 0.5, 0.0),
         (0.3, -0.8, 1.2),
     ]
-    delta, pv = _core.pair_corner_weights(S, V, energies, thetas, max_depth=0)
+    delta, pv = _core._testing.pair_corner_weights(
+        S, V, energies, thetas, max_depth=0
+    )
     for r, th in enumerate(thetas):
         th = np.array(th)
         for e_idx, E in enumerate(energies):
@@ -663,7 +667,9 @@ def test_block3_corner_weights_trace_is_the_blocks_g_and_re_g():
     H[1, 0, 0, 0] += 2.0
     H[2, 0, 0, 0] += 3.0
     energies = np.linspace(0.5, 3.5, 21)
-    delta, pv = _core.block3_corner_weights(H, energies, [(0.0, 0.0, 0.0)])
+    delta, pv = _core._testing.block3_corner_weights(
+        H, energies, [(0.0, 0.0, 0.0)]
+    )
     _, re_g, dos, _ = _core.scan_block3_cubes(H[None], energies, 2, 1)
     trace = [0, 4, 8]
     got_d = delta[0][:, trace].sum(axis=(0, 1))
@@ -680,7 +686,9 @@ def test_block3_corner_weights_exact_along_one_axis():
     H = one_axis_block3()
     energies = np.array([1.6, 2.6, 3.9, 0.2, 7.0])  # crossings, and outside
     thetas = [(0.0, 0.0, 0.0), (0.9, 0.0, 0.0), (-0.6, 0.4, -1.0)]
-    delta, pv = _core.block3_corner_weights(H, energies, thetas, max_depth=0)
+    delta, pv = _core._testing.block3_corner_weights(
+        H, energies, thetas, max_depth=0
+    )
     for r, th in enumerate(thetas):
         th = np.array(th)
         for e_idx, E in enumerate(energies):
@@ -760,7 +768,7 @@ def test_gamma_moments_trace_is_g_and_re_g():
     c, _ = gamma_psd_model()
     W = np.array([-0.5, 0.0, 0.3, 2.0, 9.0])
     delta, pv = _core.scan_gamma_moments(c, _OCTANTS, W, [(0.0, 0.0, 0.0)])
-    _, re_g, dos, _ = _core.scan_gamma_cubes(c, _OCTANTS, W)
+    _, re_g, dos, _ = _core._testing.scan_gamma_cubes(c, _OCTANTS, W)
     d = np.einsum("iiw->w", delta[0, 0])
     p = np.einsum("iiw->w", pv[0, 0])
     assert np.allclose(d.real, dos, rtol=1e-9, atol=1e-12)
@@ -775,7 +783,7 @@ def test_gamma_moments_trace_is_g_and_re_g():
 def test_gamma_moments_below_the_spectrum_against_cubature(far_rule):
     c, H = gamma_psd_model()
     theta = [(0.0, 0.0, 0.0), (0.7, -0.4, 1.1), (-2.0, 1.3, 0.2)]
-    mons = _core.gamma_moment_monomials(2)
+    mons = _core._testing.gamma_moment_monomials(2)
     W = -0.8
     delta, pv = _core.scan_gamma_moments(
         c, _OCTANTS, np.array([W]), theta, degree=2, far_rule=far_rule
@@ -800,7 +808,7 @@ def test_gamma_moments_delta_on_spheres():
         for m, v in R2.items():
             c[(b,) + m] = mu[b] * v
     theta = [(0.0, 0.0, 0.0), (0.7, -0.4, 1.1), (-2.5, 1.3, 0.2)]
-    mons = _core.gamma_moment_monomials(4)
+    mons = _core._testing.gamma_moment_monomials(4)
     W = np.array([0.4, 1.5])
     delta, pv = _core.scan_gamma_moments(c, _OCTANTS, W, theta, degree=4)
     x, wx = np.polynomial.legendre.leggauss(60)
@@ -885,7 +893,7 @@ def test_gamma_node_weights_reproduce_a_polynomial_projection():
     W = np.array([-0.5, 0.3, 9.0])
     theta = [(0.0, 0.0, 0.0), (0.3, -0.2, 0.45)]
     rng = np.random.default_rng(5)
-    mons = _core.gamma_moment_monomials(4)
+    mons = _core._testing.gamma_moment_monomials(4)
     a = {}
     for e in [(0, 0, 0), (1, 0, 0), (0, 1, 1), (2, 0, 2), (0, 0, 3)]:
         a[e] = rng.normal(size=(3, 3)) + 1j * rng.normal(size=(3, 3))

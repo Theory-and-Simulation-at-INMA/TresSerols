@@ -5,24 +5,18 @@
 //     (tres_serols/bands.hpp) on
 //     NumPy arrays of any layout, read in place.
 //   - phonon_dos / phonon_greens / phonon_pdos / phonon_greens_matrix: the
-//     phonon driver's paths
-//     (tres_serols/phonons.hpp), and the
-//     pieces it is built from (blocks, degeneracy detection, the Gamma
-//     treatment), for tests and diagnostics.
-//   - find_safe_axis / build_leaf_decomposition / cardano_roots: the
-//     lower-level pieces, exposed individually so tests can exercise them
-//     directly rather than only end-to-end.
-//   - scan_pair_cubes / build_pair_leaf_decomposition / poly_roots: the
-//     joint integration of a touching band pair (pair_quadrature.hpp),
-//     called from tres_serols.pairs.
-//   - integrate_patches / band_patches: the per-band quadrature of given
-//     patches, and the patches the engine builds (for tests).
-//   - scan_gamma_cubes: the acoustic bands in the cubes touching Gamma, in
-//     radial coordinates, from a polynomial model of their 3x3 block
-//     (gamma_quadrature.hpp), called from tres_serols.acoustic.
-//   - scan_block3_cubes / build_block3_leaf_decomposition: the joint
-//     integration of three bands through their 3x3 block
-//     (block3_quadrature.hpp), called from tres_serols.acoustic.
+//     phonon driver's paths (tres_serols/phonons.hpp), and the pieces it
+//     is built from (blocks, degeneracy detection, the Gamma treatment).
+//   - scan_pair_cubes: the joint integration of a touching band pair
+//     (pair_quadrature.hpp), called from tres_serols.pairs.
+//   - integrate_gamma_model, scan_block3_cubes: the acoustic bands near
+//     Gamma, from a polynomial model of their 3x3 block and through
+//     tricubic patches of it (gamma_quadrature.hpp,
+//     block3_quadrature.hpp), called from tres_serols.acoustic.
+//   - band_patches: the patches the engine builds.
+//   - _testing: lower-level pieces (the leaf decomposition, root finders,
+//     corner weights, the quadrature of given patches) that the test
+//     suite checks directly.
 #include <fmt/format.h>
 #include <pybind11/complex.h>
 #include <pybind11/numpy.h>
@@ -127,26 +121,6 @@ std::vector<std::complex<double>> py_poly_roots(CArray coeffs)
     return roots;
 }
 
-py::list py_build_pair_leaf_decomposition(CArray S_coeffs,
-                                          CArray V_coeffs,
-                                          int max_depth)
-{
-    auto sb = S_coeffs.request(), vb = V_coeffs.request();
-    if (sb.size != 64 || vb.size != 3 * 64)
-        throw std::runtime_error("S_coeffs must have 64 elements and "
-                                 "V_coeffs 3*64 (shape (3,4,4,4))");
-    const double* v = static_cast<const double*>(vb.ptr);
-    const tres_serols::PairPatch patch{
-        static_cast<const double*>(sb.ptr), {v, v + 64, v + 128}};
-    const auto leaves =
-        tres_serols::build_pair_leaf_decomposition(patch, max_depth);
-    py::list out;
-    for (const auto& leaf : leaves)
-        out.append(py::make_tuple(leaf.lo, leaf.hi, leaf.axis,
-                                  leaf.certified));
-    return out;
-}
-
 using MaskArray = py::array_t<std::uint8_t, py::array::c_style |
                                                 py::array::forcecast>;
 
@@ -208,26 +182,6 @@ py::tuple py_scan_pair_cubes(CArray S_coeffs, CArray V_coeffs,
     st["n_leaf_energies_without_breakpoints"] =
         stats.n_leaf_energies_without_breakpoints;
     return py::make_tuple(N_out, ReG_out, dos_out, st);
-}
-
-py::list py_build_block3_leaf_decomposition(CArray H_coeffs,
-                                            int max_depth)
-{
-    auto hb = H_coeffs.request();
-    if (hb.size != tres_serols::BLOCK3_COMPONENTS * 64)
-        throw std::runtime_error(
-            "H_coeffs must have 9*64 elements (shape (9,4,4,4))");
-    const double* h = static_cast<const double*>(hb.ptr);
-    tres_serols::Block3Patch patch;
-    for (int c = 0; c < tres_serols::BLOCK3_COMPONENTS; ++c)
-        patch.H[c] = h + c * 64;
-    const auto leaves =
-        tres_serols::build_block3_leaf_decomposition(patch, max_depth);
-    py::list out;
-    for (const auto& leaf : leaves)
-        out.append(py::make_tuple(leaf.lo, leaf.hi, leaf.axis,
-                                  leaf.certified));
-    return out;
 }
 
 py::tuple py_scan_block3_cubes(CArray H_coeffs, CArray W_query,
@@ -2123,6 +2077,9 @@ py::dict py_phonon_path_2d(
 
 PYBIND11_MODULE(_core, m)
 {
+    // internals the test suite checks directly; not used by the package
+    py::module_ testing =
+        m.def_submodule("_testing", "Internals for the test suite.");
     m.doc() = "TresSerols C++ integration core";
     // errors from the library arrive as the classes of tres_serols.exceptions
     py::register_exception_translator([](std::exception_ptr p) {
@@ -2147,12 +2104,14 @@ PYBIND11_MODULE(_core, m)
         }
     });
 
-    m.def("find_safe_axis", &py_find_safe_axis, py::arg("coeffs"),
-          py::arg("lo"), py::arg("hi"), py::arg("margin_tol") = 0.0);
-    m.def("build_leaf_decomposition", &py_build_leaf_decomposition,
-          py::arg("coeffs"), py::arg("max_depth") = 2);
-    m.def("cardano_roots", &py_cardano_roots, py::arg("a3"),
-          py::arg("a2"), py::arg("a1"), py::arg("a0"));
+    testing.def("find_safe_axis", &py_find_safe_axis, py::arg("coeffs"),
+                py::arg("lo"), py::arg("hi"),
+                py::arg("margin_tol") = 0.0);
+    testing.def("build_leaf_decomposition",
+                &py_build_leaf_decomposition, py::arg("coeffs"),
+                py::arg("max_depth") = 2);
+    testing.def("cardano_roots", &py_cardano_roots, py::arg("a3"),
+                py::arg("a2"), py::arg("a1"), py::arg("a0"));
     for (const bool greens : {false, true})
         m.def(
             greens ? "band_greens" : "band_dos",
@@ -2226,32 +2185,36 @@ PYBIND11_MODULE(_core, m)
         "Per-node weights of the per-band engine for trilinearly "
         "interpolated quantities: (delta, pv), each (n_bands, Na, Nb, "
         "Nc, n_energies) (pv None without want_re_g).");
-    m.def("band_node_phase_weights", &py_band_node_phase_weights,
-          py::arg("values"), py::arg("gradients"), py::arg("energies"),
-          py::arg("lattice_vectors"), py::arg("mask") = py::none(),
-          py::arg("max_depth") = 6, py::arg("num_threads") = 0,
-          py::arg("want_re_g") = true,
-          "Per-node weights with supercell phases e^{2 pi i q.R}: "
-          "(delta, "
-          "pv), each (n_R, n_bands, Na, Nb, Nc, n_energies) complex, "
-          "without the nodes' own phases e^{2 pi i q_node.R}.");
-    m.def("pair_corner_weights", &py_pair_corner_weights, py::arg("S"),
-          py::arg("V"), py::arg("energies"), py::arg("theta"),
-          py::arg("max_depth") = 1, py::arg("want_re_g") = true,
-          "One pair patch's trilinear corner weights with phases: "
-          "(delta, pv), each (n_R, 8, 4, n_energies) complex; the four "
-          "moments of corner c weigh W - S/2 and v_x, v_y, v_z.");
-    m.def("block3_corner_weights", &py_block3_corner_weights,
-          py::arg("H"), py::arg("energies"), py::arg("theta"),
-          py::arg("max_depth") = 2, py::arg("want_re_g") = true,
-          "One 3x3 block patch's trilinear corner weights with phases: "
-          "(delta, pv), each (n_R, 8, 9, n_energies) complex; entry "
-          "3i+j weighs adj(W - H)_ij.");
-    m.def("integrate_patches", &py_integrate_patches, py::arg("coeffs"),
-          py::arg("energies"), py::arg("max_depth") = 6,
-          "Per-band quadrature of power-basis patches (m,4,4,4), "
-          "summed, in "
-          "cube-local volume units. Returns (N, re_g, dos).");
+    testing.def(
+        "band_node_phase_weights", &py_band_node_phase_weights,
+        py::arg("values"), py::arg("gradients"), py::arg("energies"),
+        py::arg("lattice_vectors"), py::arg("mask") = py::none(),
+        py::arg("max_depth") = 6, py::arg("num_threads") = 0,
+        py::arg("want_re_g") = true,
+        "Per-node weights with supercell phases e^{2 pi i q.R}: "
+        "(delta, "
+        "pv), each (n_R, n_bands, Na, Nb, Nc, n_energies) complex, "
+        "without the nodes' own phases e^{2 pi i q_node.R}.");
+    testing.def(
+        "pair_corner_weights", &py_pair_corner_weights, py::arg("S"),
+        py::arg("V"), py::arg("energies"), py::arg("theta"),
+        py::arg("max_depth") = 1, py::arg("want_re_g") = true,
+        "One pair patch's trilinear corner weights with phases: "
+        "(delta, pv), each (n_R, 8, 4, n_energies) complex; the four "
+        "moments of corner c weigh W - S/2 and v_x, v_y, v_z.");
+    testing.def(
+        "block3_corner_weights", &py_block3_corner_weights,
+        py::arg("H"), py::arg("energies"), py::arg("theta"),
+        py::arg("max_depth") = 2, py::arg("want_re_g") = true,
+        "One 3x3 block patch's trilinear corner weights with phases: "
+        "(delta, pv), each (n_R, 8, 9, n_energies) complex; entry "
+        "3i+j weighs adj(W - H)_ij.");
+    testing.def("integrate_patches", &py_integrate_patches,
+                py::arg("coeffs"), py::arg("energies"),
+                py::arg("max_depth") = 6,
+                "Per-band quadrature of power-basis patches (m,4,4,4), "
+                "summed, in "
+                "cube-local volume units. Returns (N, re_g, dos).");
     m.def("band_patches", &py_band_patches, py::arg("values"),
           py::arg("gradients"), py::arg("which"),
           "The per-band engine's patches for the (band,i,j,k) rows of "
@@ -2665,11 +2628,6 @@ PYBIND11_MODULE(_core, m)
         "delta, pv), weights (n_R, n_nodes, 3, 3, n_W) complex; the "
         "node's share of int Tr[A~ (W - H)^-1] is sum_ij A~_ij Wt[ji]. "
         "theta: per R, 2 pi R_a / N_a.");
-    m.def("gamma_box_fit_operator",
-          &tres_serols::gamma::box_fit_operator, py::arg("extent"),
-          py::arg("degree"),
-          "Least-squares fit operator (n_monomials, n_nodes) over the "
-          "box's nodes.");
     m.def("diagnose_degeneracies", &py_diagnose_degeneracies,
           py::arg("values"), py::arg("gradients"),
           py::arg("alpha") = 1.0, py::arg("max_point_span") = 5,
@@ -2698,16 +2656,12 @@ PYBIND11_MODULE(_core, m)
           "In place: velocity matrices (nq,3,n,n) to the periodic "
           "gauge.");
 
-    m.def("poly_roots", &py_poly_roots, py::arg("coeffs"),
-          "All complex roots of a real polynomial given in ascending "
-          "powers (Aberth-Ehrlich); "
-          "negligible leading coefficients are trimmed, so fewer roots "
-          "than the nominal degree may be returned.");
-    m.def("build_pair_leaf_decomposition",
-          &py_build_pair_leaf_decomposition, py::arg("S_coeffs"),
-          py::arg("V_coeffs"), py::arg("max_depth") = 4,
-          "Leaf decomposition of one cube for a band pair; returns "
-          "(lo, hi, axis, certified) tuples.");
+    testing.def(
+        "poly_roots", &py_poly_roots, py::arg("coeffs"),
+        "All complex roots of a real polynomial given in ascending "
+        "powers (Aberth-Ehrlich); "
+        "negligible leading coefficients are trimmed, so fewer roots "
+        "than the nominal degree may be returned.");
     m.def("scan_pair_cubes", &py_scan_pair_cubes, py::arg("S_coeffs"),
           py::arg("V_coeffs"), py::arg("W_query"),
           py::arg("max_depth") = 4, py::arg("num_threads") = 0,
@@ -2719,11 +2673,6 @@ PYBIND11_MODULE(_core, m)
           "of v), in cube-local volume "
           "units. Returns (N, ReG, dos, stats). With cube_mask "
           "(Na,Nb,Nc), only the selected cubes.");
-    m.def("build_block3_leaf_decomposition",
-          &py_build_block3_leaf_decomposition, py::arg("H_coeffs"),
-          py::arg("max_depth") = 2,
-          "Leaf decomposition of one cube for a 3x3 block; returns "
-          "(lo, hi, axis, certified) tuples.");
     m.def("scan_block3_cubes", &py_scan_block3_cubes,
           py::arg("H_coeffs"), py::arg("W_query"),
           py::arg("max_depth") = 2, py::arg("num_threads") = 0,
@@ -2735,17 +2684,17 @@ PYBIND11_MODULE(_core, m)
           "for the given cubes only (shape (n_cubes,9,4,4,4)), in "
           "cube-local volume units. "
           "Returns (N, ReG, dos, stats).");
-    m.def("scan_gamma_cubes", &py_scan_gamma_cubes, py::arg("coeffs"),
-          py::arg("signs"), py::arg("W_query"),
-          py::arg("n_panels") = 24, py::arg("num_threads") = 0,
-          py::arg("want_re_g") = true,
-          "Joint N, Re G and DOS of the three acoustic bands in the "
-          "cubes touching Gamma (signs (n_cubes,3): "
-          "the octant of each cube), from a polynomial model of their "
-          "3x3 block (coeffs (9,D+1,D+1,D+1) in "
-          "grid-index offsets from Gamma), in radial coordinates; in "
-          "grid-index volume units (one cube = 1). "
-          "Returns (N, ReG, dos, stats).");
+    testing.def(
+        "scan_gamma_cubes", &py_scan_gamma_cubes, py::arg("coeffs"),
+        py::arg("signs"), py::arg("W_query"), py::arg("n_panels") = 24,
+        py::arg("num_threads") = 0, py::arg("want_re_g") = true,
+        "Joint N, Re G and DOS of the three acoustic bands in the "
+        "cubes touching Gamma (signs (n_cubes,3): "
+        "the octant of each cube), from a polynomial model of their "
+        "3x3 block (coeffs (9,D+1,D+1,D+1) in "
+        "grid-index offsets from Gamma), in radial coordinates; in "
+        "grid-index volume units (one cube = 1). "
+        "Returns (N, ReG, dos, stats).");
     m.def(
         "scan_gamma_moments", &py_scan_gamma_moments, py::arg("coeffs"),
         py::arg("signs"), py::arg("W_query"), py::arg("theta"),
@@ -2757,7 +2706,8 @@ PYBIND11_MODULE(_core, m)
         "n_W) complex, int u^beta e^{i theta.u} adj(W - H)_ij K; pv "
         "None without want_re_g. Monomials: gamma_moment_monomials. "
         "far_rule=False: no far-panel rule (tests).");
-    m.def("gamma_moment_monomials",
-          &tres_serols::gamma_moment_monomials, py::arg("degree"),
-          "The monomial exponents of scan_gamma_moments, in order.");
+    testing.def(
+        "gamma_moment_monomials", &tres_serols::gamma_moment_monomials,
+        py::arg("degree"),
+        "The monomial exponents of scan_gamma_moments, in order.");
 }
