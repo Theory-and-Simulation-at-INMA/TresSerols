@@ -1,6 +1,8 @@
 #include "gamma_quadrature.hpp"
 
 #include "block3_quadrature.hpp"
+#include "accurate_poly.hpp"
+#include "rational_line.hpp"
 #include "line_tools.hpp"
 #include "phase_line.hpp"
 #include "turning_curves.hpp"
@@ -182,212 +184,22 @@ struct RootCache
 
 // --- Roots that do not depend on the starting guesses ----------------------
 //
-// poly_roots stops at the rounding level of evaluating P (a backward-stable
-// root), so where P' is small -- a ray grazing the isosurface: two real roots
-// close together, or a close complex pair -- the roots are only good to
-// eps |P|_bound / |P'| (1e-9 at |P'| ~ 1e-4), and both the values (g ~ 1 /
-// |P'|) and whether such a root counts as real depended on the guesses the
-// iteration started from (the previous ray's roots). The roots that matter
-// (within distance 1 of [0, 1], the panel's poles) are therefore polished by
-// Newton steps with P and P' evaluated in double-double arithmetic, and the
-// residues use that P' instead of lead prod (z_i - z_j), which also carried
-// the far roots' errors.
-
-// double-double: hi + lo, |lo| <= ulp(hi) / 2
-struct DD
-{
-    double hi, lo;
-};
-
-inline DD two_sum(double a, double b)
-{
-    const double s = a + b, bb = s - a;
-    return {s, (a - (s - bb)) + (b - bb)};
-}
-
-inline DD quick_two_sum(double a, double b)
-{
-    const double s = a + b;
-    return {s, b - (s - a)};
-}
-
-inline DD dd_add(DD a, DD b)
-{
-    const DD s = two_sum(a.hi, b.hi);
-    return quick_two_sum(s.hi, s.lo + a.lo + b.lo);
-}
-
-inline DD dd_mul(DD a, double b)
-{
-    const double p = a.hi * b;
-    return quick_two_sum(p, std::fma(a.hi, b, -p) + a.lo * b);
-}
-
-inline DD dd_neg(DD a)
-{
-    return {-a.hi, -a.lo};
-}
-
-// P(z) and P'(z) (real coefficients a[0..deg]) by Horner in double-double
-// arithmetic, rounded to double.
-void accurate_horner(const double* a, int deg, C z, C& p, C& dp)
-{
-    const double x = z.real(), y = z.imag();
-    DD pr{a[deg], 0.0}, pi{0.0, 0.0}, dr{0.0, 0.0}, di{0.0, 0.0};
-    for (int i = deg - 1; i >= 0; --i) {
-        // dp = dp z + p, p = p z + a_i
-        const DD ndr =
-            dd_add(dd_add(dd_mul(dr, x), dd_neg(dd_mul(di, y))), pr);
-        const DD ndi = dd_add(dd_add(dd_mul(dr, y), dd_mul(di, x)), pi);
-        const DD npr =
-            dd_add(dd_add(dd_mul(pr, x), dd_neg(dd_mul(pi, y))),
-                   DD{a[i], 0.0});
-        const DD npi = dd_add(dd_mul(pr, y), dd_mul(pi, x));
-        dr = ndr;
-        di = ndi;
-        pr = npr;
-        pi = npi;
-    }
-    p = C(pr.hi + pr.lo, pi.hi + pi.lo);
-    dp = C(dr.hi + dr.lo, di.hi + di.lo);
-}
-
-// P, P', P'' at a real x, in double-double arithmetic, rounded to double.
-void accurate_horner2(const double* a, int deg, double x, double& p,
-                      double& dp, double& d2p)
-{
-    DD q{a[deg], 0.0}, d{0.0, 0.0}, d2{0.0, 0.0};
-    for (int i = deg - 1; i >= 0; --i) {
-        d2 = dd_add(dd_mul(d2, x), d); // (half the second derivative)
-        d = dd_add(dd_mul(d, x), q);
-        q = dd_add(dd_mul(q, x), DD{a[i], 0.0});
-    }
-    p = q.hi + q.lo;
-    dp = d.hi + d.lo;
-    d2p = 2.0 * (d2.hi + d2.lo);
-}
-
-// A close pair near the real axis (two real roots, or a conjugate pair, a
-// few 1e-6 apart) from the local quadratic: the critical point x_c of P
-// between them (P'(x_c) = 0), and there P(x_c) / P''(x_c) decides: two real
-// roots x_c +- sqrt(q) or a pair x_c +- i sqrt(-q), q = -2 P / P''. Below
-// sqrt(eps) the iteration cannot tell the two apart; this does, from the
-// accurate P. False (roots left alone) if the quadratic does not fit.
-bool resolve_close_pair(const Poly& P, C& z1, C& z2)
-{
-    const int deg = static_cast<int>(P.size()) - 1;
-    double x = 0.5 * (z1.real() + z2.real());
-    const double scale = 1.0 + std::abs(x);
-    double p = 0.0, dp = 0.0, d2p = 0.0;
-    for (int it = 0; it < 8; ++it) {
-        accurate_horner2(P.data(), deg, x, p, dp, d2p);
-        if (!(std::abs(d2p) > 1e-300))
-            return false;
-        const double step = dp / d2p;
-        x -= step;
-        if (std::abs(step) <= 1e-16 * scale)
-            break;
-    }
-    accurate_horner2(P.data(), deg, x, p, dp, d2p);
-    if (!(std::abs(d2p) > 1e-300))
-        return false;
-    const double q = -2.0 * p / d2p;
-    const double s = std::sqrt(std::abs(q));
-    if (!(s <
-          1e-4 * scale)) // not the close pair the quadratic describes
-        return false;
-    if (q >= 0.0) {
-        z1 = x - s;
-        z2 = x + s;
-    }
-    else {
-        z1 = C(x, s);
-        z2 = C(x, -s);
-    }
-    return true;
-}
-
-// P'(z) of a[0..deg], accurately (see above); never exactly 0.
-C accurate_derivative(const double* a, int deg, C z)
-{
-    C p, dp;
-    accurate_horner(a, deg, z, p, dp);
-    return std::abs(dp) < 1e-300 ? C(1e-300) : dp;
-}
-
-// Whether z near [0, 1] matters to the panels (their poles, see
-// panel_pv_integral).
-inline bool near_unit_interval(C z)
-{
-    return std::abs(z - std::clamp(z.real(), 0.0, 1.0)) < 1.0;
-}
-
-// The roots near [0, 1], made independent of the guesses: close pairs near
-// the real axis from their local quadratic (resolve_close_pair); otherwise
-// a root whose conjugate is matched by no other root (no root nearer to
-// conj(z) than z itself) is real, put on the axis; then Newton steps on the
-// accurate P.
-void settle_roots(const Poly& P, RootCache& cache)
-{
-    const int deg = static_cast<int>(P.size()) - 1;
-    bool paired[MAX_P_DEGREE] = {};
-    for (int i = 0; i < cache.n; ++i) {
-        C& zi = cache.z[i];
-        const double tol = 1e-5 * (1.0 + std::abs(zi));
-        if (paired[i] || !near_unit_interval(zi) ||
-            std::abs(zi.imag()) > tol)
-            continue;
-        int best = -1;
-        double best_d = tol;
-        for (int j = i + 1; j < cache.n; ++j) {
-            const double d = std::abs(cache.z[j] - zi);
-            if (!paired[j] && std::abs(cache.z[j].imag()) <= tol &&
-                d < best_d) {
-                best = j;
-                best_d = d;
-            }
-        }
-        if (best >= 0 && resolve_close_pair(P, zi, cache.z[best]))
-            paired[i] = paired[best] = true;
-    }
-    for (int i = 0; i < cache.n; ++i) {
-        C& z = cache.z[i];
-        if (!near_unit_interval(z))
-            continue;
-        if (z.imag() != 0.0 && !paired[i]) {
-            const C target = std::conj(z);
-            double nearest = std::numeric_limits<double>::infinity();
-            for (int j = 0; j < cache.n; ++j)
-                if (j != i)
-                    nearest = std::min(nearest,
-                                       std::abs(cache.z[j] - target));
-            if (nearest > std::abs(z.imag()))
-                z = z.real();
-        }
-        for (int it = 0; it < 4; ++it) {
-            C p, dp;
-            accurate_horner(P.data(), deg, z, p, dp);
-            if (p == 0.0 || std::abs(dp) < 1e-300)
-                break;
-            C step = p / dp;
-            if (z.imag() == 0.0)
-                step = step.real();
-            if (!std::isfinite(step.real()) ||
-                !std::isfinite(step.imag()) ||
-                std::abs(step) > 1e-6 * (1.0 + std::abs(z)))
-                break; // not near a simple root: leave it
-            z -= step;
-            if (std::abs(step) <= 1e-16 * std::abs(z))
-                break;
-        }
-    }
-}
+// poly_roots warm-starts from the previous ray's roots and stops at the
+// rounding level of evaluating P; the roots near [0, 1] (the panel's poles)
+// are then settled by the shared kernel (rational::poles): close pairs
+// from their local quadratic, the real ones put on the axis, Newton on the
+// accurate P, so that neither their values nor whether they count as real
+// depend on the guesses.
 
 int roots_of(const Poly& P, RootCache& cache)
 {
     const int deg = static_cast<int>(P.size()) - 1;
     cache.n = poly_roots(P.data(), deg, cache.z, 1e-13, cache.n);
-    settle_roots(P, cache);
+    bool near[MAX_P_DEGREE];
+    for (int i = 0; i < cache.n; ++i)
+        near[i] = rational::distance(cache.z[i], 0.0, 1.0) < 1.0;
+    rational::settle<MAX_P_DEGREE>(P.data(), deg, cache.z, cache.n,
+                                   near, 1.0, true);
     return cache.n;
 }
 
@@ -456,52 +268,27 @@ std::array<Poly, BLOCK3_COMPONENTS> model_on_line(const GammaModel& m,
     return out;
 }
 
-// PV int_0^1 Np/Pp dt on a panel, given the n roots z of Pp.
-// The poles near the panel (roots within
-// distance 1 of [0, 1]) are integrated in closed form, r_i ln((z_i - 1)/z_i)
-// with residues r_i = Np(z_i) / P'(z_i) (P' evaluated accurately, see
-// settle_roots); the rest, Np/Pp minus those pole terms, is smooth on the
-// panel (its singularities are >= 1 away) and is integrated by 16-point
-// Gauss-Legendre. No polynomial division, so a root pushed far away by
-// trimming negligible leading coefficients is harmless.
-double panel_pv_integral(const Poly& Pp, const Poly& Np, const C* z,
-                         int n)
+// PV int_0^1 Np/Pp dt on a panel from Pp's poles, by the shared kernel.
+double panel_pv_integral(const rational::Poles<MAX_P_DEGREE>& poles,
+                         const Poly& Np)
 {
-    C zz[MAX_P_DEGREE], res[MAX_P_DEGREE];
-    std::copy(z, z + n, zz);
-    for (int i = 0; i < n; ++i) // separate exactly coincident roots
-        for (int j = 0; j < i; ++j)
-            if (std::abs(zz[i] - zz[j]) <
-                1e-12 * (1.0 + std::abs(zz[i]))) {
-                const C d = 1e-8 * (1.0 + std::abs(zz[i]));
-                zz[i] += d;
-                zz[j] -= d;
-            }
-    int near[MAX_P_DEGREE], n_near = 0;
-    C sum = 0.0;
-    for (int i = 0; i < n; ++i) {
-        if (!near_unit_interval(zz[i]))
-            continue;
-        res[i] = eval_complex(Np, zz[i]) /
-                 accurate_derivative(
-                     Pp.data(), static_cast<int>(Pp.size()) - 1, zz[i]);
-        C zl = zz[i], zh = zz[i] - 1.0;
-        if (std::abs(zl) < 1e-14)
-            zl = 1e-14;
-        if (std::abs(zh) < 1e-14)
-            zh = 1e-14;
-        sum += res[i] * std::log(zh / zl);
-        near[n_near++] = i;
-    }
-    double smooth = 0.0;
-    for (int g = 0; g < 16; ++g) {
-        const double t = GL16_X[g];
-        double f = eval_real(Np, t) / eval_real(Pp, t);
-        for (int k = 0; k < n_near; ++k)
-            f -= (res[near[k]] / (t - zz[near[k]])).real();
-        smooth += GL16_W[g] * f;
-    }
-    return sum.real() + smooth;
+    auto value = [&](C x, C* out) { out[0] = eval_complex(Np, x); };
+    auto derivative = [&](C x, C* out) {
+        C s = 0.0;
+        for (std::size_t e = Np.size(); e-- > 1;)
+            s = s * x + double(e) * Np[e];
+        out[0] = s;
+    };
+    // at the nodes (real): in real arithmetic
+    const line::GaussRule01& g = line::gauss_rule01(4);
+    auto at_node = [&](int j, C* out) {
+        out[0] = eval_real(Np, g.x[j]);
+    };
+    const rational::NearPoles<MAX_P_DEGREE, 1> f(
+        poles, value, derivative, 1, at_node);
+    C v[1];
+    f.pv(rational::PlainLine(0.0, 1.0), v);
+    return v[0].real();
 }
 
 // One panel rho in [a, a + h] of a ray: N, Re G and g from the panel's
@@ -515,7 +302,10 @@ void panel_contribution(const Poly& Pp, const Poly& Np, const Poly& P,
 {
     ++st.n_panels;
     const int n = roots_of(Pp, cache);
-    const C* z = cache.z;
+    const auto poles = rational::poles<MAX_P_DEGREE>(
+        Pp.data(), static_cast<int>(Pp.size()) - 1, cache.z, n, 0.0,
+        1.0, rational::Ends::closed, rational::Form::near_poles,
+        {false, want_re_g});
     // --- Re G: h * PV int_0^1 Np/Pp dt. At W = 0 exactly, the apex is a
     // root of Pp of high multiplicity (every block entry starts at rho^2,
     // so the low-order coefficients are exact zeros): the common power of t
@@ -529,7 +319,7 @@ void panel_contribution(const Poly& Pp, const Poly& Np, const Poly& P,
         while (mN < static_cast<int>(Np.size()) && Np[mN] == 0.0)
             ++mN;
         if (mP == 0) {
-            regf += node_w * h * panel_pv_integral(Pp, Np, z, n);
+            regf += node_w * h * panel_pv_integral(poles, Np);
         }
         else if (mP < static_cast<int>(Pp.size()) &&
                  mN < static_cast<int>(Np.size())) {
@@ -542,27 +332,28 @@ void panel_contribution(const Poly& Pp, const Poly& Np, const Poly& P,
                     Nr(Np.begin() + mP, Np.end());
                 RootCache reduced;
                 const int nr = roots_of(Pr, reduced);
-                regf += node_w * h *
-                        panel_pv_integral(Pr, Nr, reduced.z, nr);
+                regf +=
+                    node_w * h *
+                    panel_pv_integral(
+                        rational::poles<MAX_P_DEGREE>(
+                            Pr.data(), static_cast<int>(Pr.size()) - 1,
+                            reduced.z, nr, 0.0, 1.0,
+                            rational::Ends::closed,
+                            rational::Form::near_poles, {false, true}),
+                        Nr);
             }
         }
     }
     // --- DOS and N from the real roots in [0, 1]
+    for (int c = 0; c < poles.n_cross; ++c)
+        if (poles.dP_cross[c] != 0.0)
+            dos += node_w * h *
+                   std::abs(eval_real(Np, poles.cross[c])) /
+                   std::abs(poles.dP_cross[c]);
     double rr[MAX_P_DEGREE];
-    int n_real = 0;
-    for (int i = 0; i < n; ++i)
-        if (line::is_real(z[i]) && z[i].real() >= -line::INTERVAL_EPS &&
-            z[i].real() <= 1.0 + line::INTERVAL_EPS)
-            rr[n_real++] = std::clamp(z[i].real(), 0.0, 1.0);
+    const int n_real = poles.n_cross;
+    std::copy(poles.cross, poles.cross + n_real, rr);
     std::sort(rr, rr + n_real);
-    for (int i = 0; i < n_real; ++i) {
-        double dPt = 0.0;
-        for (int d = static_cast<int>(Pp.size()) - 1; d >= 1; --d)
-            dPt = dPt * rr[i] + d * Pp[d];
-        if (std::abs(dPt) > 1e-300)
-            dos += node_w * h * std::abs(eval_real(Np, rr[i])) /
-                   std::abs(dPt);
-    }
     double prev = 0.0;
     for (int i = 0; i <= n_real; ++i) {
         const double next = (i < n_real) ? rr[i] : 1.0;
@@ -1997,8 +1788,8 @@ inline void adjugate_at(double W, const C* B, const C* A0, C* adj)
 }
 
 // A panel rho = a + h t of a ray: P's invariants in t, and B, A0 (from the
-// ray's components, in rho) at the Gauss-Legendre nodes the PV part needs,
-// evaluated on first use.
+// ray's components, in rho) at the nodes of the PV part's 16-point rule
+// and of the far-panel rules, evaluated on first use.
 struct MomentPanel
 {
     double a, h;
@@ -2174,175 +1965,152 @@ struct MomentRay
         Pp[0] += W * W * W;
         PW[0] += 3.0 * W * W;
         const int n = roots_of(Pp, cache);
-        const C* z = cache.z;
-        C adj[9];
+        const int deg = static_cast<int>(Pp.size()) - 1;
+        // N_{p,e}(t) = rho^{2 + p} adj_e(rho), rho = a + h t, divided by
+        // t^m below when the apex is an m-fold root (W = 0)
+        int mP = 0;
+        while (mP <= deg && Pp[mP] == 0.0)
+            ++mP;
+        if (mP > deg)
+            return; // P identically 0
+        auto values = [&](C t, C* out) {
+            C adj[9], pw[16];
+            pn.adjugate(W, t, adj);
+            powers(C(a) + h * t, pw);
+            const C shift = mP > 0 ? std::pow(t, -mP) : C(1.0);
+            for (int p = 0; p <= A; ++p)
+                for (int k = 0; k < 9; ++k)
+                    out[9 * p + k] = pw[p] * adj[k] * shift;
+        };
 
         // --- delta part: the real roots in [0, 1]
-        for (int i = 0; i < n; ++i) {
-            if (!(line::is_real(z[i]) &&
-                  z[i].real() >= -line::INTERVAL_EPS &&
-                  z[i].real() <= 1.0 + line::INTERVAL_EPS))
-                continue;
-            const double t = std::clamp(z[i].real(), 0.0, 1.0);
-            double dPt = 0.0;
-            for (int d = static_cast<int>(Pp.size()) - 1; d >= 1; --d)
-                dPt = dPt * t + d * Pp[d];
-            if (!(std::abs(dPt) > 1e-300))
-                continue;
-            const double pw_t = eval_real(PW, t);
-            const double sgn =
-                pw_t > 0.0 ? 1.0 : (pw_t < 0.0 ? -1.0 : 0.0);
-            const double rho = a + h * t;
-            double pw[16];
-            powers(rho, pw);
-            pn.adjugate(W, t, adj);
-            const double base = h * sgn / std::abs(dPt);
-            for (std::size_t r = 0; r < kappa.size(); ++r) {
-                const C e = base * std::polar(1.0, kappa[r] * rho);
-                C* out = md + r * K;
-                for (int p = 0; p <= A; ++p) {
-                    const C ep = e * pw[p];
+        {
+            const auto poles = rational::poles<MAX_P_DEGREE>(
+                Pp.data(), deg, cache.z, n, 0.0, 1.0,
+                rational::Ends::closed, rational::Form::near_poles,
+                {false, false});
+            auto plain = [&](C t, C* out) {
+                C adj[9], pw[16];
+                pn.adjugate(W, t, adj);
+                powers(C(a) + h * t, pw);
+                for (int p = 0; p <= A; ++p)
                     for (int k = 0; k < 9; ++k)
-                        out[9 * p + k] += ep * adj[k];
-                }
+                        out[9 * p + k] = pw[p] * adj[k];
+            };
+            auto sign = [&](double t) {
+                const double v = eval_real(PW, t);
+                return v > 0.0 ? 1.0 : (v < 0.0 ? -1.0 : 0.0);
+            };
+            thread_local std::vector<C> d;
+            for (std::size_t r = 0; r < kappa.size(); ++r) {
+                d.assign(K, 0.0);
+                rational::delta<MAX_P_DEGREE, 0>(
+                    poles, PhaseLine(0.0, 1.0, kappa[r] * h), plain,
+                    sign, d.data(), K);
+                const C start = h * std::polar(1.0, kappa[r] * a);
+                C* out = md + r * K;
+                for (int k = 0; k < K; ++k)
+                    out[k] += start * d[k];
             }
         }
         if (!want_re_g)
             return;
 
-        // --- PV part. At W = 0 the apex is a root of high multiplicity m
-        // (panel 0, a = 0): Pp = t^m Pr, and the poles are Pr's roots.
-        int mP = 0;
-        while (mP < static_cast<int>(Pp.size()) && Pp[mP] == 0.0)
-            ++mP;
-        if (mP == static_cast<int>(Pp.size()))
-            return; // P identically 0
-        const C* zr = z;
-        int nr = n;
-        RootCache reduced;
-        if (mP > 0) {
-            const Poly Pr(Pp.begin() + mP, Pp.end());
-            nr = roots_of(Pr, reduced);
-            zr = reduced.z;
+        // --- PV part. At W = 0 the apex is a root of multiplicity m
+        // (panel 0, a = 0): Pp = t^m Pr, and N_{p,e} / Pp = (N_{p,e} / t^m)
+        // / Pr, finite only where N_{p,e} vanishes to order m at least
+        // (its order in t, that in rho, is 2 + p plus adj_e's)
+        std::array<CPoly, 9> Bs, A0s;
+        adjugate_parts(*pn.comps, invariants(*pn.comps), Bs, A0s);
+        std::array<CPoly, 9> ae; // adj_e(rho) as polynomials in rho
+        for (int e = 0; e < 9; ++e) {
+            ae[e].assign(std::max(Bs[e].size(), A0s[e].size()), 0.0);
+            for (std::size_t i = 0; i < Bs[e].size(); ++i)
+                ae[e][i] += W * Bs[e][i];
+            for (std::size_t i = 0; i < A0s[e].size(); ++i)
+                ae[e][i] += A0s[e][i];
+            if (e % 4 == 0)
+                ae[e][0] += W * W;
         }
         thread_local std::vector<char> infinite;
         infinite.assign(K, 0);
-        if (mP > 0) {
-            // N_{p,e} = (h t)^{2 + p} adj_e(h t): finite iff its order in
-            // t (that in rho, a = 0) is at least m
-            std::array<CPoly, 9> Bs, A0s;
-            adjugate_parts(*pn.comps, invariants(*pn.comps), Bs, A0s);
+        if (mP > 0)
             for (int e = 0; e < 9; ++e) {
-                const CPoly &Be = Bs[e], &Ae = A0s[e];
-                CPoly ae(std::max(Be.size(), Ae.size()), 0.0);
-                for (std::size_t i = 0; i < Be.size(); ++i)
-                    ae[i] += W * Be[i];
-                for (std::size_t i = 0; i < Ae.size(); ++i)
-                    ae[i] += Ae[i];
-                if (e % 4 == 0)
-                    ae[0] += W * W;
                 int ord = 0;
-                while (ord < static_cast<int>(ae.size()) &&
-                       ae[ord] == 0.0)
+                while (ord < static_cast<int>(ae[e].size()) &&
+                       ae[e][ord] == 0.0)
                     ++ord;
-                if (ord == static_cast<int>(ae.size()))
+                if (ord == static_cast<int>(ae[e].size()))
                     continue; // identically 0
                 for (int p = 0; p <= A; ++p)
                     if (2 + p + ord < mP) {
                         infinite[9 * p + e] = 1;
-                        const double s = ae[ord].real() / Pp[mP];
+                        const double sg = ae[e][ord].real() / Pp[mP];
                         const double inf =
                             std::numeric_limits<double>::infinity();
                         for (std::size_t r = 0; r < kappa.size(); ++r)
                             mp[r * K + 9 * p + e] +=
-                                s > 0.0 ? inf : -inf;
+                                sg > 0.0 ? inf : -inf;
                     }
             }
-        }
-        C zz[MAX_P_DEGREE];
-        std::copy(zr, zr + nr, zz);
-        for (int i = 0; i < nr;
-             ++i) // separate exactly coincident roots
-            for (int j = 0; j < i; ++j)
-                if (std::abs(zz[i] - zz[j]) <
-                    1e-12 * (1.0 + std::abs(zz[i]))) {
-                    const C d = 1e-8 * (1.0 + std::abs(zz[i]));
-                    zz[i] += d;
-                    zz[j] -= d;
+        // d/dt N_{p,e} / t^m (at double poles only): from the polynomials
+        // in rho, d/dt = h d/drho
+        auto derivatives = [&](C t, C* out) {
+            const C rho = C(a) + h * t;
+            const C shift = mP > 0 ? std::pow(t, -mP) : C(1.0);
+            for (int e = 0; e < 9; ++e) {
+                C v = 0.0, dv = 0.0;
+                for (std::size_t i = ae[e].size(); i-- > 0;) {
+                    dv = dv * rho + v;
+                    v = v * rho + ae[e][i];
                 }
-        int near[MAX_P_DEGREE], n_near = 0;
-        thread_local std::vector<C> res;
-        res.clear();
-        for (int i = 0; i < nr; ++i) {
-            if (!near_unit_interval(zz[i]))
-                continue;
-            // P'(z_i) = z_i^m Pr'(z_i)
-            C prod = accurate_derivative(
-                Pp.data() + mP, static_cast<int>(Pp.size()) - 1 - mP,
-                zz[i]);
-            for (int k = 0; k < mP; ++k)
-                prod *= zz[i];
-            if (std::abs(prod) < 1e-300)
-                prod = 1e-300;
-            pn.adjugate(W, zz[i], adj);
-            C pw[16];
-            powers(C(a) + h * zz[i], pw);
-            for (int p = 0; p <= A; ++p)
-                for (int k = 0; k < 9; ++k)
-                    res.push_back(pw[p] * adj[k] / prod);
-            near[n_near++] = i;
+                C pw = rho * rho;
+                for (int p = 0; p <= A; ++p) {
+                    // (rho^{2+p} v)' = (2 + p) rho^{1+p} v + rho^{2+p} v'
+                    const C dn =
+                        h * (double(2 + p) * pw / rho * v + pw * dv);
+                    const C nv = pw * v;
+                    out[9 * p + e] =
+                        mP > 0 ? (dn - double(mP) / t * nv) * shift
+                               : dn;
+                    pw *= rho;
+                }
+            }
+        };
+        RootCache reduced;
+        const double* Pr = Pp.data() + mP;
+        const int dr = deg - mP;
+        C* zr = cache.z;
+        int nr = n;
+        if (mP > 0) {
+            const Poly Prv(Pp.begin() + mP, Pp.end());
+            nr = roots_of(Prv, reduced);
+            zr = reduced.z;
         }
-        // the smooth remainder at the Gauss nodes (PhaseLine's). (Not
-        // reduced to its Hermitian part: the separated roots of a cluster
-        // at the apex need not stay conjugate pairs.)
-        const line::GaussRule01& g16r = line::gauss_rule01(4);
+        const auto poles = rational::poles<MAX_P_DEGREE>(
+            Pr, dr, zr, nr, 0.0, 1.0, rational::Ends::closed,
+            rational::Form::near_poles, {false, true});
         const MomentPanel::Nodes& g16 = pn.gauss16();
-        thread_local std::vector<C> f;
-        f.resize(16 * static_cast<std::size_t>(K));
-        for (int j = 0; j < 16; ++j) {
-            const double t = g16r.x[j], rho = a + h * t;
-            const auto& c = g16.c[j];
-            const double P = ((W - c[0]) * W + c[1]) * W - c[2];
+        const line::GaussRule01& g16r = line::gauss_rule01(4);
+        auto at_node = [&](int j, C* out) {
+            const double t = g16r.x[j];
+            C adj[9];
             adjugate_at(W, g16.B[j].data(), g16.A0[j].data(), adj);
             double pw[16];
-            powers(rho, pw);
-            C* fj = f.data() + j * K;
+            powers(a + h * t, pw);
+            const double shift = mP > 0 ? std::pow(t, -mP) : 1.0;
             for (int p = 0; p <= A; ++p)
                 for (int k = 0; k < 9; ++k)
-                    fj[9 * p + k] = pw[p] * adj[k] / P;
-            for (int q = 0; q < n_near; ++q) {
-                const C inv = 1.0 / (t - zz[near[q]]);
-                const C* rq = res.data() + q * K;
-                for (int k = 0; k < K; ++k)
-                    fj[k] -= rq[k] * inv;
-            }
-        }
-        // per R: the poles against the phase in closed form, plus the
-        // remainder with the phase
-        C J[MAX_P_DEGREE];
+                    out[9 * p + k] = pw[p] * shift * adj[k];
+        };
+        const rational::NearPoles<MAX_P_DEGREE, 0> f(
+            poles, values, derivatives, K, at_node);
+        thread_local std::vector<C> acc;
+        acc.resize(K);
         for (std::size_t r = 0; r < kappa.size(); ++r) {
-            const double kh = kappa[r] * h;
-            const PhaseLine line(0.0, 1.0, kh);
-            for (int q = 0; q < n_near; ++q)
-                J[q] = line.J1(zz[near[q]]);
-            C* out = mp + r * K;
+            f.pv(PhaseLine(0.0, 1.0, kappa[r] * h), acc.data());
             const C start = h * std::polar(1.0, kappa[r] * a);
-            C acc[9 * 16];
-            for (int k = 0; k < K; ++k)
-                acc[k] = 0.0;
-            const C* ex = line.node_phases();
-            const double* w = line.weights();
-            for (int j = 0; j < 16; ++j) {
-                const C e = w[j] * ex[j];
-                const C* fj = f.data() + j * K;
-                for (int k = 0; k < K; ++k)
-                    acc[k] += e * fj[k];
-            }
-            for (int q = 0; q < n_near; ++q) {
-                const C* rq = res.data() + q * K;
-                for (int k = 0; k < K; ++k)
-                    acc[k] += rq[k] * J[q];
-            }
+            C* out = mp + r * K;
             for (int k = 0; k < K; ++k)
                 if (!infinite[k])
                     out[k] += start * acc[k];
