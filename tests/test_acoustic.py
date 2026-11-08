@@ -643,8 +643,7 @@ def test_radial_folds_g_is_the_derivative_of_n():
     # rays tangent to the isosurface draw fold curves across the pyramids'
     # faces, where the face integrand diverges. The other two sheets are
     # monotonic. g must be the derivative of N, which (an integral of a
-    # step) is insensitive to the folds; before the fold curves split the
-    # face quadrature, g was off by 3% of its maximum at W = 0.39.
+    # step) is insensitive to the folds.
     sheet = {m: v for m, v in _R2.items()}
     for m, v in _R4.items():
         sheet[m] = sheet.get(m, 0.0) - 0.6 * v

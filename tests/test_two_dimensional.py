@@ -582,10 +582,8 @@ def graphene_grid(dyn, n, step=1e-6):
 def test_graphene_three_phonon_phase_space():
     # the three-phonon phase space of the modes at q = (1/4, 1/6) converges
     # fast with the grid (at most 0.9%, 0.2% and 0.01% off at 24, 48 and 96
-    # nodes per axis, against 192); the integrator answers as the one-shot
-    # function. Without the mirror's sectors, the crossings of the even and
-    # odd bands (ZO with TA and LA) are kinks of the composite bands: up to
-    # 5.6% off at 24 nodes, and still 2.8% at 48
+    # nodes per axis, against 192), with the bands sorted within the
+    # mirror's sectors; the integrator answers as the one-shot function
     pytest.importorskip("phonopy")
     data = os.path.join(LOWDIM_DATA, "graphene")
     if not os.path.exists(os.path.join(data, "FORCE_CONSTANTS")):

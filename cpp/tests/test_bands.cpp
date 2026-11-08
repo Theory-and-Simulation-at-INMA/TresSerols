@@ -116,9 +116,9 @@ TEST(Hermite, ReproducesACubicPolynomial)
 
 TEST(Cardano, RootsAreAccurateWhenTheDepressedCubicHasSmallP)
 {
-    // a line of a CsCl band (p = -9e-6): the formula with the other sign
-    // of the discriminant's root cancels to noise and gave the roots
-    // 0.367, 1.314 +- 0.546i instead of -0.0747, 1.535 +- 0.929i
+    // a line of a CsCl band (p = -9e-6), where the formula with the other
+    // sign of the discriminant's root cancels to noise; the roots are
+    // -0.0747 and 1.535 +- 0.929i
     const double a[4] = {2.2946704575098757 - 2.2463772676214213,
                          0.60068889494899702, -0.6017385759148095,
                          0.20092941896172087};
@@ -1108,8 +1108,7 @@ TEST(Quadrature, NearlyTangentLinesAreNoCrossings)
     // crossing have a conjugate pair just off the real axis (-1e-12 +- 9e-7
     // i on a line 2e-9 from it), which is no crossing. g of the cube at W =
     // 7.9957 against the derivative of the volume below W on a 1024^3
-    // midpoint grid (2.0912 - 2.0913 for h = 1e-3, 5e-4); counting the pair
-    // as two real roots gave 12.9.
+    // midpoint grid (2.0912 - 2.0913 for h = 1e-3, 5e-4).
     const std::array<double, 64> c{
         7.91390937390148,        0.17991089952340716,
         0.0710346619213844,      -0.04202324891051168,
@@ -1156,9 +1155,7 @@ TEST(Quadrature, CrossingsNextToADoubleRootCount)
     // A cube of Si (a band of the 12^3 grid) certified whole along x: at W
     // = 1065.67 some lines cross next to a second real root just outside
     // the leaf, and the root finder returns the two as a pair ~1e-8 off the
-    // real axis. The crossing is decided by the sign change of E - W at the
-    // line's ends; a threshold on the imaginary part (1e-9) lost it, and N
-    // and g came out 1.75e-3 and 1 % low. Against the oracle
+    // real axis; the crossing must still count. Against the oracle
     // (tres_serols_oracle, tolerance 1e-9).
     const std::array<double, 64> c{
         1070.8628917940441,  161.65896857261393,    147.3186980760992,

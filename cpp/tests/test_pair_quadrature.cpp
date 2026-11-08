@@ -279,11 +279,10 @@ TEST(PairQuadrature, EnergyAtADegenerateCorner)
 {
     // A pair patch (S, then v) from InAs's TA pair (ShengBTE's Test-VASP
     // force constants, 12^3 grid), touching along a line through the cube's
-    // first corner, at W equal to the band value at that corner: the edges'
-    // double roots at the corner (found only to ~sqrt(eps)) used to cut
-    // slivers whose lines passed through the apex (g ~ 4e11). g and Re G
-    // must be continuous in W there (to the quadrature's accuracy at the
-    // apex of an uncertified leaf, ~1e-4).
+    // first corner, at W equal to the band value at that corner, where the
+    // edges have double roots at the corner (found only to ~sqrt(eps)). g
+    // and Re G must be continuous in W there (to the quadrature's accuracy
+    // at the apex of an uncertified leaf, ~1e-4).
     static const double coeffs[256] = {
         171.67988654618216,      -1.5527212583984823e-15,
         17.526810901707687,      -1.3341633254366236,
@@ -435,9 +434,7 @@ TEST(PairQuadrature, ShiftedPairTouchingAtACorner)
     // Sheets E0 + c(x) +- |v(x)| / 2 touching along the x axis, c's
     // minimum at the first corner, as at an optical doublet of BAs (E0 =
     // 13451.77). Shifted by E0, with W, any pair must give what it gives
-    // unshifted: P assembled as W^2 - W s + (s^2 - d) / 4 lost the small
-    // coefficients to the cancellation of W^2 and s^2 / 4 (at one W, an
-    // exact double root at the corner and Re G ~ 1e272).
+    // unshifted, however close W is to the pair's own energy.
     const double E0 = 13451.769998005115;
     auto run = [](double shift, const std::vector<double>& w,
                   int depth) {
