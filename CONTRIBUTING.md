@@ -17,8 +17,11 @@ documentation, with the gallery's examples run, builds with
 `uv run --group docs sphinx-build -W docs docs/_build/html` (Doxygen and
 LaTeX with dvisvgm are needed).
 
-All three suites must pass before a change is merged; the CI runs them,
-and builds the documentation, on every pull request.
+All three suites must pass before a change is merged. The CI runs them,
+and builds the documentation, when a release tag (`v*`) is pushed; to
+run it on a commit before tagging, start the workflows by hand ("Run
+workflow" on the repository's Actions page, or `gh workflow run
+tests.yml`).
 
 ## Reference data
 

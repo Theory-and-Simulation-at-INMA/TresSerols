@@ -2,11 +2,11 @@ name: docs
 
 # Builds the documentation (the user guide, the gallery, whose examples run
 # here, and the API reference) as a check. Nothing is published: a
-# deployment to GitHub Pages is for when the repository is public.
+# deployment to GitHub Pages is for when the repository is public. Runs
+# when a release tag is pushed, or by hand ("Run workflow").
 on:
   push:
-    branches: [trunk]
-  pull_request:
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:

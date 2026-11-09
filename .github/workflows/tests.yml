@@ -1,9 +1,10 @@
 name: tests
 
+# Runs when a release tag is pushed, or by hand ("Run workflow").
 on:
   push:
-    branches: [trunk]
-  pull_request:
+    tags: ["v*"]
+  workflow_dispatch:
 
 jobs:
   tests:
