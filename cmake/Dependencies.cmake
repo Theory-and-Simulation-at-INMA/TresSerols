@@ -1,12 +1,26 @@
 # Third-party C/C++ dependencies, fetched at pinned versions (tarball + SHA256)
-# into the build directory. Nothing is read from or written to the system.
+# into the build directory. Nothing is read from or written to the system,
+# except the archives in TRES_SEROLS_DOWNLOAD_DIR when it is set.
 include(FetchContent)
+
+# Where the archives are kept: an archive already there with the right
+# SHA256 is not downloaded again (offline builds, a CI cache). Empty: in
+# the build directory. The environment variable of the same name is the
+# default (it reaches builds started by pip or uv too).
+set(TRES_SEROLS_DOWNLOAD_DIR "$ENV{TRES_SEROLS_DOWNLOAD_DIR}" CACHE PATH
+    "Directory for the dependencies' archives (empty: the build directory)")
+set(_tsrls_download)
+if(TRES_SEROLS_DOWNLOAD_DIR)
+    set(_tsrls_download DOWNLOAD_DIR ${TRES_SEROLS_DOWNLOAD_DIR})
+endif()
 
 # --- Eigen (header-only linear algebra) ------------------------------------
 FetchContent_Declare(
     eigen
     URL https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz
     URL_HASH SHA256=e9c326dc8c05cd1e044c71f30f1b2e34a6161a3b6ecf445d56b53ff1669e3dec
+    DOWNLOAD_NAME eigen-5.0.1.tar.gz
+    ${_tsrls_download}
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     SOURCE_SUBDIR do-not-configure # headers only: skip Eigen's own CMake
 )
@@ -24,6 +38,8 @@ FetchContent_Declare(
     fmt
     URL https://github.com/fmtlib/fmt/archive/refs/tags/12.2.0.tar.gz
     URL_HASH SHA256=8b852bb5aa6e7d8564f9e81394055395dd1d1936d38dfd3a17792a02bebd7af0
+    DOWNLOAD_NAME fmt-12.2.0.tar.gz
+    ${_tsrls_download}
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 # static, linked into libtres_serols (whatever BUILD_SHARED_LIBS says)
@@ -50,8 +66,13 @@ if(TRES_SEROLS_WITH_OPENBLAS)
     set(_ob_prefix ${CMAKE_BINARY_DIR}/_deps/openblas-install)
     set(_ob_lib ${_ob_prefix}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}openblas${CMAKE_STATIC_LIBRARY_SUFFIX})
     ExternalProject_Add(openblas_external
+        # the release archive, and SourceForge's identical copy if GitHub
+        # fails (tried in order; the hash holds for both)
         URL https://github.com/OpenMathLib/OpenBLAS/releases/download/v0.3.34/OpenBLAS-0.3.34.tar.gz
+            https://downloads.sourceforge.net/project/openblas/v0.3.34/OpenBLAS-0.3.34.tar.gz
         URL_HASH SHA256=cd7e129868320cc2d033afa920e31202dfe0b8066a5b66661900ccc0f197dfed
+        DOWNLOAD_NAME OpenBLAS-0.3.34.tar.gz
+        ${_tsrls_download}
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         PREFIX ${CMAKE_BINARY_DIR}/_deps/openblas
         INSTALL_DIR ${_ob_prefix}
@@ -93,6 +114,8 @@ if(TRES_SEROLS_BUILD_TESTS)
         googletest
         URL https://github.com/google/googletest/archive/refs/tags/v1.18.0.tar.gz
         URL_HASH SHA256=6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5
+        DOWNLOAD_NAME googletest-1.18.0.tar.gz
+        ${_tsrls_download}
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(googletest)

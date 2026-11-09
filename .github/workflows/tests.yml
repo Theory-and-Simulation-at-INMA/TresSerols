@@ -8,11 +8,20 @@ on:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    env:
+      # the dependencies' archives (cmake/Dependencies.cmake), kept between
+      # runs: a run downloads them only when that file changes
+      TRES_SEROLS_DOWNLOAD_DIR: ${{ github.workspace }}/.deps
     steps:
       - uses: actions/checkout@v4
 
       - name: Compilers and build tools
         run: sudo apt-get update && sudo apt-get install -y ninja-build gfortran
+
+      - uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-${{ hashFiles('cmake/Dependencies.cmake') }}
 
       - uses: astral-sh/setup-uv@v6
 
@@ -25,13 +34,8 @@ jobs:
           uv sync --all-groups
           uv run pytest -q -rP
 
-      - name: C++ library and tests
-        run: |
-          cmake -S . -B build/cpp -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build/cpp
-          ctest --test-dir build/cpp --output-on-failure
-
-      - name: Fortran interface and tests
+      # the C++ suite runs here too: the Fortran build has every C++ test
+      - name: C++ library, Fortran interface and their tests
         run: |
           cmake -S . -B build/fortran -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DTRES_SEROLS_BUILD_FORTRAN=ON

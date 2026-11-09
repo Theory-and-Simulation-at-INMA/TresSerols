@@ -15,8 +15,16 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # the dependencies' archives, kept between runs (as in tests.yml)
+      TRES_SEROLS_DOWNLOAD_DIR: ${{ github.workspace }}/.deps
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-${{ hashFiles('cmake/Dependencies.cmake') }}
 
       - name: Doxygen, and LaTeX with dvisvgm for the formulas
         run: |

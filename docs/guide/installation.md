@@ -16,7 +16,10 @@ development tools (pytest, phonopy, matplotlib, pre-commit; `uv.lock`).
 Building needs a C++17 compiler, CMake ≥ 3.24 and network access on the
 first build: the C and C++ dependencies are fetched at pinned versions
 (checked by SHA-256) into the build directory, and nothing is installed
-system-wide:
+system-wide. To keep the archives between builds, or to build offline,
+point `TRES_SEROLS_DOWNLOAD_DIR` (a CMake option, or an environment
+variable of that name) at a directory: an archive already there with the
+right checksum is not downloaded again.
 
 | Dependency | Version | Used for |
 |---|---|---|
