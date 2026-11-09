@@ -4,6 +4,11 @@
 
 # TresSerols
 
+[![tests](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/actions/workflows/tests.yml/badge.svg?event=push)](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/actions/workflows/tests.yml)
+![DOI: pending](https://img.shields.io/badge/DOI-pending-lightgrey.svg)
+![PyPI: coming soon](https://img.shields.io/badge/PyPI-coming_soon-lightgrey.svg)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 Brillouin-zone integration of densities of states and Green's functions
 of band structures (phonons, electrons or any other quasiparticle) from
 tricubic interpolation on a periodic grid, with no smearing.
