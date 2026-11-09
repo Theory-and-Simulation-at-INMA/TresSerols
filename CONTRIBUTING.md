@@ -25,9 +25,14 @@ and builds the documentation, on every pull request.
 `tests/test_reference.py` compares five cases with `tests/reference/*.npz`
 at rounding level (relative 1e-9), which holds only on the machine that
 generated them: elsewhere a few ulps of difference in the inputs move g
-and Re G by up to 1e-4 near critical points, and the CI sets
-`TRES_SEROLS_REFERENCE_RTOL=1e-3`. When a change of results is intended,
-check it first
+and Re G by up to 2.3e-4 near critical points, and the CI sets
+`TRES_SEROLS_REFERENCE_RTOL=1e-2`. It is a change detector; correctness
+is the business of the other tests, which compare with closed forms and
+independent references at tolerances that hold on any machine. The test
+data must not depend on the machine either: where bands are degenerate,
+the eigenvectors an eigensolver returns are arbitrary, so the fixtures
+fix the basis (`tests/test_basis_invariance.py`). When a change of
+results is intended, check it first
 (against a closed form, an independent reference or a finer grid), then
 regenerate the affected cases with `tests/reference/generate.py` and say
 in the commit what moved and by how much.

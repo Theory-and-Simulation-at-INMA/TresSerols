@@ -163,6 +163,30 @@ class DegeneracyReport:
         )
 
 
+# The direction that fixes the basis of a set of degenerate bands (in the
+# coordinates of the velocity matrices), phonopy's for its group velocities
+FIXED_DIRECTION = np.array([1.0, 2.0, 3.0]) / np.sqrt(14.0)
+
+
+def band_gradients(
+    V: np.ndarray, groups, direction: np.ndarray = FIXED_DIRECTION
+) -> np.ndarray:
+    """The bands' gradients (n, d) at one node from the velocity matrices
+    V (d, n, n) in the eigenbasis: their diagonal, except within each group
+    of degenerate bands (lists of band indices), whose basis -- arbitrary
+    in an eigensolver's output -- is fixed as the one that diagonalizes
+    direction . V. The gradients then do not depend on the eigensolver's
+    choice."""
+    grad = np.einsum("ann->na", V).real.copy()  # a view of V otherwise
+    for g in groups:
+        if len(g) < 2:
+            continue
+        block = V[:, g][:, :, g]
+        _, R = np.linalg.eigh(np.einsum("a,anm->nm", direction, block))
+        grad[g] = np.einsum("nk,anm,mk->ka", R.conj(), block, R).real
+    return grad
+
+
 def periodic_components(mask: np.ndarray) -> tuple[np.ndarray, int]:
     """Label the 26-connected components of a periodic (Na, Nb, Nc) boolean
     array. Returns (labels, n_components); labels are 1..n, 0 = background."""

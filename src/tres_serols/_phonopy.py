@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ._degeneracy import band_gradients
 from ._pairs import remove_position_phases, velocity_matrices_to_periodic_gauge
 from .grid import PhononGrid
 
@@ -26,14 +27,6 @@ def _grid_qpoints(shape) -> np.ndarray:
     return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
 
 
-# Phonopy's group velocities, without its division by 2 omega and its zero
-# below a cutoff frequency (where unstable modes lie): within a set of
-# degenerate bands, the diagonal of the Cartesian velocity matrices in the
-# basis that diagonalizes them along this direction, then the average over
-# the rotations that leave q in place
-_PERTURBATION = np.array([1.0, 2.0, 3.0]) / np.sqrt(14.0)
-
-
 def _site_rotations(ph, q):
     """The Cartesian rotations of reciprocal space that leave q in place,
     or None without symmetry (phonopy's choice for its group
@@ -53,18 +46,16 @@ def _site_rotations(ph, q):
 def _gradients(W, V, rotations):
     """The bands' Cartesian gradients (n, 3) at one node from the
     eigenvalues W (n), the Cartesian velocity matrices V (3, n, n) and
-    the node's rotations."""
+    the node's rotations: phonopy's group velocities without its division
+    by 2 omega and its zero below a cutoff frequency (where unstable modes
+    lie), i.e. degenerate bands in the basis fixed along (1, 2, 3)
+    (Cartesian), then the average over the rotations that leave q in
+    place."""
     from phonopy.phonon.degeneracy import degenerate_sets
 
     # phonopy's grouping of degenerate bands, on its signed frequencies
     f = np.sign(W) * np.sqrt(np.abs(W)) / (2.0 * np.pi)
-    grad = np.einsum("ann->na", V).real.copy()  # a view of V otherwise
-    for deg in degenerate_sets(f):
-        if len(deg) == 1:
-            continue
-        block = V[:, deg][:, :, deg]
-        _, R = np.linalg.eigh(np.einsum("a,anm->nm", _PERTURBATION, block))
-        grad[deg] = np.einsum("nk,anm,mk->ka", R.conj(), block, R).real
+    grad = band_gradients(V, degenerate_sets(f))
     if rotations:
         grad = sum(grad @ r.T for r in rotations) / len(rotations)
     return grad

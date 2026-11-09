@@ -19,11 +19,12 @@ _spec.loader.exec_module(generate)
 
 # Relative to each quantity's largest magnitude. By default rounding level,
 # which holds only on the machine that generated the data: the results are
-# sensitive to rounding (g and Re G move by up to 1e-4 when the grid data
-# change by a few ulps), so a change that only reorders arithmetic can
-# need a re-baseline too, after checking it (see generate.py). Other
-# machines (another CPU, BLAS kernel or libm; the CI) set
-# TRES_SEROLS_REFERENCE_RTOL to the cross-machine level, 1e-3.
+# sensitive to rounding (silicon's g and Re G move by up to 2.3e-4 when
+# the grid data change by a few ulps; another BLAS kernel or thread count
+# moves nothing beyond rounding), so a change that only reorders
+# arithmetic can need a re-baseline too, after checking it (see
+# generate.py). Other machines (the CI) set TRES_SEROLS_REFERENCE_RTOL to
+# the cross-machine level, 1e-2 (ten times that, rounded up).
 RTOL = float(os.environ.get("TRES_SEROLS_REFERENCE_RTOL", "1e-9"))
 
 
@@ -45,6 +46,9 @@ def test_reference(case):
         report.append(
             (key, err[i] / np.abs(want).max(), float(ref["W_query"][i[-1]]))
         )
-    assert all(r < RTOL for _, r, _ in report), f"{case}: " + "; ".join(
+    # printed on every run (the CI shows it with -rP): the margins
+    text = f"{case}: " + "; ".join(
         f"{key} {r:.2e} at W = {W:.4g}" for key, r, W in report
     )
+    print(text)
+    assert all(r < RTOL for _, r, _ in report), text

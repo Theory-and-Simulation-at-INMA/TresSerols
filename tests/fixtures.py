@@ -253,6 +253,31 @@ class TouchingPairModel:
 # --- Spring crystal ------------------------------------------------------------
 
 
+def degenerate_groups(W, tol):
+    """Runs of sorted eigenvalues W (n) closer than tol, as lists of band
+    indices."""
+    groups, start = [], 0
+    for i in range(1, len(W) + 1):
+        if i == len(W) or W[i] - W[i - 1] >= tol:
+            groups.append(list(range(start, i)))
+            start = i
+    return groups
+
+
+def node_gradients(W, V):
+    """The bands' gradients (m, n, d) from the eigenvalues W (m, n) and the
+    velocity matrices V (m, d, n, n) at m nodes: within a set of degenerate
+    bands, in the basis fixed by tres_serols' rule, not the eigensolver's
+    (which differs between LAPACK builds, and with it the test data)."""
+    from tres_serols._degeneracy import band_gradients
+
+    tol = 1e-9 * np.abs(W).max()
+    grad = np.real(np.einsum("maii->mia", V)).copy()  # a view of V otherwise
+    for k in np.flatnonzero((np.diff(W, axis=-1) < tol).any(axis=-1)):
+        grad[k] = band_gradients(V[k], degenerate_groups(W[k], tol))
+    return grad
+
+
 class SpringCrystal:
     """Harmonic crystal with central springs between atoms closer than a
     cutoff; spring constant k(d) depends only on the distance, so the model
@@ -329,7 +354,7 @@ class SpringCrystal:
             1,
         )
         V = np.conj(U.swapaxes(-1, -2))[:, None] @ dD @ U[:, None]
-        grad = np.real(np.einsum("maii->mia", V))
+        grad = node_gradients(W, V)
         n = W.shape[-1]
         return (
             np.moveaxis(W.reshape(shape + (n,)), -1, 0),
