@@ -189,6 +189,10 @@ module tres_serols
         !> detection of touching bands
         real(c_double) :: alpha = 1
         integer :: max_point_span = 5
+        !> three dimensions only: a cube needing two pairs that share a band
+        !> keeps the one with the smaller gap at its corners (.false.: it
+        !> integrates the three bands on their own)
+        logical :: resolve_conflicts = .true.
         !> a block's cube keeps its treatment only if the block's subspace
         !> turns by less than acos(min_overlap) between adjacent nodes
         real(c_double) :: min_overlap = 0.5_c_double
@@ -2070,6 +2074,8 @@ contains
             c%acoustic_max_depth = o%acoustic_max_depth
             c%alpha = o%alpha
             c%max_point_span = o%max_point_span
+            c%resolve_conflicts = merge(1_c_int, 0_c_int, &
+                                        o%resolve_conflicts)
             c%min_overlap = o%min_overlap
             c%volume_prefactor = o%volume_prefactor
             c%num_threads = o%num_threads

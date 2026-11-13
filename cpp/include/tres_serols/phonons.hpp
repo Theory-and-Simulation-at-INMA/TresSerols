@@ -89,7 +89,7 @@ struct PhononOptions
     /// a cube needing two pairs that share a band keeps the one with the
     /// smaller gap at its corners, instead of integrating both per band
     /// (plan_channels)
-    bool resolve_conflicts = false;
+    bool resolve_conflicts = true;
     /// a block's cube keeps its treatment only if the block's subspace turns
     /// by less than \f$\arccos(\texttt{min\_overlap})\f$ between adjacent
     /// nodes of the stencil

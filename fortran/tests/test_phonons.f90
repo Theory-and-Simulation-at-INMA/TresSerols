@@ -69,6 +69,8 @@ program test_phonons
                options%acoustic_max_depth == c_options%acoustic_max_depth &
                .and. options%alpha == c_options%alpha .and. &
                options%max_point_span == c_options%max_point_span .and. &
+               (options%resolve_conflicts .eqv. &
+                (c_options%resolve_conflicts /= 0)) .and. &
                options%min_overlap == c_options%min_overlap .and. &
                options%volume_prefactor == c_options%volume_prefactor .and. &
                options%num_threads == c_options%num_threads .and. &

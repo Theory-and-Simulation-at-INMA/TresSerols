@@ -333,6 +333,20 @@ two bands, and $N$, $g$ and $G$ of the pair follow from
 $\det(W - H_\text{eff})$. Everything else goes through the per-band path.
 See the article (touching pairs) for the derivation and the detection rules.
 
+The pair treatment also helps in cubes where the two bands come close
+without touching: the sorted bands, $\tfrac12(S \mp \lvert\mathbf
+v\rvert)$, have a branch point where $\lvert\mathbf v\rvert^2$ vanishes,
+possibly at complex wavevectors, and within about a cube of it per-band
+patches lose accuracy while $S$ and $\mathbf v$ stay smooth. A cube can
+need two pairs that share a band, bands $b, b+1$ and $b+1, b+2$. By
+default (`BlockOptions(resolve_conflicts=True)`, three dimensions only) it
+keeps the pair with the smaller gap at its corners and integrates the
+third band on its own. With `resolve_conflicts=False` it integrates all
+three on their own. On $12^3$ grids, against $24^3$, the default halves the
+error of boron arsenide's $g$ and $\operatorname{Re} G$ over the acoustic
+bands' range (0.87 → 0.61 % and 1.41 → 0.66 %), improves TiNiSn by 1–3 %
+and leaves silicon unchanged, at no cost in runtime.
+
 (phonons-acoustic-gamma)=
 
 ## The acoustic bands at $\Gamma$

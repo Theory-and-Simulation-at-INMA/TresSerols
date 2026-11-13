@@ -1,8 +1,10 @@
 #include "tres_serols/degeneracy.hpp"
+#include "tres_serols/errors.hpp"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <tuple>
 
 using namespace tres_serols;
 
@@ -86,4 +88,66 @@ TEST(Degeneracy, AGenuineTripleContactStaysPerBand)
     EXPECT_EQ(count(p.triple_cubes), 8);
     EXPECT_EQ(count(p.conflict_cubes), 0);
     EXPECT_NE(p.summary().find("three bands meet"), std::string::npos);
+}
+
+namespace
+{
+
+// as plan_with(true, true, 10), with uniform corner gaps per pair
+ChannelPlan plan_with_gaps(double gap01, double gap12,
+                           const std::set<BandPair>* allowed = nullptr)
+{
+    const GridShape s(6, 6, 6);
+    GridMask m(s.n_nodes(), 0);
+    m[s.flat(3, 3, 3)] = 1;
+    const std::vector<double> triple(s.n_nodes(), 10.0);
+    const std::vector<std::vector<double>> gaps{
+        std::vector<double>(s.n_nodes(), gap01),
+        std::vector<double>(s.n_nodes(), gap12)};
+    return plan_channels(s, 3, {m, m}, {triple}, 1.0, allowed, &gaps);
+}
+
+} // namespace
+
+TEST(Degeneracy, AConflictKeepsThePairWithTheSmallerCornerGap)
+{
+    for (const auto& [gap01, gap12, kept] :
+         {std::tuple{0.1, 0.2, BandPair{0, 1}},
+          std::tuple{0.2, 0.1, BandPair{1, 2}},
+          std::tuple{0.1, 0.1, BandPair{0, 1}}}) {
+        const ChannelPlan p = plan_with_gaps(gap01, gap12);
+        ASSERT_EQ(p.pair_cubes.size(), 1u);
+        EXPECT_EQ(count(p.pair_cubes.at(kept)), 8);
+        EXPECT_EQ(count(p.conflict_cubes) + count(p.triple_cubes), 0);
+        // every (band, cube) exactly once
+        const Index n = 216;
+        const GridMask& pair = p.pair_cubes.at(kept);
+        for (Index c = 0; c < n; ++c)
+            for (Index b = 0; b < 3; ++b)
+                EXPECT_EQ(
+                    p.single_cubes[b * n + c] +
+                        ((b == kept[0] || b == kept[1]) ? pair[c] : 0),
+                    1);
+    }
+}
+
+TEST(Degeneracy, APairNotAllowedGivesWayInAConflict)
+{
+    const std::set<BandPair> only12{{1, 2}};
+    const ChannelPlan p = plan_with_gaps(0.1, 0.2, &only12);
+    ASSERT_EQ(p.pair_cubes.size(), 1u);
+    EXPECT_EQ(count(p.pair_cubes.at({1, 2})), 8);
+    EXPECT_EQ(count(p.conflict_cubes), 0);
+}
+
+TEST(Degeneracy, CornerGapsMustCoverEveryPairAndCube)
+{
+    const GridShape s(6, 6, 6);
+    const GridMask none(s.n_nodes(), 0);
+    const std::vector<double> triple(s.n_nodes(), 10.0);
+    const std::vector<std::vector<double>> short_gaps{
+        std::vector<double>(s.n_nodes(), 1.0)};
+    EXPECT_THROW((void)plan_channels(s, 3, {none, none}, {triple}, 1.0,
+                                     nullptr, &short_gaps),
+                 InvalidInput);
 }

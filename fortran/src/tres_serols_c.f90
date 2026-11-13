@@ -154,6 +154,7 @@ module tres_serols_c
         integer(c_int) :: acoustic_max_depth
         real(c_double) :: alpha
         integer(c_int64_t) :: max_point_span
+        integer(c_int) :: resolve_conflicts
         real(c_double) :: min_overlap
         real(c_double) :: volume_prefactor
         integer(c_int) :: num_threads

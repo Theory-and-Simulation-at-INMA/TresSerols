@@ -264,7 +264,11 @@ typedef struct
     int acoustic_max_depth; /**< default 2 */
     double alpha;           /**< detection, default 1 */
     int64_t max_point_span; /**< detection, default 5 */
-    double min_overlap;     /**< default 0.5 */
+    /** three dimensions only: nonzero (default 1): a cube needing two
+     * pairs that share a band keeps the one with the smaller gap at its
+     * corners; zero: it integrates the three bands on their own */
+    int resolve_conflicts;
+    double min_overlap; /**< default 0.5 */
     double volume_prefactor;
     int num_threads;
     int fd_order; /**< 2 or 4, default 4 */

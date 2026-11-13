@@ -366,8 +366,8 @@ class BlockOptions:
         cone, say); larger ones as extended (lines, surfaces).
     resolve_conflicts : bool
         Three dimensions only: a cube that needs two pairs sharing a band
-        keeps the pair with the smaller gap at its corners, instead of
-        integrating the three bands on their own.
+        keeps the pair with the smaller gap at its corners (default);
+        False integrates the three bands on their own there.
     min_overlap : float
         A block's cube keeps its treatment only if the block's subspace
         turns by less than :math:`\arccos(\texttt{min\_overlap})` between
@@ -383,7 +383,7 @@ class BlockOptions:
 
     alpha: float = 1.0
     max_point_span: int = 5
-    resolve_conflicts: bool = False
+    resolve_conflicts: bool = True
     min_overlap: float = 0.5
     fd_order: int = 4
     pair_max_depth: int = 1

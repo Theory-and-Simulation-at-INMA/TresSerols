@@ -2412,7 +2412,7 @@ PYBIND11_MODULE(_core, m)
             py::arg("max_depth") = 6, py::arg("pair_max_depth") = 1,
             py::arg("acoustic_max_depth") = 2, py::arg("alpha") = 1.0,
             py::arg("max_point_span") = 5,
-            py::arg("resolve_conflicts") = false,
+            py::arg("resolve_conflicts") = true,
             py::arg("min_overlap") = 0.5,
             py::arg("volume_prefactor") = 1.0,
             py::arg("num_threads") = 0, py::arg("fd_order") = 4,

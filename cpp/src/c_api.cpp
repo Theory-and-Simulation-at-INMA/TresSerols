@@ -715,6 +715,7 @@ void tsrls_phonon_options_default(tsrls_phonon_options* options)
     options->acoustic_max_depth = d.acoustic_max_depth;
     options->alpha = d.alpha;
     options->max_point_span = d.max_point_span;
+    options->resolve_conflicts = d.resolve_conflicts ? 1 : 0;
     options->min_overlap = d.min_overlap;
     options->volume_prefactor = d.volume_prefactor;
     options->num_threads = d.num_threads;
@@ -874,6 +875,7 @@ static tsrls_status phonon_path(const tsrls_phonon_grid* grid,
         po.acoustic_max_depth = o.acoustic_max_depth;
         po.alpha = o.alpha;
         po.max_point_span = static_cast<Index>(o.max_point_span);
+        po.resolve_conflicts = o.resolve_conflicts != 0;
         po.min_overlap = o.min_overlap;
         po.volume_prefactor = o.volume_prefactor;
         po.num_threads = o.num_threads;
