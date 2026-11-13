@@ -707,10 +707,25 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
                     double xi[6], wi[6];
                     gauss_legendre_interval(ibp[iseg], ibp[iseg + 1],
                                             xi, wi);
-                    for (int ii = 0; ii < 6; ++ii)
-                        line(along_axis.at(xo_all[node], xi[ii]), W,
-                             wo_all[node] * wi[ii], line_cache, w_idx,
+                    for (int ii = 0; ii < 6; ++ii) {
+                        const LineData L =
+                            along_axis.at(xo_all[node], xi[ii]);
+                        const double weight = wo_all[node] * wi[ii];
+                        // without Re G, a line outside both sheets' range
+                        // (its Bernstein bounds) needs no roots: g = 0, N
+                        // a step (about a fifth of these lines)
+                        if (!want_re_g) {
+                            FarLine f(L, far_rule);
+                            if (sink.far(w_idx, f, W, a_span, weight,
+                                         xo_all[node], xi[ii])) {
+                                if (counted)
+                                    ++st->n_far_lines;
+                                continue;
+                            }
+                        }
+                        line(L, W, weight, line_cache, w_idx,
                              xo_all[node], xi[ii]);
+                    }
                 }
             }
         }
