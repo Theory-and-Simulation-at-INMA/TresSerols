@@ -107,6 +107,18 @@ void scan_block3_cubes(const double* H_coeffs, int n_cubes,
 // The same over a list of patches. want_re_g = false: the DOS path (N and g
 // only; ReG_out left at 0). far_rule = false: no far-line rule, every
 // line by its roots (tests).
+// The Green's path's energies at which the whole cube is within a tensor
+// Gauss rule's rigorous bound (box_rule.hpp; Bauer-Fike from the centre
+// matrix of the components' Bernstein ranges): N (0, or 3 above the three
+// sheets) into vol and Re G = int Tr (W - H)^-1 into regf, g = 0, in
+// cube-local volume. The other energies' indices go to `near`, for the
+// leaves (block3_cube_scan).
+void block3_far_energies(const Block3Patch& patch,
+                         const std::vector<double>& W_query,
+                         std::vector<double>& vol,
+                         std::vector<double>& regf,
+                         std::vector<std::size_t>& near);
+
 void scan_block3_patches(const std::vector<Block3Patch>& patches,
                          const double* W_query, int n_W, int max_depth,
                          int num_threads, double* N_out,

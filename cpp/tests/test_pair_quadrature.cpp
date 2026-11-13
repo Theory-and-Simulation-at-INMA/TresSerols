@@ -120,6 +120,13 @@ TEST(PairQuadrature, FarLineRuleMatchesTheLineIntegrals)
         e.push_back(-2.0 + 10.0 * i / 399.0);
     const Scan with = scan(patches, e, true);
     const Scan without = scan(patches, e, false);
+    // most energies by the cube rule (pair_far_energies), the rest by the
+    // leaves' far lines and roots
+    std::vector<double> v0(e.size()), r0(e.size());
+    std::vector<std::size_t> near;
+    pair_far_energies(patches[0], e, v0, r0, near);
+    EXPECT_LT(near.size(), e.size() / 2);
+    EXPECT_GT(near.size(), 0u);
     EXPECT_GT(with.stats.n_far_lines, 0);
     EXPECT_EQ(without.stats.n_far_lines, 0);
     EXPECT_LT(max_rel_dev(with.N, without.N), 1e-13);
@@ -152,6 +159,11 @@ TEST(Block3Quadrature, FarLineRuleMatchesTheLineIntegrals)
                             (*out)[2].data(),
                             on ? &st_with : &st_without, true, on);
     }
+    std::vector<double> v0(e.size()), r0(e.size());
+    std::vector<std::size_t> near;
+    block3_far_energies(p, e, v0, r0, near); // 111 of 300 taken
+    EXPECT_LT(near.size(), 3 * e.size() / 4);
+    EXPECT_GT(near.size(), 0u);
     EXPECT_GT(st_with.n_far_lines, 0);
     EXPECT_EQ(st_without.n_far_lines, 0);
     EXPECT_LT(max_rel_dev(with[0], without[0]), 1e-13); // N

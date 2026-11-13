@@ -1,6 +1,8 @@
 #include "block3_quadrature.hpp"
 
+#include "box_rule.hpp"
 #include "corner_weights.hpp"
+#include "poly3.hpp"
 #include "rational_line.hpp"
 #include "line_tools.hpp"
 
@@ -983,6 +985,8 @@ void scan_block3_patches(const std::vector<Block3Patch>& patches,
 #else
         const int tid = 0;
 #endif
+        std::vector<std::size_t> near;
+        std::vector<double> e_near, v_near, r_near, g_near;
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic)
 #endif
@@ -1000,9 +1004,31 @@ void scan_block3_patches(const std::vector<Block3Patch>& patches,
                                              (l.hi[1] - l.lo[1]) *
                                              (l.hi[2] - l.lo[2]);
                 }
-            block3_cube_scan(patch, leaves, W_query, t_N[tid],
-                             t_ReG[tid], t_dos[tid], &st, want_re_g,
-                             far_rule);
+            if (!(want_re_g && far_rule)) {
+                block3_cube_scan(patch, leaves, W_query, t_N[tid],
+                                 t_ReG[tid], t_dos[tid], &st, want_re_g,
+                                 far_rule);
+                continue;
+            }
+            // the energies far from the whole cube by one tensor rule;
+            // only the others go through the leaves
+            block3_far_energies(patch, W_query, t_N[tid], t_ReG[tid],
+                                near);
+            if (near.empty())
+                continue;
+            e_near.resize(near.size());
+            for (std::size_t i = 0; i < near.size(); ++i)
+                e_near[i] = W_query[near[i]];
+            v_near.assign(near.size(), 0.0);
+            r_near.assign(near.size(), 0.0);
+            g_near.assign(near.size(), 0.0);
+            block3_cube_scan(patch, leaves, e_near, v_near, r_near,
+                             g_near, &st, true, true);
+            for (std::size_t i = 0; i < near.size(); ++i) {
+                t_N[tid][near[i]] += v_near[i];
+                t_ReG[tid][near[i]] += r_near[i];
+                t_dos[tid][near[i]] += g_near[i];
+            }
         }
     }
 
@@ -1017,6 +1043,105 @@ void scan_block3_patches(const std::vector<Block3Patch>& patches,
             stats->n_uncertified += t_stats[t].n_uncertified;
             stats->uncertified_volume += t_stats[t].uncertified_volume;
             stats->n_far_lines += t_stats[t].n_far_lines;
+        }
+    }
+}
+
+void block3_far_energies(const Block3Patch& patch,
+                         const std::vector<double>& W_query,
+                         std::vector<double>& vol,
+                         std::vector<double>& regf,
+                         std::vector<std::size_t>& near)
+{
+    near.clear();
+    // the components' centres and half-ranges (Bernstein)
+    double centre[BLOCK3_COMPONENTS], half[BLOCK3_COMPONENTS];
+    for (int c = 0; c < BLOCK3_COMPONENTS; ++c) {
+        const std::vector<double> b =
+            Poly3::from_tricubic(patch.H[c]).bernstein();
+        const auto [mn, mx] = std::minmax_element(b.begin(), b.end());
+        centre[c] = 0.5 * (*mn + *mx);
+        half[c] = 0.5 * (*mx - *mn);
+    }
+    // the centre matrix's spectrum and how far the sheets reach from it:
+    // the deviation's Frobenius norm, an entry H_ij = x + i y deviating by
+    // at most |dx| + |dy|
+    using Cd = std::complex<double>;
+    Eigen::Matrix3cd H0;
+    H0 << centre[0], Cd(centre[3], centre[4]), Cd(centre[5], centre[6]),
+        Cd(centre[3], -centre[4]), centre[1], Cd(centre[7], centre[8]),
+        Cd(centre[5], -centre[6]), Cd(centre[7], -centre[8]), centre[2];
+    const Eigen::Vector3d e =
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3cd>(
+            H0, Eigen::EigenvaluesOnly)
+            .eigenvalues();
+    double f2 =
+        half[0] * half[0] + half[1] * half[1] + half[2] * half[2];
+    for (int k = 3; k < BLOCK3_COMPONENTS; k += 2)
+        f2 += 2.0 * (half[k] + half[k + 1]) * (half[k] + half[k + 1]);
+    const double reach = std::sqrt(f2);
+    const double lo = e.minCoeff() - reach, hi = e.maxCoeff() + reach;
+    thread_local std::vector<int> rule_of;
+    rule_of.assign(W_query.size(), -1);
+    std::array<bool, box::MAX_RULE + 1> used{};
+    for (std::size_t w = 0; w < W_query.size(); ++w) {
+        const double W = W_query[w];
+        int rule = -1;
+        if (W < lo || W > hi) {
+            const double G = (e.array() - W).abs().minCoeff();
+            const double tol =
+                1e-15 * 3.0 /
+                std::max(std::abs(W - lo), std::abs(W - hi));
+            rule = box::rule_for(G, reach, 3.0, tol);
+        }
+        if (rule < 0) {
+            near.push_back(w);
+            continue;
+        }
+        rule_of[w] = rule;
+        used[rule] = true;
+        if (W > hi)
+            vol[w] += 3.0; // the three sheets below W
+    }
+    thread_local std::array<std::vector<double>, BLOCK3_COMPONENTS> at;
+    thread_local std::vector<double> weights, c1, c2, c3;
+    for (int rule = 0; rule <= box::MAX_RULE; ++rule) {
+        if (!used[rule])
+            continue;
+        for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+            box::values(patch.H[c], {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0},
+                        rule, at[c]);
+        box::weights(rule, weights);
+        // the invariants at the nodes (as gamma_quadrature's invariants)
+        const std::size_t n = weights.size();
+        c1.resize(n);
+        c2.resize(n);
+        c3.resize(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double a = at[0][i], b = at[1][i], c = at[2][i];
+            const double x1 = at[3][i], y1 = at[4][i], x2 = at[5][i],
+                         y2 = at[6][i], x3 = at[7][i], y3 = at[8][i];
+            const double n12 = x1 * x1 + y1 * y1,
+                         n13 = x2 * x2 + y2 * y2,
+                         n23 = x3 * x3 + y3 * y3;
+            const double re = x1 * x3 - y1 * y3, im = x1 * y3 + y1 * x3;
+            c1[i] = a + b + c;
+            c2[i] = a * b + a * c + b * c - n12 - n13 - n23;
+            c3[i] = a * b * c + 2.0 * (re * x2 + im * y2) - n23 * a -
+                    n13 * b - n12 * c;
+        }
+        for (std::size_t w = 0; w < W_query.size(); ++w) {
+            if (rule_of[w] != rule)
+                continue;
+            const double W = W_query[w];
+            double sum = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                // Tr (W - H)^-1 = P_W / P
+                const double P = ((W - c1[i]) * W + c2[i]) * W - c3[i];
+                const double PW = (3.0 * W - 2.0 * c1[i]) * W + c2[i];
+                sum += weights[i] * PW / P;
+            }
+            regf[w] += sum;
         }
     }
 }
