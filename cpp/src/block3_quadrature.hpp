@@ -26,6 +26,8 @@
 // closed-form line integrals; they only lose the no-fold guarantee.
 #pragma once
 
+#include "box_rule.hpp"
+
 #include <array>
 #include <complex>
 #include <vector>
@@ -117,7 +119,8 @@ void block3_far_energies(const Block3Patch& patch,
                          const std::vector<double>& W_query,
                          std::vector<double>& vol,
                          std::vector<double>& regf,
-                         std::vector<std::size_t>& near);
+                         std::vector<std::size_t>& near,
+                         int max_rule = box::MAX_RULE);
 
 // The far part of block3_cube_phase_corners: the energies at which the
 // whole cube is within the rule's bound and the rule's estimated cost

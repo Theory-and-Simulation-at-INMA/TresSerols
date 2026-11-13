@@ -1013,7 +1013,8 @@ void scan_block3_patches(const std::vector<Block3Patch>& patches,
             // the energies far from the whole cube by one tensor rule;
             // only the others go through the leaves
             block3_far_energies(patch, W_query, t_N[tid], t_ReG[tid],
-                                near);
+                                near,
+                                box::max_rule_for_lines(leaves.size()));
             if (near.empty())
                 continue;
             e_near.resize(near.size());
@@ -1109,7 +1110,7 @@ void block3_far_energies(const Block3Patch& patch,
                          const std::vector<double>& W_query,
                          std::vector<double>& vol,
                          std::vector<double>& regf,
-                         std::vector<std::size_t>& near)
+                         std::vector<std::size_t>& near, int max_rule)
 {
     near.clear();
     const Block3Enclosure enc = block3_enclosure(patch);
@@ -1119,7 +1120,9 @@ void block3_far_energies(const Block3Patch& patch,
     std::array<bool, box::MAX_RULE + 1> used{};
     for (std::size_t w = 0; w < W_query.size(); ++w) {
         const double W = W_query[w];
-        const int rule = block3_far_rule(enc, W);
+        int rule = block3_far_rule(enc, W);
+        if (rule > max_rule)
+            rule = -1; // the leaves are the cheaper
         if (rule < 0) {
             near.push_back(w);
             continue;

@@ -607,12 +607,13 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
     std::vector<double> xo_all, wo_all;
     std::vector<std::vector<double>> ibp_all;
     RootCache6 edge_cache[4], face_cache[2], line_cache;
-    // DOS path: energies outside both sheets' range on the leaf need no
-    // lines: g = 0, N is 0 or twice the leaf's volume. The range, from the
-    // patches' Bernstein bounds on the leaf: [(S_min - v)/2, (S_max + v)/2],
-    // v = |v|_max.
+    // Energies outside both sheets' range on the leaf have no breakpoint
+    // (P has no real zero on the leaf): on the DOS path they need no lines
+    // (g = 0, N is 0 or twice the leaf's volume), on the Green's path only
+    // the plain ones. The range, from the patches' Bernstein bounds on the
+    // leaf: [(S_min - v)/2, (S_max + v)/2], v = |v|_max.
     double leaf_lo = 0.0, leaf_hi = -1.0;
-    if (!want_re_g) {
+    {
         auto range = [&](const double* c) {
             const std::vector<double> b =
                 Poly3::from_tricubic(c)
@@ -638,17 +639,21 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
             sink.skip(w_idx, W > leaf_hi, leaf_volume);
             continue;
         }
+        const bool outside = W < leaf_lo || W > leaf_hi;
         double P[7];
 
         // Outer breakpoints: where P = 0 crosses the leaf's inner edges on
         // either face -- exactly where the inner-axis breakpoint set changes.
         obp.clear();
-        for (int e = 0; e < 4; ++e) {
+        for (int e = 0; e < 4 && !outside; ++e) {
             pair_polynomial(edges[e], W, P);
             rational::interior_real_roots_settled<6>(
                 P, o_lo, o_span, edge_cache[e], obp);
         }
-        finish_breakpoints(obp, o_lo, o_hi);
+        if (outside)
+            obp = {o_lo, o_hi};
+        else
+            finish_breakpoints(obp, o_lo, o_hi);
         const bool one_outer = obp.size() == 2;
 
         // Inner breakpoints: where P = 0 crosses either face, along the
@@ -659,7 +664,8 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
         if (ibp_all.size() < n_nodes)
             ibp_all.resize(n_nodes);
         bool plain = one_outer;
-        for (std::size_t oseg = 0; oseg + 1 < obp.size(); ++oseg) {
+        for (std::size_t oseg = 0; oseg + 1 < obp.size() && !outside;
+             ++oseg) {
             gauss_legendre_interval(obp[oseg], obp[oseg + 1],
                                     &xo_all[6 * oseg],
                                     &wo_all[6 * oseg]);
@@ -925,7 +931,7 @@ void pair_far_energies(const PairPatch& patch,
                        const std::vector<double>& W_query,
                        std::vector<double>& vol,
                        std::vector<double>& regf,
-                       std::vector<std::size_t>& near)
+                       std::vector<std::size_t>& near, int max_rule)
 {
     near.clear();
     const PairEnclosure enc = pair_enclosure(patch);
@@ -937,7 +943,9 @@ void pair_far_energies(const PairPatch& patch,
     std::array<bool, box::MAX_RULE + 1> used{};
     for (std::size_t w = 0; w < W_query.size(); ++w) {
         const double W = W_query[w];
-        const int rule = pair_far_rule(enc, W);
+        int rule = pair_far_rule(enc, W);
+        if (rule > max_rule)
+            rule = -1; // the leaves are the cheaper
         if (rule < 0) {
             near.push_back(w);
             continue;
@@ -1143,7 +1151,8 @@ void scan_pair_patches(const std::vector<PairPatch>& patches,
             // the energies far from the whole cube by one tensor rule;
             // only the others go through the leaves
             pair_far_energies(patch, W_query, t_N[tid], t_ReG[tid],
-                              near);
+                              near,
+                              box::max_rule_for_lines(leaves.size()));
             if (near.empty())
                 continue;
             e_near.resize(near.size());

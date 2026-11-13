@@ -215,6 +215,20 @@ inline void weights(int rule, std::vector<double>& out)
                 out[(i * n + j) * n + k] = g.w[i] * g.w[j] * g.w[k];
 }
 
+// The largest rule worth taking for a cube instead of its leaves at one
+// energy on the scalar paths: one with no more nodes than the leaves'
+// lines would evaluate (36 lines per leaf, about 8 nodes each, on the far
+// lines' rule), n^3 <= 288 n_leaves.
+inline int max_rule_for_lines(std::size_t n_leaves)
+{
+    int k = 0;
+    while (k < MAX_RULE &&
+           std::pow(double(line::GAUSS_RULE_SIZES[k + 1]), 3) <=
+               288.0 * double(n_leaves))
+        ++k;
+    return k;
+}
+
 // The smallest rule (an index of line::GAUSS_RULE_SIZES, up to MAX_RULE)
 // for an integrand with |f| <= scale / (G - reach a^9) on E_r^3 (the poles
 // at least G from the centre matrix's spectrum, which they leave by at

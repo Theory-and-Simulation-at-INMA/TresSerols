@@ -26,6 +26,8 @@
 // breakpoint-split transverse grid; they only lose the no-fold guarantee.
 #pragma once
 
+#include "box_rule.hpp"
+
 #include <array>
 #include <complex>
 #include <vector>
@@ -103,13 +105,16 @@ struct PairScanStats
 // Gauss rule's rigorous bound (box_rule.hpp; Bauer-Fike from the centre
 // matrix S/2 + v.sigma/2 of the components' Bernstein ranges): N (0, or 2
 // above both sheets) into vol and Re G = int Tr (W - H)^-1 into regf, g =
-// 0, in cube-local volume. The other energies' indices go to `near`, for
-// the leaves (pair_cube_scan).
+// 0, in cube-local volume, with rules up to max_rule (an index of
+// line::GAUSS_RULE_SIZES; larger ones cost more than the leaves'' far
+// lines, box::max_rule_for_lines). The other energies' indices go to
+// `near`, for the leaves (pair_cube_scan).
 void pair_far_energies(const PairPatch& patch,
                        const std::vector<double>& W_query,
                        std::vector<double>& vol,
                        std::vector<double>& regf,
-                       std::vector<std::size_t>& near);
+                       std::vector<std::size_t>& near,
+                       int max_rule = box::MAX_RULE);
 
 // The far part of pair_cube_phase_corners: the energies at which the whole
 // cube is within the rule's bound and the rule's estimated cost
