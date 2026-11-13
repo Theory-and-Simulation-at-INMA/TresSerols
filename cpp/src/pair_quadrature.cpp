@@ -780,6 +780,17 @@ struct PairCertifier
             return mr;
         return std::max(mr, bernstein_margin(Q[a], lo, hi));
     }
+
+    // Normalized Bernstein margin of -Q_a: > 0 means |v| > 0 and
+    // |d_a |v|| > |d_a S|, both sheets strictly monotone along a in
+    // opposite directions -- also fold-free. Where the sheets come close,
+    // though, one leaf's nodes over a whole cube do not resolve Re G, so
+    // it does not stop a cube from being divided (see decompose).
+    double opposite_margin(int a, const double lo[3],
+                           const double hi[3]) const
+    {
+        return bernstein_margin(Q[a].axpy(-2.0, Q[a]), lo, hi);
+    }
 };
 
 void decompose(const PairCertifier& cert,
@@ -800,7 +811,28 @@ void decompose(const PairCertifier& cert,
         out.push_back({lo, hi, best_axis, true});
         return;
     }
-    if (depth >= max_depth) {
+    // Below the cube level, sheets monotone in opposite directions also
+    // certify (and stop) a leaf; at the depth limit they pick its axis.
+    // Taken at the cube level too, they cost Re G accuracy (silicon (2,3)
+    // and BAs (3,4) at depth 1, against depth 3).
+    if (depth >= 1) {
+        int opp_axis = best_axis;
+        double opp = -1e300;
+        for (int a = 0; a < 3; ++a) {
+            const double m =
+                cert.opposite_margin(a, lo.data(), hi.data());
+            if (m > opp) {
+                opp = m;
+                opp_axis = a;
+            }
+        }
+        if (depth >= max_depth || opp > 0.0) {
+            out.push_back(
+                {lo, hi, opp > 0.0 ? opp_axis : best_axis, opp > 0.0});
+            return;
+        }
+    }
+    else if (depth >= max_depth) {
         out.push_back({lo, hi, best_axis, false});
         return;
     }
