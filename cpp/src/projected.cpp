@@ -340,12 +340,11 @@ void add_pairs(const Context& ctx, const Eigen::VectorXd& E,
             const PairPatch patch{pp.S[p].data(),
                                   {pp.v[p][0].data(), pp.v[p][1].data(),
                                    pp.v[p][2].data()}};
-            const auto leaves = build_pair_leaf_decomposition(
-                patch, ctx.options.pair_max_depth);
             pv.assign(n_R * 8 * 4 * e.size(), 0.0);
             delta.assign(pv.size(), 0.0);
-            pair_cube_scan_phase_corners(patch, leaves, e, ctx.theta,
-                                         pv, delta, ctx.want_re_g);
+            pair_cube_phase_corners(patch, ctx.options.pair_max_depth,
+                                    e, ctx.theta, pv, delta,
+                                    ctx.want_re_g);
         };
         // C_c = m0 1 + (m . sigma) / 2
         auto moments = [](const std::vector<Cx>& s, Index r, int c,
@@ -386,12 +385,11 @@ void add_acoustic_patches(const Context& ctx, const Eigen::VectorXd& E,
         Block3Patch patch;
         for (int k = 0; k < BLOCK3_COMPONENTS; ++k)
             patch.H[k] = s.acoustic.coeffs[list_of[p]][k].data();
-        const auto leaves = build_block3_leaf_decomposition(
-            patch, ctx.options.acoustic_max_depth);
         pv.assign(n_R * 8 * 9 * e.size(), 0.0);
         delta.assign(pv.size(), 0.0);
-        block3_cube_scan_phase_corners(patch, leaves, e, ctx.theta, pv,
-                                       delta, ctx.want_re_g);
+        block3_cube_phase_corners(patch, ctx.options.acoustic_max_depth,
+                                  e, ctx.theta, pv, delta,
+                                  ctx.want_re_g);
     };
     auto moments = [](const std::vector<Cx>& src, Index r, int c,
                       Index w, Index n_e) {

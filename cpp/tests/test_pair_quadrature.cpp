@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -387,6 +388,111 @@ TEST(BandQuadrature, FarCubeRuleMatchesTheLeaves)
         EXPECT_LT(max_rel_dev(split[1], all[1]), 1e-12); // Re G
         EXPECT_LT(max_rel_dev(split[2], all[2]), 1e-12); // g
     }
+}
+
+TEST(BlockQuadratures, FarCubeRuleMatchesTheLeavesInTheCornerWeights)
+{
+    // the projected corner weights with two phases: the energies far from
+    // the cube by one contraction (uncapped), the others by the leaves,
+    // against the leaves at every energy; and the cube functions, which
+    // take the contraction only where it is the cheaper, against the
+    // leaves too
+    std::mt19937 rng(13);
+    std::vector<double> e;
+    for (int i = 0; i < 120; ++i)
+        e.push_back(-2.0 + 10.0 * i / 119.0);
+    const std::vector<std::array<double, 3>> theta{{0.0, 0.0, 0.0},
+                                                   {0.4, -0.7, 1.1}};
+    using Cx = std::complex<double>;
+    auto dev = [](const std::vector<Cx>& a, const std::vector<Cx>& b) {
+        double d = 0.0, m = 0.0;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            d = std::max(d, std::abs(a[i] - b[i]));
+            m = std::max(m, std::abs(b[i]));
+        }
+        return d / m;
+    };
+    // the far energies' contraction plus the leaves at the others, into
+    // [row n_e + w]
+    auto split = [&](auto far, auto leaves, std::size_t rows,
+                     std::vector<Cx>& pv, std::vector<Cx>& delta) {
+        pv.assign(rows * e.size(), 0.0);
+        delta = pv;
+        std::vector<std::size_t> near;
+        far(pv, near);
+        EXPECT_LT(near.size(), 3 * e.size() / 4);
+        EXPECT_GT(near.size(), 0u);
+        std::vector<double> en;
+        for (std::size_t w : near)
+            en.push_back(e[w]);
+        std::vector<Cx> pn(rows * near.size()), dn(rows * near.size());
+        leaves(en, pn, dn);
+        for (std::size_t r = 0; r < rows; ++r)
+            for (std::size_t i = 0; i < near.size(); ++i) {
+                pv[r * e.size() + near[i]] += pn[r * near.size() + i];
+                delta[r * e.size() + near[i]] +=
+                    dn[r * near.size() + i];
+            }
+    };
+    const double inf = std::numeric_limits<double>::infinity();
+    // a pair
+    const auto S = patch(rng, 1.0, 0.3, 0.002);
+    std::array<std::array<double, 64>, 3> V;
+    for (auto& v : V)
+        v = patch(rng, 0.05, 0.05, 0.002);
+    const PairPatch pp{S.data(),
+                       {V[0].data(), V[1].data(), V[2].data()}};
+    const auto pl = build_pair_leaf_decomposition(pp, 1);
+    const std::size_t pair_rows = theta.size() * 8 * 4;
+    std::vector<Cx> lpv(pair_rows * e.size()), ldelta(lpv.size()), pv,
+        delta;
+    pair_cube_scan_phase_corners(pp, pl, e, theta, lpv, ldelta, true);
+    split(
+        [&](std::vector<Cx>& out, std::vector<std::size_t>& near) {
+            pair_far_phase_corners(pp, e, theta, inf, out, near);
+        },
+        [&](const std::vector<double>& en, std::vector<Cx>& p,
+            std::vector<Cx>& d) {
+            pair_cube_scan_phase_corners(pp, pl, en, theta, p, d, true);
+        },
+        pair_rows, pv, delta);
+    EXPECT_LT(dev(pv, lpv), 1e-13);
+    EXPECT_LT(dev(delta, ldelta), 1e-13);
+    pv.assign(lpv.size(), 0.0);
+    delta = pv;
+    pair_cube_phase_corners(pp, 1, e, theta, pv, delta, true);
+    EXPECT_LT(dev(pv, lpv), 1e-13);
+    EXPECT_LT(dev(delta, ldelta), 1e-13);
+    // a 3x3 block
+    std::array<std::array<double, 64>, BLOCK3_COMPONENTS> H;
+    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+        H[c] = c < 3 ? patch(rng, 1.0 + c, 0.3, 0.002)
+                     : patch(rng, 0.02, 0.02, 0.002);
+    Block3Patch bp;
+    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+        bp.H[c] = H[c].data();
+    const auto bl = build_block3_leaf_decomposition(bp, 1);
+    const std::size_t block_rows = theta.size() * 8 * 9;
+    lpv.assign(block_rows * e.size(), 0.0);
+    ldelta = lpv;
+    block3_cube_scan_phase_corners(bp, bl, e, theta, lpv, ldelta, true);
+    split(
+        [&](std::vector<Cx>& out, std::vector<std::size_t>& near) {
+            block3_far_phase_corners(bp, e, theta, inf, out, near);
+        },
+        [&](const std::vector<double>& en, std::vector<Cx>& p,
+            std::vector<Cx>& d) {
+            block3_cube_scan_phase_corners(bp, bl, en, theta, p, d,
+                                           true);
+        },
+        block_rows, pv, delta);
+    EXPECT_LT(dev(pv, lpv), 1e-13);
+    EXPECT_LT(dev(delta, ldelta), 1e-13);
+    pv.assign(lpv.size(), 0.0);
+    delta = pv;
+    block3_cube_phase_corners(bp, 1, e, theta, pv, delta, true);
+    EXPECT_LT(dev(pv, lpv), 1e-13);
+    EXPECT_LT(dev(delta, ldelta), 1e-13);
 }
 
 TEST(PairQuadrature, NearTangentBreakpointsDoNotDependOnTheEnergies)

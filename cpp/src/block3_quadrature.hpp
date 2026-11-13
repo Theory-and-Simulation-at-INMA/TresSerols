@@ -119,6 +119,29 @@ void block3_far_energies(const Block3Patch& patch,
                          std::vector<double>& regf,
                          std::vector<std::size_t>& near);
 
+// The far part of block3_cube_phase_corners: the energies at which the
+// whole cube is within the rule's bound and the rule's estimated cost
+// (box::contraction_cost) is below max_cost get their pv moments (delta
+// is 0); the others' indices go to `near`.
+void block3_far_phase_corners(
+    const Block3Patch& patch, const std::vector<double>& W_query,
+    const std::vector<std::array<double, 3>>& theta, double max_cost,
+    std::vector<std::complex<double>>& pv,
+    std::vector<std::size_t>& near);
+
+// block3_cube_scan_phase_corners of the cube's leaves to max_depth (built
+// only if needed), except, with want_re_g, at the energies far from the
+// cube's sheets by a tensor Gauss rule's rigorous bound (as
+// block3_far_energies, with the corner and phase factors): there delta is
+// 0 and the pv moments of adj(W - H)_ij / P come from one contraction
+// over the rule's nodes. Layout as block3_cube_scan_phase_corners'.
+void block3_cube_phase_corners(
+    const Block3Patch& patch, int max_depth,
+    const std::vector<double>& W_query,
+    const std::vector<std::array<double, 3>>& theta,
+    std::vector<std::complex<double>>& pv,
+    std::vector<std::complex<double>>& delta, bool want_re_g);
+
 void scan_block3_patches(const std::vector<Block3Patch>& patches,
                          const double* W_query, int n_W, int max_depth,
                          int num_threads, double* N_out,

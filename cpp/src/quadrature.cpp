@@ -430,40 +430,9 @@ struct PointSink
 // part of the phase is a constant; only kappa = theta[axis] enters the
 // line integrals, and the R share the roots.
 //
-// The R-dependent factors, the same for every leaf of every cube: per R,
-// e^{-i theta.b_c}; per axis, the distinct theta[a] (and each R's index
-// among them) and the largest |theta[a]|.
-struct PhaseTables
-{
-    const std::vector<std::array<double, 3>>& theta;
-    std::vector<std::array<C, 8>> back;
-    std::array<std::vector<double>, 3> values;
-    std::array<std::vector<int>, 3> index;
-    std::array<double, 3> max_abs{};
-
-    explicit PhaseTables(
-        const std::vector<std::array<double, 3>>& theta_)
-        : theta(theta_)
-    {
-        back.reserve(theta.size());
-        for (const auto& th : theta) {
-            std::array<C, 8> b8;
-            for (int c = 0; c < 8; ++c)
-                b8[c] = std::polar(1.0, -(th[0] * (c >> 2) +
-                                          th[1] * ((c >> 1) & 1) +
-                                          th[2] * (c & 1)));
-            back.push_back(b8);
-            for (int a = 0; a < 3; ++a) {
-                std::vector<double>& v = values[a];
-                const auto it = std::find(v.begin(), v.end(), th[a]);
-                index[a].push_back(int(it - v.begin()));
-                if (it == v.end())
-                    v.push_back(th[a]);
-                max_abs[a] = std::max(max_abs[a], std::abs(th[a]));
-            }
-        }
-    }
-};
+// The R-dependent factors, the same for every leaf of every cube
+// (box::PhaseTables).
+using box::PhaseTables;
 
 struct PhaseCornerSink
 {
@@ -1427,11 +1396,7 @@ void box_values(const double c[64], const std::array<double, 3>& lo,
 // the contractions along the last two axes, then one sum per (R, c).
 double box_far_cost(int rule, const PhaseTables& t)
 {
-    const double n = line::GAUSS_RULE_SIZES[rule];
-    const double m1 = 2.0 * double(t.values[1].size()),
-                 m2 = 2.0 * double(t.values[2].size());
-    return n * n * n * m2 + n * n * m1 * m2 +
-           8.0 * n * double(t.theta.size());
+    return box::contraction_cost(rule, t);
 }
 
 // The phase corner weights' pv of the box at the energies W_query[w] of
@@ -1447,82 +1412,21 @@ void box_far_phase(const double c[64], const std::array<double, 3>& lo,
                    std::size_t n_e)
 {
     thread_local std::vector<double> values, inv;
-    thread_local std::array<std::vector<C>, 3> basis;
-    thread_local std::vector<C> along2, along1;
-    const std::size_t n_r = t.theta.size();
     for (int rule = 0; rule <= BOX_FAR_MAX_RULE; ++rule) {
         if (std::none_of(far.begin(), far.end(), [&](const auto& f) {
                 return f.second == rule;
             }))
             continue;
-        const line::GaussRule01& g = line::gauss_rule01(rule);
-        const std::size_t n = g.x.size();
-        std::array<std::size_t, 3> m;
-        for (int a = 0; a < 3; ++a) {
-            // basis[a][i m_a + b K_a + k] = s_a w_i phi_b(x_i)
-            // e^{i theta_k x_i}
-            const std::size_t K = t.values[a].size();
-            m[a] = 2 * K;
-            basis[a].resize(n * m[a]);
-            const double s = hi[a] - lo[a];
-            for (std::size_t i = 0; i < n; ++i) {
-                const double x = lo[a] + s * g.x[i];
-                for (int b = 0; b < 2; ++b)
-                    for (std::size_t k = 0; k < K; ++k)
-                        basis[a][i * m[a] + b * K + k] =
-                            s * g.w[i] * (b ? x : 1.0 - x) *
-                            std::polar(1.0, t.values[a][k] * x);
-            }
-        }
+        box::PhaseContraction contraction(t, lo, hi, rule);
         box_values(c, lo, hi, rule, values);
         inv.resize(values.size());
-        along2.resize(n * n * m[2]);
-        along1.resize(n * m[1] * m[2]);
         for (const auto& [w, f_rule] : far) {
             if (f_rule != rule)
                 continue;
             const double W = W_query[w];
             for (std::size_t p = 0; p < values.size(); ++p)
                 inv[p] = 1.0 / (W - values[p]);
-            // along2[(i n + j) m2 + q] = sum_k inv[ijk] basis2[k, q]
-            std::fill(along2.begin(), along2.end(), C(0.0));
-            for (std::size_t ij = 0; ij < n * n; ++ij) {
-                C* out = &along2[ij * m[2]];
-                for (std::size_t k = 0; k < n; ++k) {
-                    const double f = inv[ij * n + k];
-                    const C* b = &basis[2][k * m[2]];
-                    for (std::size_t q = 0; q < m[2]; ++q)
-                        out[q] += f * b[q];
-                }
-            }
-            // along1[(i m1 + p) m2 + q] = sum_j basis1[j, p]
-            // along2[(i n + j) m2 + q]
-            std::fill(along1.begin(), along1.end(), C(0.0));
-            for (std::size_t i = 0; i < n; ++i)
-                for (std::size_t j = 0; j < n; ++j) {
-                    const C* src = &along2[(i * n + j) * m[2]];
-                    for (std::size_t p = 0; p < m[1]; ++p) {
-                        const C b = basis[1][j * m[1] + p];
-                        C* out = &along1[(i * m[1] + p) * m[2]];
-                        for (std::size_t q = 0; q < m[2]; ++q)
-                            out[q] += b * src[q];
-                    }
-                }
-            for (std::size_t r = 0; r < n_r; ++r)
-                for (int cc = 0; cc < 8; ++cc) {
-                    const std::size_t i0 =
-                        (cc >> 2) * t.values[0].size() + t.index[0][r];
-                    const std::size_t i1 =
-                        ((cc >> 1) & 1) * t.values[1].size() +
-                        t.index[1][r];
-                    const std::size_t i2 =
-                        (cc & 1) * t.values[2].size() + t.index[2][r];
-                    C sum = 0.0;
-                    for (std::size_t i = 0; i < n; ++i)
-                        sum += basis[0][i * m[0] + i0] *
-                               along1[(i * m[1] + i1) * m[2] + i2];
-                    pv[(r * 8 + cc) * n_e + w] += t.back[r][cc] * sum;
-                }
+            contraction.add(inv.data(), pv.data() + w, n_e);
         }
     }
 }

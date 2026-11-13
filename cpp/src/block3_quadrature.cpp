@@ -1047,14 +1047,21 @@ void scan_block3_patches(const std::vector<Block3Patch>& patches,
     }
 }
 
-void block3_far_energies(const Block3Patch& patch,
-                         const std::vector<double>& W_query,
-                         std::vector<double>& vol,
-                         std::vector<double>& regf,
-                         std::vector<std::size_t>& near)
+namespace
 {
-    near.clear();
-    // the components' centres and half-ranges (Bernstein)
+
+// The cube's far-rule enclosure: the centre matrix of the components'
+// Bernstein ranges, its spectrum, how far the sheets reach from it (the
+// deviation's Frobenius norm, an entry H_ij = x + i y deviating by at most
+// |dx| + |dy|; times a^9 off the real cube) and the sheets' range.
+struct Block3Enclosure
+{
+    Eigen::Vector3d e;
+    double reach, lo, hi;
+};
+
+Block3Enclosure block3_enclosure(const Block3Patch& patch)
+{
     double centre[BLOCK3_COMPONENTS], half[BLOCK3_COMPONENTS];
     for (int c = 0; c < BLOCK3_COMPONENTS; ++c) {
         const std::vector<double> b =
@@ -1063,37 +1070,56 @@ void block3_far_energies(const Block3Patch& patch,
         centre[c] = 0.5 * (*mn + *mx);
         half[c] = 0.5 * (*mx - *mn);
     }
-    // the centre matrix's spectrum and how far the sheets reach from it:
-    // the deviation's Frobenius norm, an entry H_ij = x + i y deviating by
-    // at most |dx| + |dy|
     using Cd = std::complex<double>;
     Eigen::Matrix3cd H0;
     H0 << centre[0], Cd(centre[3], centre[4]), Cd(centre[5], centre[6]),
         Cd(centre[3], -centre[4]), centre[1], Cd(centre[7], centre[8]),
         Cd(centre[5], -centre[6]), Cd(centre[7], -centre[8]), centre[2];
-    const Eigen::Vector3d e =
-        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3cd>(
-            H0, Eigen::EigenvaluesOnly)
-            .eigenvalues();
+    Block3Enclosure enc;
+    enc.e = Eigen::SelfAdjointEigenSolver<Eigen::Matrix3cd>(
+                H0, Eigen::EigenvaluesOnly)
+                .eigenvalues();
     double f2 =
         half[0] * half[0] + half[1] * half[1] + half[2] * half[2];
     for (int k = 3; k < BLOCK3_COMPONENTS; k += 2)
         f2 += 2.0 * (half[k] + half[k + 1]) * (half[k] + half[k + 1]);
-    const double reach = std::sqrt(f2);
-    const double lo = e.minCoeff() - reach, hi = e.maxCoeff() + reach;
+    enc.reach = std::sqrt(f2);
+    enc.lo = enc.e.minCoeff() - enc.reach;
+    enc.hi = enc.e.maxCoeff() + enc.reach;
+    return enc;
+}
+
+// The rule for W (-1: none, or W within the sheets' range).
+int block3_far_rule(const Block3Enclosure& enc, double W,
+                    bool corners = false,
+                    const std::array<double, 3>& max_theta = {})
+{
+    if (W >= enc.lo && W <= enc.hi)
+        return -1;
+    const double G = (enc.e.array() - W).abs().minCoeff();
+    const double tol =
+        1e-15 * 3.0 /
+        std::max(std::abs(W - enc.lo), std::abs(W - enc.hi));
+    return box::rule_for(G, enc.reach, 3.0, tol, corners, max_theta);
+}
+
+} // namespace
+
+void block3_far_energies(const Block3Patch& patch,
+                         const std::vector<double>& W_query,
+                         std::vector<double>& vol,
+                         std::vector<double>& regf,
+                         std::vector<std::size_t>& near)
+{
+    near.clear();
+    const Block3Enclosure enc = block3_enclosure(patch);
+    const double hi = enc.hi;
     thread_local std::vector<int> rule_of;
     rule_of.assign(W_query.size(), -1);
     std::array<bool, box::MAX_RULE + 1> used{};
     for (std::size_t w = 0; w < W_query.size(); ++w) {
         const double W = W_query[w];
-        int rule = -1;
-        if (W < lo || W > hi) {
-            const double G = (e.array() - W).abs().minCoeff();
-            const double tol =
-                1e-15 * 3.0 /
-                std::max(std::abs(W - lo), std::abs(W - hi));
-            rule = box::rule_for(G, reach, 3.0, tol);
-        }
+        const int rule = block3_far_rule(enc, W);
         if (rule < 0) {
             near.push_back(w);
             continue;
@@ -1144,6 +1170,118 @@ void block3_far_energies(const Block3Patch& patch,
             regf[w] += sum;
         }
     }
+}
+
+void block3_far_phase_corners(
+    const Block3Patch& patch, const std::vector<double>& W_query,
+    const std::vector<std::array<double, 3>>& theta, double max_cost,
+    std::vector<std::complex<double>>& pv,
+    std::vector<std::size_t>& near)
+{
+    using Cd = std::complex<double>;
+    const std::size_t n_e = W_query.size();
+    near.clear();
+    // the energies far from the cube's sheets: delta = 0, and the pv
+    // moments of adj(W - H)_ij / P by the tensor rule
+    const Block3Enclosure enc = block3_enclosure(patch);
+    const box::PhaseTables tables(theta);
+    std::vector<int> rule_of(n_e, -1);
+    std::array<bool, box::MAX_RULE + 1> used{};
+    for (std::size_t w = 0; w < n_e; ++w) {
+        rule_of[w] =
+            block3_far_rule(enc, W_query[w], true, tables.max_abs);
+        if (rule_of[w] >= 0 &&
+            !(box::contraction_cost(rule_of[w], tables) < max_cost))
+            rule_of[w] = -1; // above the cap
+        if (rule_of[w] < 0)
+            near.push_back(w);
+        else
+            used[rule_of[w]] = true;
+    }
+    std::array<std::vector<double>, BLOCK3_COMPONENTS> at;
+    std::array<std::vector<Cd>, 9> f;
+    for (int rule = 0; rule <= box::MAX_RULE; ++rule) {
+        if (!used[rule])
+            continue;
+        box::PhaseContraction contraction(tables, {0.0, 0.0, 0.0},
+                                          {1.0, 1.0, 1.0}, rule);
+        for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+            box::values(patch.H[c], {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0},
+                        rule, at[c]);
+        const std::size_t n = at[0].size();
+        for (auto& v : f)
+            v.resize(n);
+        for (std::size_t w = 0; w < n_e; ++w) {
+            if (rule_of[w] != rule)
+                continue;
+            const double W = W_query[w];
+            for (std::size_t i = 0; i < n; ++i) {
+                // M = W - H
+                const Cd h01(at[3][i], at[4][i]),
+                    h02(at[5][i], at[6][i]), h12(at[7][i], at[8][i]);
+                const Cd m00 = W - at[0][i], m11 = W - at[1][i],
+                         m22 = W - at[2][i];
+                const Cd m01 = -h01, m02 = -h02, m12 = -h12;
+                const Cd m10 = std::conj(m01), m20 = std::conj(m02),
+                         m21 = std::conj(m12);
+                const Cd adj[9] = {
+                    m11 * m22 - m12 * m21, m02 * m21 - m01 * m22,
+                    m01 * m12 - m02 * m11, m12 * m20 - m10 * m22,
+                    m00 * m22 - m02 * m20, m02 * m10 - m00 * m12,
+                    m10 * m21 - m11 * m20, m01 * m20 - m00 * m21,
+                    m00 * m11 - m01 * m10};
+                const double P =
+                    (m00 * adj[0] + m01 * adj[3] + m02 * adj[6]).real();
+                for (int k = 0; k < 9; ++k)
+                    f[k][i] = adj[k] / P;
+            }
+            for (int k = 0; k < 9; ++k)
+                contraction.add(f[k].data(), pv.data() + k * n_e + w,
+                                9 * n_e);
+        }
+    }
+}
+
+void block3_cube_phase_corners(
+    const Block3Patch& patch, int max_depth,
+    const std::vector<double>& W_query,
+    const std::vector<std::array<double, 3>>& theta,
+    std::vector<std::complex<double>>& pv,
+    std::vector<std::complex<double>>& delta, bool want_re_g)
+{
+    using Cd = std::complex<double>;
+    const std::size_t n_e = W_query.size();
+    const std::vector<Block3Leaf> leaves =
+        build_block3_leaf_decomposition(patch, max_depth);
+    std::vector<std::size_t> near;
+    if (!want_re_g)
+        for (std::size_t w = 0; w < n_e; ++w)
+            near.push_back(w);
+    else
+        block3_far_phase_corners(
+            patch, W_query, theta,
+            box::leaves_cost(leaves.size(), box::PhaseTables(theta)),
+            pv, near);
+    if (near.empty())
+        return;
+    if (near.size() == n_e) {
+        block3_cube_scan_phase_corners(patch, leaves, W_query, theta,
+                                       pv, delta, want_re_g);
+        return;
+    }
+    // the near energies on their own, then back into [row n_e + w]
+    const std::size_t m = near.size(), rows = pv.size() / n_e;
+    std::vector<double> e_near(m);
+    for (std::size_t i = 0; i < m; ++i)
+        e_near[i] = W_query[near[i]];
+    std::vector<Cd> pv_near(rows * m, 0.0), delta_near(rows * m, 0.0);
+    block3_cube_scan_phase_corners(patch, leaves, e_near, theta,
+                                   pv_near, delta_near, true);
+    for (std::size_t row = 0; row < rows; ++row)
+        for (std::size_t i = 0; i < m; ++i) {
+            pv[row * n_e + near[i]] += pv_near[row * m + i];
+            delta[row * n_e + near[i]] += delta_near[row * m + i];
+        }
 }
 
 void scan_block3_velocity(const std::vector<Block3Patch>& patches,
