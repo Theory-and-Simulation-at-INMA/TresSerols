@@ -86,6 +86,10 @@ struct PhononOptions
     /// detection (see diagnose_degeneracies)
     double alpha = 1.0;
     Index max_point_span = 5;
+    /// a cube needing two pairs that share a band keeps the one with the
+    /// smaller gap at its corners, instead of integrating both per band
+    /// (plan_channels)
+    bool resolve_conflicts = false;
     /// a block's cube keeps its treatment only if the block's subspace turns
     /// by less than \f$\arccos(\texttt{min\_overlap})\f$ between adjacent
     /// nodes of the stencil

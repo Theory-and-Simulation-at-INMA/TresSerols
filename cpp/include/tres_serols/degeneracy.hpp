@@ -122,13 +122,25 @@ struct ChannelPlan
 /// two pairs sharing a band are triple cubes if the three bands meet within
 /// `alpha` cells of a corner, conflict cubes otherwise; the bands involved
 /// stay per-band. `allowed` (optional) restricts the pair treatment.
+///
+/// With `corner_gaps` (one per pair, per cube: corner_gaps()), a cube
+/// needing two pairs that share a band keeps the one with the smaller gap
+/// instead, settled pair by pair in band order (a pair not in `allowed`
+/// always gives way); it is then neither a triple nor a conflict cube.
 ChannelPlan plan_channels(
     const GridShape& shape, Index n_bands,
     const std::vector<GridMask>& extended_masks,
     const std::vector<std::vector<double>>& triple_distance,
-    double alpha, const std::set<BandPair>* allowed = nullptr);
-ChannelPlan plan_channels(const DegeneracyReport& report, Index n_bands,
-                          const std::set<BandPair>* allowed = nullptr);
+    double alpha, const std::set<BandPair>* allowed = nullptr,
+    const std::vector<std::vector<double>>* corner_gaps = nullptr);
+ChannelPlan plan_channels(
+    const DegeneracyReport& report, Index n_bands,
+    const std::set<BandPair>* allowed = nullptr,
+    const std::vector<std::vector<double>>* corner_gaps = nullptr);
+
+/// Per adjacent pair \f$(n, n+1)\f$ and cube, the smallest gap
+/// \f$W_{n+1} - W_n\f$ at the cube's 8 corners.
+std::vector<std::vector<double>> corner_gaps(const BandGrid& bands);
 
 /// Cube \f$(i, j, k) \mapsto\f$ the minimum over its 8 corner nodes
 /// (periodic).

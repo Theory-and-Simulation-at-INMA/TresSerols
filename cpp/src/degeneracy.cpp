@@ -249,7 +249,8 @@ ChannelPlan plan_channels(
     const GridShape& s, Index n_bands,
     const std::vector<GridMask>& extended_masks,
     const std::vector<std::vector<double>>& triple_distance,
-    double alpha, const std::set<BandPair>* allowed)
+    double alpha, const std::set<BandPair>* allowed,
+    const std::vector<std::vector<double>>* corner_gaps)
 {
     const Index n = s.n_nodes(), n_pairs = n_bands - 1;
     if (static_cast<Index>(extended_masks.size()) != n_pairs ||
@@ -258,9 +259,35 @@ ChannelPlan plan_channels(
         throw InvalidInput(
             "one extended mask per adjacent pair and one triple "
             "distance per band triple are needed");
+    if (corner_gaps &&
+        (static_cast<Index>(corner_gaps->size()) != n_pairs ||
+         std::any_of(corner_gaps->begin(), corner_gaps->end(),
+                     [n](const auto& g) {
+                         return static_cast<Index>(g.size()) != n;
+                     })))
+        throw InvalidInput(
+            "one corner gap per adjacent pair and cube is "
+            "needed");
     std::vector<GridMask> need;
     for (const auto& m : extended_masks)
         need.push_back(any_corner(m, s));
+    if (corner_gaps) {
+        // two pairs sharing a band: the one with the smaller gap keeps the
+        // cube, unless it is not allowed
+        auto usable = [allowed](Index b) {
+            return !allowed || allowed->count(BandPair{b, b + 1});
+        };
+        for (Index b = 0; b + 1 < n_pairs; ++b)
+            for (Index p = 0; p < n; ++p) {
+                if (!(need[b][p] && need[b + 1][p]))
+                    continue;
+                const bool lower =
+                    usable(b) &&
+                    (!usable(b + 1) ||
+                     (*corner_gaps)[b][p] <= (*corner_gaps)[b + 1][p]);
+                (lower ? need[b + 1] : need[b])[p] = 0;
+            }
+    }
     ChannelPlan plan;
     plan.triple_cubes.assign(n, 0);
     plan.conflict_cubes.assign(n, 0);
@@ -303,14 +330,33 @@ ChannelPlan plan_channels(
     return plan;
 }
 
-ChannelPlan plan_channels(const DegeneracyReport& report, Index n_bands,
-                          const std::set<BandPair>* allowed)
+ChannelPlan plan_channels(
+    const DegeneracyReport& report, Index n_bands,
+    const std::set<BandPair>* allowed,
+    const std::vector<std::vector<double>>* corner_gaps)
 {
     std::vector<GridMask> masks;
     for (const auto& c : report.contacts)
         masks.push_back(c.extended_mask);
     return plan_channels(report.shape, n_bands, masks,
-                         report.triple_distance, report.alpha, allowed);
+                         report.triple_distance, report.alpha, allowed,
+                         corner_gaps);
+}
+
+std::vector<std::vector<double>> corner_gaps(const BandGrid& bands)
+{
+    const GridShape& s = bands.shape();
+    std::vector<std::vector<double>> out;
+    std::vector<double> gap(s.n_nodes());
+    for (Index b = 0; b + 1 < bands.n_bands(); ++b) {
+        for (Index p = 0; p < s.n_nodes(); ++p) {
+            const auto [i, j, k] = s.unflat(p);
+            gap[p] =
+                bands.value(b + 1, i, j, k) - bands.value(b, i, j, k);
+        }
+        out.push_back(corner_min(gap, s));
+    }
+    return out;
 }
 
 std::string ChannelPlan::summary() const

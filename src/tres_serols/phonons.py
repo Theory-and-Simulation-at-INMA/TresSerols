@@ -364,6 +364,10 @@ class BlockOptions:
     max_point_span : int
         Contacts spanning at most this many nodes count as points (a Dirac
         cone, say); larger ones as extended (lines, surfaces).
+    resolve_conflicts : bool
+        Three dimensions only: a cube that needs two pairs sharing a band
+        keeps the pair with the smaller gap at its corners, instead of
+        integrating the three bands on their own.
     min_overlap : float
         A block's cube keeps its treatment only if the block's subspace
         turns by less than :math:`\arccos(\texttt{min\_overlap})` between
@@ -379,6 +383,7 @@ class BlockOptions:
 
     alpha: float = 1.0
     max_point_span: int = 5
+    resolve_conflicts: bool = False
     min_overlap: float = 0.5
     fd_order: int = 4
     pair_max_depth: int = 1
@@ -605,6 +610,7 @@ def _run(
         acoustic_max_depth=b.acoustic_max_depth,
         alpha=b.alpha,
         max_point_span=b.max_point_span,
+        resolve_conflicts=b.resolve_conflicts,
         min_overlap=b.min_overlap,
         volume_prefactor=volume_prefactor,
         num_threads=num_threads,

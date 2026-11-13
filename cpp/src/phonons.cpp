@@ -257,7 +257,11 @@ PhononSetup phonon_setup(const PhononGrid& grid,
         bands, options.alpha, options.max_point_span);
     const std::set<BandPair>* allowed =
         options.allowed_pairs ? &*options.allowed_pairs : nullptr;
-    ChannelPlan plan = plan_channels(report, n_bands, allowed);
+    std::optional<std::vector<std::vector<double>>> gaps;
+    if (options.resolve_conflicts)
+        gaps = corner_gaps(bands);
+    ChannelPlan plan = plan_channels(report, n_bands, allowed,
+                                     gaps ? &*gaps : nullptr);
 
     // --- Gamma: the acoustic block takes over its cubes -------------------
     std::optional<gamma::Model> model;

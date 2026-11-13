@@ -1601,8 +1601,9 @@ py::dict py_phonon_path(
     const std::optional<CdArray>& velocities,
     const std::array<double, 3>& offset, const CArray& energies,
     int max_depth, int pair_max_depth, int acoustic_max_depth,
-    double alpha, tres_serols::Index max_point_span, double min_overlap,
-    double volume_prefactor, int num_threads, int fd_order,
+    double alpha, tres_serols::Index max_point_span,
+    bool resolve_conflicts, double min_overlap, double volume_prefactor,
+    int num_threads, int fd_order,
     const std::optional<std::vector<std::array<tres_serols::Index, 2>>>&
         allowed_pairs,
     std::optional<int> gamma_acoustic_radius,
@@ -1626,6 +1627,7 @@ py::dict py_phonon_path(
     o.acoustic_max_depth = acoustic_max_depth;
     o.alpha = alpha;
     o.max_point_span = max_point_span;
+    o.resolve_conflicts = resolve_conflicts;
     o.min_overlap = min_overlap;
     o.volume_prefactor = volume_prefactor;
     o.num_threads = num_threads;
@@ -2385,7 +2387,8 @@ PYBIND11_MODULE(_core, m)
                 const std::array<double, 3>& offset,
                 const CArray& points, int max_depth, int pair_max_depth,
                 int acoustic_max_depth, double alpha,
-                tres_serols::Index max_point_span, double min_overlap,
+                tres_serols::Index max_point_span,
+                bool resolve_conflicts, double min_overlap,
                 double volume_prefactor, int num_threads, int fd_order,
                 const std::optional<std::vector<
                     std::array<tres_serols::Index, 2>>>& allowed_pairs,
@@ -2397,17 +2400,20 @@ PYBIND11_MODULE(_core, m)
                     values, gradients, eigenvectors, velocities, offset,
                     points, max_depth, pair_max_depth,
                     acoustic_max_depth, alpha, max_point_span,
-                    min_overlap, volume_prefactor, num_threads,
-                    fd_order, allowed_pairs, gamma_acoustic_radius,
-                    supercell, projected_memory_mb, progress,
-                    progress_interval, path);
+                    resolve_conflicts, min_overlap, volume_prefactor,
+                    num_threads, fd_order, allowed_pairs,
+                    gamma_acoustic_radius, supercell,
+                    projected_memory_mb, progress, progress_interval,
+                    path);
             },
             py::arg("values"), py::arg("gradients"),
             py::arg("eigenvectors"), py::arg("velocity_matrices"),
             py::arg("offset"), py::arg("points"),
             py::arg("max_depth") = 6, py::arg("pair_max_depth") = 1,
             py::arg("acoustic_max_depth") = 2, py::arg("alpha") = 1.0,
-            py::arg("max_point_span") = 5, py::arg("min_overlap") = 0.5,
+            py::arg("max_point_span") = 5,
+            py::arg("resolve_conflicts") = false,
+            py::arg("min_overlap") = 0.5,
             py::arg("volume_prefactor") = 1.0,
             py::arg("num_threads") = 0, py::arg("fd_order") = 4,
             py::arg("allowed_pairs") = py::none(),
