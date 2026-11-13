@@ -316,6 +316,50 @@ int poly_roots(const double* a, int degree, C* roots, double trim_tol,
     // coincidences are separated first, along the real axis for the
     // symmetric iteration, then also off it for the general one; fall back
     // to a cold start if neither converges quickly.
+    // Guesses for another effective degree (the nearby polynomial's
+    // leading coefficients trimmed where this one's are not, or the other
+    // way round) are adapted rather than dropped: the roots that went to
+    // infinity are the largest ones, so the n smallest guesses are kept,
+    // or the missing ones added -- centred so that the sum of all the
+    // guesses is the roots' sum, -b[n-1] (one missing root lands on it),
+    // and spread on a conjugation-symmetric circle of the Fujiwara radius.
+    if (n_initial > 0 && n_initial != n &&
+        n_initial <= POLY_ROOTS_MAX_DEGREE) {
+        if (n_initial > n) {
+            int order[POLY_ROOTS_MAX_DEGREE];
+            for (int k = 0; k < n_initial; ++k)
+                order[k] = k;
+            std::stable_sort(
+                order, order + n_initial, [&](int i, int j) {
+                    return std::abs(roots[i]) < std::abs(roots[j]);
+                });
+            std::sort(order, order + n);
+            for (int k = 0; k < n; ++k)
+                roots[k] = roots[order[k]];
+        }
+        else {
+            const int m = n - n_initial;
+            C sum = 0.0;
+            for (int k = 0; k < n_initial; ++k)
+                sum += roots[k];
+            const double centre = (-b[n - 1] - sum.real()) / m;
+            double radius = 0.0;
+            for (int i = 0; i < n; ++i)
+                radius = std::max(
+                    radius, std::pow(std::abs(b[i]), 1.0 / (n - i)));
+            int k = n_initial;
+            if (m % 2 == 1)
+                roots[k++] = centre;
+            for (int j = 0; j < m / 2; ++j) {
+                const double angle = M_PI * (j + 0.5) / (m / 2 + 1);
+                const C z = centre + radius * C(std::cos(angle),
+                                                std::sin(angle));
+                roots[k++] = z;
+                roots[k++] = std::conj(z);
+            }
+        }
+        n_initial = n;
+    }
     if (n_initial == n) {
         for (int k = 0; k < n; ++k)
             for (int j = 0; j < k; ++j)

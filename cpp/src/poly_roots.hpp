@@ -19,10 +19,11 @@ constexpr int POLY_ROOTS_MAX_DEGREE = 32;
 // simply absent. Writes that many roots to `roots` and returns the count
 // (0 for a constant or identically-zero polynomial).
 //
-// If `n_initial` equals the effective degree, `roots` already holds that many
-// initial guesses (e.g. the roots of a nearby polynomial) and the iteration
-// starts from them instead of from a circle -- typically a few iterations
-// instead of tens. Otherwise the guesses are ignored.
+// If `n_initial` > 0, `roots` already holds that many initial guesses (e.g.
+// the roots of a nearby polynomial) and the iteration starts from them
+// instead of from a circle -- typically a few iterations instead of tens.
+// Guesses for another effective degree are adapted: the largest dropped,
+// or far ones added. `roots` must have room for `degree` values.
 int poly_roots(const double* a, int degree, std::complex<double>* roots,
                double trim_tol = 1e-13, int n_initial = 0);
 
