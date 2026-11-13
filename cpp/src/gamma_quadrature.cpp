@@ -579,11 +579,15 @@ double extreme_eigenvalue(double c1, double c2, double c3, int side)
 // delta the distance from W to H(rho0)'s spectrum (a lower bound verified
 // by the signs at the shifted W). The error must stay below 1e-15 of the
 // run's integral, which exceeds (a^2 + a h + h^2 / 3) 3 / (|W| + the
-// spectral bound). Returns false when no rule is accurate enough.
-bool far_rule_re_g(const Invariants& inv,
-                   const std::array<double, 32>& f, int degree,
-                   double W, int side, double a, double h,
-                   double node_w, double& regf)
+// spectral bound). For projected moments (FarPanel::pick), the integrand
+// also carries e^{i kappa rho} (|kappa| h <= kh) and up to rho^extra_pow:
+// on E_r they grow by at most e^{kh (r - 1/r) / 4} and max(1,
+// |rho|)^extra_pow, and |adj(W - H)_ij / P| <= ||(W - H)^-1|| stays
+// within the trace's bound. Returns the Gauss-Legendre rule's index, or
+// -1 when no rule is accurate enough.
+int far_run_rule(const Invariants& inv, const std::array<double, 32>& f,
+                 int degree, double W, int side, double a, double h,
+                 double kh = 0.0, int extra_pow = 0)
 {
     const double rho0 = a + 0.5 * h, b = a + h;
     const double c1 = eval_real(inv.c1, rho0),
@@ -613,7 +617,7 @@ bool far_rule_re_g(const Invariants& inv,
         delta *= 0.5;
     }
     if (!shown)
-        return false;
+        return -1;
     double spectral = 0.0,
            bn = 1.0; // |eigenvalue| <= ||H||_F on the run
     for (int n = 0; n <= degree; ++n, bn *= b)
@@ -630,17 +634,29 @@ bool far_rule_re_g(const Invariants& inv,
         if (!(F < 0.8 * delta))
             continue;
         const double rho = rho0 + R;
-        const double M = rho * rho * 3.0 / (delta - F);
+        double M = rho * rho * 3.0 / (delta - F);
+        if (kh > 0.0)
+            M *= std::exp(kh * (r - 1.0 / r) / 4.0);
+        if (extra_pow > 0 && rho > 1.0)
+            M *= std::pow(rho, extra_pow);
         const double c = (32.0 / 15.0) * M / (r * r - 1.0);
         n_needed = std::min(n_needed, std::log(std::max(c / tol, 1.0)) /
                                           (2.0 * std::log(r)));
     }
-    int rule = -1;
     for (int k = 0; k < line::N_GAUSS_RULES; ++k)
-        if (line::GAUSS_RULE_SIZES[k] >= n_needed) {
-            rule = k;
-            break;
-        }
+        if (line::GAUSS_RULE_SIZES[k] >= n_needed)
+            return k;
+    return -1;
+}
+
+// Re G over a far run by far_run_rule's Gauss-Legendre rule; false when
+// none is accurate enough.
+bool far_rule_re_g(const Invariants& inv,
+                   const std::array<double, 32>& f, int degree,
+                   double W, int side, double a, double h,
+                   double node_w, double& regf)
+{
+    const int rule = far_run_rule(inv, f, degree, W, side, a, h);
     if (rule < 0)
         return false;
     const line::GaussRule01& g = line::gauss_rule01(rule);
@@ -2212,6 +2228,7 @@ struct MomentRay
     double kappa_max = 0.0;
     std::array<Poly, BLOCK3_COMPONENTS> comps; // in rho (the panels
                                                // point to them)
+    Invariants inv;                            // in rho
     std::vector<MomentPanel> panels;
     std::vector<FarPanel> far; // empty: no far-panel rule
     std::vector<RootCache> caches;
@@ -2232,7 +2249,7 @@ struct MomentRay
         }
         const double base[3] = {0.0, 0.0, 0.0};
         comps = model_on_line(m, base, r.dir.data());
-        const Invariants inv = invariants(comps);
+        inv = invariants(comps);
         panels.reserve(edges.size());
         for (std::size_t k = 0; k + 1 < edges.size(); ++k) {
             const double a = edges[k], h = edges[k + 1] - a;
@@ -2260,6 +2277,94 @@ struct MomentRay
             panel(pn, W, W == 0.0 ? at_zero : caches[k], want_re_g, st,
                   md, mp);
         }
+    }
+
+    // As add, for a ray used at this one energy (the pyramids with
+    // breakpoints): far runs as in accumulate_ray, without FarPanel's
+    // per-panel enclosures, which only pay off over many energies. A far
+    // run adds nothing to the delta moments; to the PV moments, each of
+    // its panels by far_run_rule's rule (or by its roots when none is
+    // accurate enough).
+    void add_runs(double W, const std::vector<double>& edges,
+                  bool want_re_g, GammaScanStats& st, C* md, C* mp)
+    {
+        const std::size_t n_panels = panels.size();
+        auto by_roots = [&](std::size_t k) {
+            RootCache at_zero;
+            panel(panels[k], W, W == 0.0 ? at_zero : caches[k],
+                  want_re_g, st, md, mp);
+        };
+        if (W == 0.0) {
+            for (std::size_t k = 0; k < n_panels; ++k)
+                by_roots(k);
+            return;
+        }
+        Poly P, PW, Q2;
+        characteristic(inv, W, P, PW, Q2);
+        int degree = 0;
+        for (const Poly& c : comps)
+            degree = std::max(degree, static_cast<int>(c.size()) - 1);
+        std::array<double, 32> f{};
+        if (want_re_g)
+            f = coefficient_norms(comps);
+        auto far_panels = [&](std::size_t k0, std::size_t k1,
+                              int side) {
+            for (std::size_t k = k0; k < k1; ++k) {
+                MomentPanel& pn = panels[k];
+                if (!want_re_g) {
+                    ++st.n_far_panels;
+                    continue;
+                }
+                const int rule =
+                    far_run_rule(inv, f, degree, W, side, pn.a, pn.h,
+                                 kappa_max * pn.h, A + 2);
+                if (rule < 0)
+                    by_roots(k);
+                else {
+                    far_panel(pn, rule, W, mp);
+                    ++st.n_far_panels;
+                }
+            }
+        };
+        struct Run
+        {
+            std::size_t k0, k1;
+        };
+        std::vector<Run> stack;
+        auto run = [&](std::size_t k0, std::size_t k1) {
+            stack.push_back({k0, k1});
+            while (!stack.empty()) {
+                const Run r = stack.back();
+                stack.pop_back();
+                const double a = edges[r.k0], h = edges[r.k1] - a;
+                const int side = far_side(P, PW, Q2, a, h);
+                if (side != 0)
+                    far_panels(r.k0, r.k1, side);
+                else if (r.k1 - r.k0 == 1)
+                    by_roots(r.k0);
+                else {
+                    const std::size_t mid = (r.k0 + r.k1) / 2;
+                    stack.push_back({mid, r.k1});
+                    stack.push_back({r.k0, mid});
+                }
+            }
+        };
+        std::vector<signed char> sgn(n_panels + 1);
+        for (std::size_t k = 0; k <= n_panels; ++k) {
+            const double v = eval_real(P, edges[k]);
+            sgn[k] = v > 0.0 ? 1 : (v < 0.0 ? -1 : 0);
+        }
+        std::size_t start = 0;
+        for (std::size_t k = 0; k < n_panels; ++k)
+            if (sgn[k] == 0 || sgn[k + 1] == 0 ||
+                sgn[k] != sgn[k + 1]) {
+                if (start < k)
+                    run(start, k);
+                by_roots(k);
+                start = k + 1;
+            }
+        if (start < n_panels)
+            run(start, n_panels);
     }
 
     // rho^{2 + p}, p = 0 .. A
@@ -2588,7 +2693,11 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
             std::fill(md.begin(), md.end(), C(0.0));
             std::fill(mp.begin(), mp.end(), C(0.0));
             std::swap(mr.caches, caches);
-            mr.add(W_query[w], want_re_g, st, md.data(), mp.data());
+            if (far_rule)
+                mr.add_runs(W_query[w], edges, want_re_g, st, md.data(),
+                            mp.data());
+            else
+                mr.add(W_query[w], want_re_g, st, md.data(), mp.data());
             std::swap(mr.caches, caches);
             spread_ray(r, mons, degree, n_R, md, nW, w,
                        t_delta[tid].data());
@@ -2813,6 +2922,52 @@ void model_value_gradient(const GammaModel& m, const double y[3],
 // One ray of the velocity scan at one energy: per radial panel, the real
 // roots of P with the DOS's weights (panel_contribution's g), and there the
 // sheet's gradient.
+// The panels of a ray that may hold a crossing at W, in order: those across
+// which P changes sign, and those of the runs between that far_side cannot
+// show far (split at their middle down to single panels). The others hold
+// none (W is above or below every sheet on them).
+void panels_with_crossings(const Poly& P, const Poly& PW,
+                           const Poly& Q2,
+                           const std::vector<double>& edges,
+                           std::vector<std::size_t>& out)
+{
+    out.clear();
+    const std::size_t n_panels = edges.size() - 1;
+    std::vector<std::pair<std::size_t, std::size_t>> stack;
+    auto run = [&](std::size_t k0, std::size_t k1) {
+        stack.push_back({k0, k1});
+        while (!stack.empty()) {
+            const auto [r0, r1] = stack.back();
+            stack.pop_back();
+            if (far_side(P, PW, Q2, edges[r0], edges[r1] - edges[r0]) !=
+                0)
+                continue;
+            if (r1 - r0 == 1)
+                out.push_back(r0);
+            else {
+                const std::size_t mid = (r0 + r1) / 2;
+                stack.push_back({mid, r1});
+                stack.push_back({r0, mid});
+            }
+        }
+    };
+    std::vector<signed char> sgn(n_panels + 1);
+    for (std::size_t k = 0; k <= n_panels; ++k) {
+        const double v = eval_real(P, edges[k]);
+        sgn[k] = v > 0.0 ? 1 : (v < 0.0 ? -1 : 0);
+    }
+    std::size_t start = 0;
+    for (std::size_t k = 0; k < n_panels; ++k)
+        if (sgn[k] == 0 || sgn[k + 1] == 0 || sgn[k] != sgn[k + 1]) {
+            if (start < k)
+                run(start, k);
+            out.push_back(k);
+            start = k + 1;
+        }
+    if (start < n_panels)
+        run(start, n_panels);
+}
+
 void velocity_ray(const GammaModel& m, const Ray& ray, double W,
                   const std::vector<double>& edges,
                   std::vector<RootCache>& caches, double* tensor,
@@ -2825,7 +2980,9 @@ void velocity_ray(const GammaModel& m, const Ray& ray, double W,
         invariants(model_on_line(m, base, ray.dir.data()));
     Poly P, PW, Q2;
     characteristic(inv, W, P, PW, Q2);
-    for (std::size_t k = 0; k + 1 < edges.size(); ++k) {
+    std::vector<std::size_t> todo;
+    panels_with_crossings(P, PW, Q2, edges, todo);
+    for (const std::size_t k : todo) {
         const double a = edges[k], h = edges[k + 1] - a;
         const Poly Pp = affine_substitute(P, a, h);
         const int n = roots_of(Pp, caches[k]);

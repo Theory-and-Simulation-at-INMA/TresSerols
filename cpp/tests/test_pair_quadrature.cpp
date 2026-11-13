@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <random>
 #include <vector>
 
@@ -254,6 +255,65 @@ TEST(GammaQuadrature, FarRunsMatchTheRootsOnBothPathsAndAnyThreads)
         // the same sums in the same order on any number of threads
         for (int q = 0; q < 3; ++q)
             EXPECT_EQ(with[q], threads[q]);
+    }
+}
+
+TEST(GammaQuadrature, FarRunsMatchTheRootsInTheProjectedMoments)
+{
+    // the model of the test above, two phases and monomials up to degree 2
+    const int D = 4, n1 = D + 1;
+    std::vector<double> c(BLOCK3_COMPONENTS * n1 * n1 * n1, 0.0);
+    auto at = [&](int comp, int i, int j, int k) -> double& {
+        return c[((comp * n1 + i) * n1 + j) * n1 + k];
+    };
+    const double mu[3][3] = {
+        {2.0, 2.5, 3.0}, {3.0, 3.5, 2.0}, {5.0, 4.0, 4.5}};
+    for (int b = 0; b < 3; ++b) {
+        at(b, 2, 0, 0) = mu[b][0];
+        at(b, 0, 2, 0) = mu[b][1];
+        at(b, 0, 0, 2) = mu[b][2];
+        at(b, 4, 0, 0) = -0.1;
+        at(b, 2, 2, 0) = 0.05 * (b + 1);
+    }
+    at(3, 1, 1, 0) = 0.3;
+    at(6, 0, 1, 1) = 0.2;
+    at(7, 1, 0, 1) = -0.25;
+    at(8, 2, 1, 1) = 0.04;
+    std::vector<int> signs;
+    for (int o = 0; o < 8; ++o)
+        for (int a = 0; a < 3; ++a)
+            signs.push_back((o >> a) & 1 ? 1 : -1);
+    std::vector<double> e;
+    for (int i = 0; i < 30; ++i)
+        e.push_back(0.05 + 60.0 * i / 29.0);
+    const std::vector<std::array<double, 3>> theta{{0.0, 0.0, 0.0},
+                                                   {0.4, -0.7, 1.1}};
+    auto max_dev = [](const std::vector<std::complex<double>>& a,
+                      const std::vector<std::complex<double>>& b) {
+        double d = 0.0, m = 0.0;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            d = std::max(d, std::abs(a[i] - b[i]));
+            m = std::max(m, std::abs(b[i]));
+        }
+        return d / m;
+    };
+    for (bool want_re_g : {true, false}) {
+        std::vector<std::complex<double>> pv_with, delta_with,
+            pv_without, delta_without;
+        GammaScanStats st_with, st_without;
+        scan_gamma_moments(GammaModel{c.data(), D}, signs.data(), 8,
+                           e.data(), static_cast<int>(e.size()), 24, 2,
+                           theta, 4, pv_with, delta_with, &st_with,
+                           want_re_g, true);
+        scan_gamma_moments(GammaModel{c.data(), D}, signs.data(), 8,
+                           e.data(), static_cast<int>(e.size()), 24, 2,
+                           theta, 4, pv_without, delta_without,
+                           &st_without, want_re_g, false);
+        EXPECT_GT(st_with.n_far_panels, 0);
+        EXPECT_LT(st_with.n_panels, st_without.n_panels / 4);
+        EXPECT_LT(max_dev(delta_with, delta_without), 1e-12);
+        if (want_re_g)
+            EXPECT_LT(max_dev(pv_with, pv_without), 1e-12);
     }
 }
 

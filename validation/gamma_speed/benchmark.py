@@ -1,10 +1,14 @@
 """Runtimes and results of the phonon paths with the acoustic treatment at
 Gamma (radius 2), to measure speed-ups of the Gamma block against a saved
 baseline: the Green's-function path (g and Re G at 400 W) and the DOS path
-(N and g at the 400 matching omega), per crystal and grid.
+(N and g at the 400 matching omega), per crystal and grid; and the
+projected and velocity paths (pdos: the projected DOS at 100 omega;
+matrix: the 2x2x2 supercell Green's matrix at 50 W; velocity: the
+velocity-weighted DOS at 100 omega).
 
 usage: benchmark.py save|compare FILE name:N[:path] ...
-(name: silicon, bas, tinisn; path: green, dos or both, default both;
+(name: silicon, bas, tinisn; path: green, dos, both (the default), pdos,
+matrix or velocity;
 compare prints each quantity's largest change relative to its largest
 magnitude, and the runtime against the baseline's)"""
 
@@ -18,14 +22,35 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path.insert(0, os.path.join(ROOT, "validation", "conflict_rule"))
 from harness import LOADERS  # noqa: E402
 
-from tres_serols import phonon_dos, phonon_greens, phonopy_grid  # noqa: E402
+from tres_serols import (  # noqa: E402
+    phonon_dos,
+    phonon_greens,
+    phonon_greens_matrix,
+    phonon_pdos,
+    phonon_velocity_dos,
+    phonopy_grid,
+)
 
 
 def run(name, N, path, n_W=400):
     grid = phonopy_grid(LOADERS[name](), N)
     W = np.linspace(0.0, 1.05 * grid.values.max(), n_W + 1)[1:]
     t0 = time.perf_counter()
-    if path == "green":
+    if path in ("pdos", "velocity"):
+        omega = np.sqrt(W[3::4])
+        f = phonon_pdos if path == "pdos" else phonon_velocity_dos
+        r = f(grid, omega, max_depth=3, gamma_acoustic_radius=2)
+        out = (
+            dict(pdos=r.pdos)
+            if path == "pdos"
+            else dict(tensor=r.tensor, dos=r.dos.total)
+        )
+    elif path == "matrix":
+        r = phonon_greens_matrix(
+            grid, W[7::8], (2, 2, 2), max_depth=3, gamma_acoustic_radius=2
+        )
+        out = dict(pv=r.pv, delta=r.delta)
+    elif path == "green":
         r = phonon_greens(grid, W, max_depth=3, gamma_acoustic_radius=2)
         out = dict(dos=-r.im_g.total / np.pi, re_g=r.re_g.total)
     else:
