@@ -69,24 +69,30 @@ void add_scaled(const Poly& a, double f, Poly& out)
         out[i] += f * a[i];
 }
 
+// p(x0 + h t) as a polynomial in t (p of degree n, out of size n + 1), by
+// Horner in polynomial arithmetic in place: out = (...(p_n (x0 + h t) +
+// p_{n-1}) (x0 + h t) + ...).
+void affine_substitute_into(const double* p, int n, double x0, double h,
+                            double* out)
+{
+    if (n < 0)
+        return;
+    out[0] = p[n];
+    for (int i = n - 1; i >= 0; --i) {
+        const int d = n - 1 - i; // the degree so far
+        out[d + 1] = out[d] * h;
+        for (int k = d; k >= 1; --k)
+            out[k] = out[k] * x0 + out[k - 1] * h;
+        out[0] = out[0] * x0 + p[i];
+    }
+}
+
 // p(x0 + h t) as a polynomial in t.
 Poly affine_substitute(const Poly& p, double x0, double h)
 {
-    const int n = static_cast<int>(p.size()) - 1;
     Poly out(p.size(), 0.0);
-    // Horner in polynomial arithmetic: out = (...(p_n (x0 + h t) + p_{n-1}) (x0 + h t) + ...)
-    Poly acc{p[n]};
-    for (int i = n - 1; i >= 0; --i) {
-        Poly next(acc.size() + 1, 0.0);
-        for (std::size_t k = 0; k < acc.size(); ++k) {
-            next[k] += acc[k] * x0;
-            next[k + 1] += acc[k] * h;
-        }
-        next[0] += p[i];
-        acc.swap(next);
-    }
-    for (std::size_t k = 0; k < out.size() && k < acc.size(); ++k)
-        out[k] = acc[k];
+    affine_substitute_into(p.data(), static_cast<int>(p.size()) - 1, x0,
+                           h, out.data());
     return out;
 }
 
@@ -223,6 +229,87 @@ std::array<Poly, BLOCK3_COMPONENTS> model_on_line(const GammaModel& m,
                                                   const double dir[3])
 {
     const int D = m.degree;
+    const int n1 = D + 1;
+    auto coef = [&](int c, const int e[3]) {
+        return m
+            .coeffs[((static_cast<std::size_t>(c) * n1 + e[0]) * n1 +
+                     e[1]) *
+                        n1 +
+                    e[2]];
+    };
+    std::array<Poly, BLOCK3_COMPONENTS> out;
+    for (auto& p : out)
+        p.assign(D + 1, 0.0);
+    int moving = 0, axis = -1;
+    for (int a = 0; a < 3; ++a)
+        if (dir[a] != 0.0) {
+            ++moving;
+            axis = a;
+        }
+    // a ray from Gamma: each monomial is d^e s^|e|
+    if (base[0] == 0.0 && base[1] == 0.0 && base[2] == 0.0) {
+        std::array<std::array<double, 32>, 3> dp;
+        for (int a = 0; a < 3; ++a) {
+            dp[a][0] = 1.0;
+            for (int i = 1; i <= D; ++i)
+                dp[a][i] = dp[a][i - 1] * dir[a];
+        }
+        int e[3];
+        for (e[0] = 0; e[0] <= D; ++e[0])
+            for (e[1] = 0; e[0] + e[1] <= D; ++e[1])
+                for (e[2] = 0; e[0] + e[1] + e[2] <= D; ++e[2]) {
+                    const int n = e[0] + e[1] + e[2];
+                    if (n < 2)
+                        continue;
+                    const double d =
+                        dp[0][e[0]] * dp[1][e[1]] * dp[2][e[2]];
+                    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+                        out[c][n] += coef(c, e) * d;
+                }
+        return out;
+    }
+    // a line along one axis: the fixed coordinates collapse to one
+    // coefficient per power of the moving one, then (b + d s)^k
+    if (moving == 1) {
+        int u, v;
+        line::other_axes(axis, u, v);
+        std::array<std::array<double, 32>, 3> bp;
+        for (int a = 0; a < 3; ++a) {
+            bp[a][0] = 1.0;
+            for (int i = 1; i <= D; ++i)
+                bp[a][i] = bp[a][i - 1] * base[a];
+        }
+        double q[BLOCK3_COMPONENTS][32] = {};
+        int e[3];
+        for (int k = 0; k <= D; ++k)
+            for (int i = 0; i + k <= D; ++i)
+                for (int j = 0; i + j + k <= D; ++j) {
+                    if (i + j + k < 2)
+                        continue;
+                    e[axis] = k;
+                    e[u] = i;
+                    e[v] = j;
+                    const double f = bp[u][i] * bp[v][j];
+                    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+                        q[c][k] += coef(c, e) * f;
+                }
+        // (b + d s)^k = sum_r C(k, r) b^(k - r) d^r s^r
+        const double b = base[axis], d = dir[axis];
+        std::array<double, 32> dpow;
+        dpow[0] = 1.0;
+        for (int r = 1; r <= D; ++r)
+            dpow[r] = dpow[r - 1] * d;
+        for (int k = 0; k <= D; ++k) {
+            double binom = 1.0; // C(k, r)
+            for (int r = 0; r <= k; ++r) {
+                const double t = binom * bp[axis][k - r] * dpow[r];
+                for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+                    out[c][r] += q[c][k] * t;
+                binom = binom * (k - r) / (r + 1);
+            }
+        }
+        return out;
+    }
     // (base_a + s dir_a)^i as polynomials in s, i = 0..D
     std::array<std::vector<Poly>, 3> pw;
     for (int a = 0; a < 3; ++a) {
@@ -236,10 +323,6 @@ std::array<Poly, BLOCK3_COMPONENTS> model_on_line(const GammaModel& m,
             }
         }
     }
-    std::array<Poly, BLOCK3_COMPONENTS> out;
-    for (auto& p : out)
-        p.assign(D + 1, 0.0);
-    const int n1 = D + 1;
     Poly ij;
     for (int i = 0; i <= D; ++i)
         for (int j = 0; i + j <= D; ++j) {
@@ -378,25 +461,295 @@ void panel_contribution(const Poly& Pp, const Poly& Np, const Poly& P,
     }
 }
 
-// Integrals along one ray (rho in [0, 1], Jacobian rho^2), all W-independent
-// data precomputed in `inv`.
-void accumulate_ray(const Invariants& inv, double W,
+// --- Far runs of a ray ---------------------------------------------------------
+// Along a ray at one W, a run of panels rho in [a, a + h] is far when W lies
+// above or below all three sheets on it. For the Hermitian block that is
+// exact algebra: W is above every eigenvalue iff P, P_W and Q2 = P_WW / 2
+// are all positive at W, and below every eigenvalue iff P < 0, P_W > 0 and
+// Q2 < 0 (the shifted cubic P(W + x) = P + P_W x + Q2 x^2 + x^3 has all
+// its roots on one side of 0). On the run the three are polynomials in rho,
+// so their Bernstein coefficients on [a, a + h] decide it.
+
+// The power-to-Bernstein conversion on [0, 1] for degree m:
+// b_j = sum_{i <= j} C(j, i) / C(m, i) a_i, the ratios tabulated once
+// (row j at offset j (j + 1) / 2).
+const std::vector<double>& bernstein_table(int m)
+{
+    static const std::array<std::vector<double>, 33> tables = [] {
+        std::array<std::vector<double>, 33> t;
+        for (int m = 0; m <= 32; ++m)
+            for (int j = 0; j <= m; ++j) {
+                double cj = 1.0, cm = 1.0;
+                for (int i = 0; i <= j; ++i) {
+                    t[m].push_back(cj / cm);
+                    cj = cj * (j - i) / (i + 1);
+                    cm = cm * (m - i) / (i + 1);
+                }
+            }
+        return t;
+    }();
+    return tables[m];
+}
+
+// +1 if every Bernstein coefficient of a[0..m] on [0, 1] exceeds the
+// margin (the polynomial is positive there), -1 if every one is below
+// minus it, 0 otherwise; stops at the first coefficient that decides 0.
+// The margin, 1e-12 of sum |a_i| (a bound on every coefficient), absorbs
+// rounding.
+int bernstein_sign(const double* a, int m)
+{
+    double scale = 0.0;
+    for (int i = 0; i <= m; ++i)
+        scale += std::abs(a[i]);
+    const double margin = 1e-12 * scale;
+    const int s = a[0] > margin ? 1 : (a[0] < -margin ? -1 : 0);
+    if (s == 0)
+        return 0;
+    const double* t = bernstein_table(m).data();
+    for (int j = 1; j <= m; ++j) {
+        const double* row = t + j * (j + 1) / 2;
+        double b = 0.0;
+        for (int i = 0; i <= j; ++i)
+            b += row[i] * a[i];
+        if (!(s * b > margin))
+            return 0;
+    }
+    return s;
+}
+
+// +1: W above the sheets on the run; -1: below; 0: neither shown.
+int far_side(const Poly& P, const Poly& PW, const Poly& Q2, double a,
+             double h)
+{
+    double q[33];
+    auto sign = [&](const Poly& p) {
+        const int m = static_cast<int>(p.size()) - 1;
+        affine_substitute_into(p.data(), m, a, h, q);
+        return bernstein_sign(q, m);
+    };
+    const int s = sign(Q2); // the cheapest first
+    if (s == 0 || sign(PW) != 1)
+        return 0;
+    return sign(P) == s ? s : 0;
+}
+
+// Per ray: the Frobenius norms f_n of the block's coefficient of rho^n,
+// for rigorous bounds on the eigenvalues off the real axis.
+std::array<double, 32> coefficient_norms(
+    const std::array<Poly, BLOCK3_COMPONENTS>& comps)
+{
+    std::array<double, 32> f{};
+    for (int c = 0; c < BLOCK3_COMPONENTS; ++c)
+        for (std::size_t n = 0; n < comps[c].size() && n < f.size();
+             ++n)
+            f[n] += (c < 3 ? 1.0 : 2.0) * comps[c][n] * comps[c][n];
+    for (double& x : f)
+        x = std::sqrt(x);
+    return f;
+}
+
+// The largest (side = +1) or smallest (-1) eigenvalue of the block at a
+// point from its invariants (trigonometric form of the cubic): an
+// estimate, used only through a verified shift (far_rule_re_g).
+double extreme_eigenvalue(double c1, double c2, double c3, int side)
+{
+    const double p = c1 / 3.0;
+    const double Q = std::max((c1 * c1 - 3.0 * c2) / 9.0, 0.0);
+    const double R =
+        (2.0 * c1 * c1 * c1 - 9.0 * c1 * c2 + 27.0 * c3) / 54.0;
+    if (Q <= 0.0)
+        return p;
+    const double sq = std::sqrt(Q);
+    const double x = std::clamp(R / (Q * sq), -1.0, 1.0);
+    const double theta = std::acos(x);
+    // the roots p + 2 sq cos((theta + 2 pi k) / 3): k = 0 the largest,
+    // k = 1 the smallest
+    return side > 0
+               ? p + 2.0 * sq * std::cos(theta / 3.0)
+               : p + 2.0 * sq * std::cos((theta + 2.0 * M_PI) / 3.0);
+}
+
+// Re G over a far run [a, a + h] (W on side `side` of the sheets) by
+// Gauss-Legendre, h int_0^1 rho^2 P_W / P dt, with a rigorous error bound
+// as FarPanel's: on the Bernstein ellipse E_r of the run, the block
+// deviates from its value at the centre rho0 by at most
+// F_r = sum_n f_n ((rho0 + R)^n - rho0^n) in Frobenius norm (|z - rho0| <=
+// R = h (r + 1/r) / 4), so (Bauer-Fike, H(rho0) Hermitian) its eigenvalues
+// stay within F_r of H(rho0)'s, and |P_W / P| <= 3 / (delta - F_r) with
+// delta the distance from W to H(rho0)'s spectrum (a lower bound verified
+// by the signs at the shifted W). The error must stay below 1e-15 of the
+// run's integral, which exceeds (a^2 + a h + h^2 / 3) 3 / (|W| + the
+// spectral bound). Returns false when no rule is accurate enough.
+bool far_rule_re_g(const Invariants& inv,
+                   const std::array<double, 32>& f, int degree,
+                   double W, int side, double a, double h,
+                   double node_w, double& regf)
+{
+    const double rho0 = a + 0.5 * h, b = a + h;
+    const double c1 = eval_real(inv.c1, rho0),
+                 c2 = eval_real(inv.c2, rho0),
+                 c3 = eval_real(inv.c3, rho0);
+    // delta: verified by the signs of P, P_W, Q2 at W - side * delta
+    double delta = side * (W - extreme_eigenvalue(c1, c2, c3, side));
+    bool shown = false;
+    for (int tries = 0; tries < 4 && delta > 0.0; ++tries) {
+        delta *= 0.99;
+        const double w = W - side * delta;
+        const double P = ((w - c1) * w + c2) * w - c3;
+        const double PW = (3.0 * w - 2.0 * c1) * w + c2;
+        const double Q2 = 3.0 * w - c1;
+        const double scale = std::abs(w) * std::abs(w) * std::abs(w) +
+                             std::abs(c1) * w * w + std::abs(c2 * w) +
+                             std::abs(c3);
+        const double m = 1e-12 * scale;
+        if (side > 0
+                ? (P > m && PW > 1e-12 * (3 * w * w + std::abs(c2)) &&
+                   Q2 > 1e-12 * (3 * std::abs(w) + std::abs(c1)))
+                : (P < -m && PW > 1e-12 * (3 * w * w + std::abs(c2)) &&
+                   Q2 < -1e-12 * (3 * std::abs(w) + std::abs(c1)))) {
+            shown = true;
+            break;
+        }
+        delta *= 0.5;
+    }
+    if (!shown)
+        return false;
+    double spectral = 0.0,
+           bn = 1.0; // |eigenvalue| <= ||H||_F on the run
+    for (int n = 0; n <= degree; ++n, bn *= b)
+        spectral += f[n] * bn;
+    const double lower =
+        (a * a + a * h + h * h / 3.0) * 3.0 / (std::abs(W) + spectral);
+    const double tol = 1e-15 * lower;
+    double n_needed = 1e300;
+    for (double r : {1.05, 1.15, 1.3, 1.6, 2.0, 3.0, 5.0, 8.0}) {
+        const double R = 0.25 * h * (r + 1.0 / r);
+        double F = 0.0, zn = rho0 + R, cn = rho0;
+        for (int n = 1; n <= degree; ++n, zn *= rho0 + R, cn *= rho0)
+            F += f[n] * (zn - cn);
+        if (!(F < 0.8 * delta))
+            continue;
+        const double rho = rho0 + R;
+        const double M = rho * rho * 3.0 / (delta - F);
+        const double c = (32.0 / 15.0) * M / (r * r - 1.0);
+        n_needed = std::min(n_needed, std::log(std::max(c / tol, 1.0)) /
+                                          (2.0 * std::log(r)));
+    }
+    int rule = -1;
+    for (int k = 0; k < line::N_GAUSS_RULES; ++k)
+        if (line::GAUSS_RULE_SIZES[k] >= n_needed) {
+            rule = k;
+            break;
+        }
+    if (rule < 0)
+        return false;
+    const line::GaussRule01& g = line::gauss_rule01(rule);
+    double sum = 0.0;
+    for (std::size_t i = 0; i < g.x.size(); ++i) {
+        const double rho = a + h * g.x[i];
+        const double e1 = eval_real(inv.c1, rho),
+                     e2 = eval_real(inv.c2, rho),
+                     e3 = eval_real(inv.c3, rho);
+        const double PW = (3.0 * W - 2.0 * e1) * W + e2;
+        const double P = ((W - e1) * W + e2) * W - e3;
+        sum += g.w[i] * rho * rho * PW / P;
+    }
+    regf += node_w * h * sum;
+    return true;
+}
+
+// Integrals along one ray (rho in [0, 1], Jacobian rho^2) at one W, the
+// ray's components in `comps` and their invariants in `inv`. With
+// far_rule: P's signs at the panel edges first; a panel across which the
+// sign changes holds a crossing and goes by its roots. The runs of panels
+// between are tested (far_side): a far run is integrated at once without
+// roots (N is all of it or nothing, g is 0, Re G by far_rule_re_g);
+// otherwise it is split at its middle panel edge, down to single panels,
+// which go by their roots. The parts of a far run are far on the same
+// side (only Re G's rule may need the split). A ray meeting the
+// isosurface in one panel then costs a few sign tests and one panel's
+// roots instead of every panel's.
+void accumulate_ray(const std::array<Poly, BLOCK3_COMPONENTS>& comps,
+                    const Invariants& inv, double W,
                     const std::vector<double>& edges, double node_w,
                     std::vector<RootCache>& caches, GammaScanStats& st,
                     double& vol, double& regf, double& dos,
-                    bool want_re_g)
+                    bool want_re_g, bool far_rule)
 {
     Poly P, PW, Q2;
     characteristic(inv, W, P, PW, Q2);
     Poly N; // rho^2 P_W
     add_product(PW, Poly{0.0, 0.0, 1.0}, 1.0, N);
-    for (std::size_t k = 0; k + 1 < edges.size(); ++k) {
+    auto by_roots = [&](std::size_t k) {
         const double a = edges[k], h = edges[k + 1] - a;
         panel_contribution(affine_substitute(P, a, h),
                            affine_substitute(N, a, h), P, PW, Q2, a, h,
                            node_w, caches[k], st, vol, regf, dos,
                            want_re_g);
+    };
+    const std::size_t n_panels = edges.size() - 1;
+    // at W = 0 the apex is a root of P: no run is far
+    if (!far_rule || W == 0.0) {
+        for (std::size_t k = 0; k < n_panels; ++k)
+            by_roots(k);
+        return;
     }
+    int degree = 0;
+    for (const Poly& c : comps)
+        degree = std::max(degree, static_cast<int>(c.size()) - 1);
+    std::array<double, 32> f{};
+    if (want_re_g)
+        f = coefficient_norms(comps);
+    // a run [k0, k1) of panels with no proven crossing, depth first, lower
+    // part first (a fixed order); side: known far side (from a parent) or 0
+    struct Run
+    {
+        std::size_t k0, k1;
+        int side;
+    };
+    std::vector<Run> stack;
+    auto run = [&](std::size_t k0, std::size_t k1) {
+        stack.push_back({k0, k1, 0});
+        while (!stack.empty()) {
+            const Run r = stack.back();
+            stack.pop_back();
+            const double a = edges[r.k0], h = edges[r.k1] - a;
+            const int side =
+                r.side ? r.side : far_side(P, PW, Q2, a, h);
+            if (side != 0 &&
+                (!want_re_g || far_rule_re_g(inv, f, degree, W, side, a,
+                                             h, node_w, regf))) {
+                if (side > 0) {
+                    const double b = a + h;
+                    vol += node_w * (b * b * b - a * a * a);
+                }
+                ++st.n_far_panels;
+            }
+            else if (r.k1 - r.k0 == 1)
+                by_roots(r.k0);
+            else {
+                const std::size_t mid = (r.k0 + r.k1) / 2;
+                stack.push_back({mid, r.k1, side});
+                stack.push_back({r.k0, mid, side});
+            }
+        }
+    };
+    // P's sign at the edges: a change proves a crossing in the panel
+    std::vector<signed char> sgn(n_panels + 1);
+    for (std::size_t k = 0; k <= n_panels; ++k) {
+        const double v = eval_real(P, edges[k]);
+        sgn[k] = v > 0.0 ? 1 : (v < 0.0 ? -1 : 0);
+    }
+    std::size_t start = 0; // the current run of panels without a change
+    for (std::size_t k = 0; k < n_panels; ++k)
+        if (sgn[k] == 0 || sgn[k + 1] == 0 || sgn[k] != sgn[k + 1]) {
+            if (start < k)
+                run(start, k);
+            by_roots(k);
+            start = k + 1;
+        }
+    if (start < n_panels)
+        run(start, n_panels);
 }
 
 // A ray at fixed base-face nodes, for the energies at which its pyramid
@@ -1625,7 +1978,8 @@ bool pyramid_contribution(const GammaModel& m, const int sigma[3],
                           std::vector<RootCache>& ray_caches,
                           double& vol, double& regf, double& dos,
                           long long& n_rays, GammaScanStats& st,
-                          bool defer_plain, bool want_re_g)
+                          bool defer_plain, bool want_re_g,
+                          bool far_rule)
 {
     std::vector<Ray> rays;
     if (pyramid_rays(m, sigma, a, turning, folds, W, st, defer_plain,
@@ -1633,10 +1987,10 @@ bool pyramid_contribution(const GammaModel& m, const int sigma[3],
         return true;
     const double base[3] = {0.0, 0.0, 0.0};
     for (const Ray& r : rays) {
-        const Invariants inv =
-            invariants(model_on_line(m, base, r.dir.data()));
-        accumulate_ray(inv, W, edges, r.weight, ray_caches, st, vol,
-                       regf, dos, want_re_g);
+        const auto comps = model_on_line(m, base, r.dir.data());
+        accumulate_ray(comps, invariants(comps), W, edges, r.weight,
+                       ray_caches, st, vol, regf, dos, want_re_g,
+                       far_rule);
         ++n_rays;
     }
     return false;
@@ -2342,7 +2696,7 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
         plain[task] = pyramid_contribution(
             model, cube_signs + 3 * (p / 3), p % 3, turning[p],
             folds[p].get(), W_query[w], edges, caches, s[0], s[1], s[2],
-            n_rays, t_stats[thread()], true, want_re_g);
+            n_rays, t_stats[thread()], true, want_re_g, far_rule);
         rays += n_rays;
     }
     for (std::size_t w = 0; w < nw; ++w)

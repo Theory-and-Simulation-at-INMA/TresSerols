@@ -200,6 +200,63 @@ TEST(GammaQuadrature, FarPanelRuleMatchesThePanelIntegrals)
     EXPECT_LT(max_rel_dev(with[2], without[2]), 1e-12); // g
 }
 
+TEST(GammaQuadrature, FarRunsMatchTheRootsOnBothPathsAndAnyThreads)
+{
+    // degree 4: anisotropic quadratic and quartic diagonal terms, real and
+    // complex couplings; energies across the spectrum on the box's faces
+    // (where the pyramids have breakpoints) and beyond
+    const int D = 4, n1 = D + 1;
+    std::vector<double> c(BLOCK3_COMPONENTS * n1 * n1 * n1, 0.0);
+    auto at = [&](int comp, int i, int j, int k) -> double& {
+        return c[((comp * n1 + i) * n1 + j) * n1 + k];
+    };
+    const double mu[3][3] = {
+        {2.0, 2.5, 3.0}, {3.0, 3.5, 2.0}, {5.0, 4.0, 4.5}};
+    for (int b = 0; b < 3; ++b) {
+        at(b, 2, 0, 0) = mu[b][0];
+        at(b, 0, 2, 0) = mu[b][1];
+        at(b, 0, 0, 2) = mu[b][2];
+        at(b, 4, 0, 0) = -0.1;
+        at(b, 2, 2, 0) = 0.05 * (b + 1);
+    }
+    at(3, 1, 1, 0) = 0.3;   // Re H12 ~ x y
+    at(6, 0, 1, 1) = 0.2;   // Im H13 ~ y z
+    at(7, 1, 0, 1) = -0.25; // Re H23 ~ x z
+    at(8, 2, 1, 1) = 0.04;  // Im H23 ~ x^2 y z
+    std::vector<int> signs;
+    for (int o = 0; o < 8; ++o)
+        for (int a = 0; a < 3; ++a)
+            signs.push_back((o >> a) & 1 ? 1 : -1);
+    std::vector<double> e;
+    for (int i = 0; i < 60; ++i)
+        e.push_back(0.05 + 60.0 * i / 59.0);
+    for (bool want_re_g : {true, false}) {
+        std::array<std::vector<double>, 3> with, without, threads;
+        GammaScanStats st_with, st_without, st_threads;
+        auto scan = [&](std::array<std::vector<double>, 3>& out,
+                        GammaScanStats& st, bool far, int n_threads) {
+            for (auto& v : out)
+                v.assign(e.size(), 0.0);
+            scan_gamma_cubes(GammaModel{c.data(), D}, signs.data(), 8,
+                             e.data(), static_cast<int>(e.size()), 24,
+                             n_threads, out[0].data(), out[1].data(),
+                             out[2].data(), &st, want_re_g, far);
+        };
+        scan(with, st_with, true, 1);
+        scan(without, st_without, false, 4);
+        scan(threads, st_threads, true, 3);
+        EXPECT_GT(st_with.n_far_panels, 0);
+        EXPECT_LT(st_with.n_panels, st_without.n_panels / 4);
+        EXPECT_LT(max_rel_dev(with[0], without[0]), 1e-13); // N
+        EXPECT_LT(max_rel_dev(with[2], without[2]), 1e-12); // g
+        if (want_re_g)
+            EXPECT_LT(max_rel_dev(with[1], without[1]), 1e-12); // Re G
+        // the same sums in the same order on any number of threads
+        for (int q = 0; q < 3; ++q)
+            EXPECT_EQ(with[q], threads[q]);
+    }
+}
+
 TEST(BandQuadrature, FarLineRuleMatchesTheLineIntegrals)
 {
     std::mt19937 rng(5);
