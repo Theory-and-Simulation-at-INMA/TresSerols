@@ -1,6 +1,7 @@
 #include "pair_quadrature.hpp"
 
 #include "line_tools.hpp"
+#include "box_rule.hpp"
 #include "corner_weights.hpp"
 #include "phase_line.hpp"
 #include "rational_line.hpp"
@@ -869,6 +870,83 @@ void scan_pair_cubes(const double* S_coeffs, const double* V_coeffs,
                       far_rule);
 }
 
+void pair_far_energies(const PairPatch& patch,
+                       const std::vector<double>& W_query,
+                       std::vector<double>& vol,
+                       std::vector<double>& regf,
+                       std::vector<std::size_t>& near)
+{
+    near.clear();
+    // the centres and half-ranges of S and v's components (Bernstein)
+    const double* comps[4] = {patch.S, patch.V[0], patch.V[1],
+                              patch.V[2]};
+    double centre[4], half[4];
+    for (int q = 0; q < 4; ++q) {
+        const std::vector<double> b =
+            Poly3::from_tricubic(comps[q]).bernstein();
+        const auto [mn, mx] = std::minmax_element(b.begin(), b.end());
+        centre[q] = 0.5 * (*mn + *mx);
+        half[q] = 0.5 * (*mx - *mn);
+    }
+    // the centre matrix S/2 + v.sigma/2 and how far the sheets reach
+    const double vn =
+        std::sqrt(centre[1] * centre[1] + centre[2] * centre[2] +
+                  centre[3] * centre[3]);
+    const double l0 = 0.5 * (centre[0] - vn),
+                 l1 = 0.5 * (centre[0] + vn);
+    const double reach = 0.5 * (half[0] + half[1] + half[2] + half[3]);
+    const double lo = l0 - reach, hi = l1 + reach;
+    thread_local std::vector<int> rule_of;
+    rule_of.assign(W_query.size(), -1);
+    std::array<bool, box::MAX_RULE + 1> used{};
+    for (std::size_t w = 0; w < W_query.size(); ++w) {
+        const double W = W_query[w];
+        int rule = -1;
+        if (W < lo || W > hi) {
+            const double G =
+                std::min(std::abs(W - l0), std::abs(W - l1));
+            const double tol =
+                1e-15 * 2.0 /
+                std::max(std::abs(W - lo), std::abs(W - hi));
+            rule = box::rule_for(G, reach, 2.0, tol);
+        }
+        if (rule < 0) {
+            near.push_back(w);
+            continue;
+        }
+        rule_of[w] = rule;
+        used[rule] = true;
+        if (W > hi)
+            vol[w] += 2.0; // both sheets below W
+    }
+    thread_local std::array<std::vector<double>, 4> at;
+    thread_local std::vector<double> weights;
+    for (int rule = 0; rule <= box::MAX_RULE; ++rule) {
+        if (!used[rule])
+            continue;
+        for (int q = 0; q < 4; ++q)
+            box::values(comps[q], {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0},
+                        rule, at[q]);
+        box::weights(rule, weights);
+        for (std::size_t w = 0; w < W_query.size(); ++w) {
+            if (rule_of[w] != rule)
+                continue;
+            const double W = W_query[w];
+            double sum = 0.0;
+            for (std::size_t i = 0; i < weights.size(); ++i) {
+                // Tr (W - H)^-1 = (2W - S) / ((W - S/2)^2 - |v|^2 / 4)
+                const double S = at[0][i];
+                const double v2 = at[1][i] * at[1][i] +
+                                  at[2][i] * at[2][i] +
+                                  at[3][i] * at[3][i];
+                const double d = W - 0.5 * S;
+                sum += weights[i] * (2.0 * W - S) / (d * d - 0.25 * v2);
+            }
+            regf[w] += sum;
+        }
+    }
+}
+
 void scan_pair_patches(const std::vector<PairPatch>& patches,
                        const double* W_query_ptr, int n_W,
                        int max_depth, int num_threads, double* N_out,
@@ -907,6 +985,8 @@ void scan_pair_patches(const std::vector<PairPatch>& patches,
 #else
         const int tid = 0;
 #endif
+        std::vector<std::size_t> near;
+        std::vector<double> e_near, v_near, r_near, g_near;
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic)
 #endif
@@ -925,8 +1005,31 @@ void scan_pair_patches(const std::vector<PairPatch>& patches,
                                              (l.hi[1] - l.lo[1]) *
                                              (l.hi[2] - l.lo[2]);
                 }
-            pair_cube_scan(patch, leaves, W_query, t_N[tid], t_ReG[tid],
-                           t_dos[tid], &st, want_re_g, far_rule);
+            if (!(want_re_g && far_rule)) {
+                pair_cube_scan(patch, leaves, W_query, t_N[tid],
+                               t_ReG[tid], t_dos[tid], &st, want_re_g,
+                               far_rule);
+                continue;
+            }
+            // the energies far from the whole cube by one tensor rule;
+            // only the others go through the leaves
+            pair_far_energies(patch, W_query, t_N[tid], t_ReG[tid],
+                              near);
+            if (near.empty())
+                continue;
+            e_near.resize(near.size());
+            for (std::size_t i = 0; i < near.size(); ++i)
+                e_near[i] = W_query[near[i]];
+            v_near.assign(near.size(), 0.0);
+            r_near.assign(near.size(), 0.0);
+            g_near.assign(near.size(), 0.0);
+            pair_cube_scan(patch, leaves, e_near, v_near, r_near,
+                           g_near, &st, true, true);
+            for (std::size_t i = 0; i < near.size(); ++i) {
+                t_N[tid][near[i]] += v_near[i];
+                t_ReG[tid][near[i]] += r_near[i];
+                t_dos[tid][near[i]] += g_near[i];
+            }
         }
     }
 

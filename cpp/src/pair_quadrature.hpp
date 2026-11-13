@@ -99,6 +99,18 @@ struct PairScanStats
     long long n_leaf_energies_without_breakpoints = 0;
 };
 
+// The Green's path's energies at which the whole cube is within a tensor
+// Gauss rule's rigorous bound (box_rule.hpp; Bauer-Fike from the centre
+// matrix S/2 + v.sigma/2 of the components' Bernstein ranges): N (0, or 2
+// above both sheets) into vol and Re G = int Tr (W - H)^-1 into regf, g =
+// 0, in cube-local volume. The other energies' indices go to `near`, for
+// the leaves (pair_cube_scan).
+void pair_far_energies(const PairPatch& patch,
+                       const std::vector<double>& W_query,
+                       std::vector<double>& vol,
+                       std::vector<double>& regf,
+                       std::vector<std::size_t>& near);
+
 // S_coeffs: flat (n_cubes*64); V_coeffs: flat (n_cubes*3*64), both C-contiguous
 // (numpy shapes (Na,Nb,Nc,4,4,4) and (Na,Nb,Nc,3,4,4,4)). N_out, ReG_out, dos_out:
 // caller-allocated n_W buffers, overwritten, in cube-local volume units

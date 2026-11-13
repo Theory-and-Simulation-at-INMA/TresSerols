@@ -1,5 +1,6 @@
 #include "quadrature.hpp"
 
+#include "box_rule.hpp"
 #include "cardano.hpp"
 #include "cubic_line.hpp"
 #include "line_tools.hpp"
@@ -1419,29 +1420,7 @@ void box_values(const double c[64], const std::array<double, 3>& lo,
                 const std::array<double, 3>& hi, int rule,
                 std::vector<double>& out)
 {
-    const line::GaussRule01& g = line::gauss_rule01(rule);
-    const std::size_t n = g.x.size();
-    out.resize(n * n * n);
-    for (std::size_t i = 0; i < n; ++i) {
-        const double x = lo[0] + (hi[0] - lo[0]) * g.x[i];
-        double cx[16]; // contracted along the first axis
-        for (int q = 0; q < 16; ++q)
-            cx[q] = ((c[48 + q] * x + c[32 + q]) * x + c[16 + q]) * x +
-                    c[q];
-        for (std::size_t j = 0; j < n; ++j) {
-            const double y = lo[1] + (hi[1] - lo[1]) * g.x[j];
-            double cy[4];
-            for (int s = 0; s < 4; ++s)
-                cy[s] =
-                    ((cx[12 + s] * y + cx[8 + s]) * y + cx[4 + s]) * y +
-                    cx[s];
-            for (std::size_t k = 0; k < n; ++k) {
-                const double z = lo[2] + (hi[2] - lo[2]) * g.x[k];
-                out[(i * n + j) * n + k] =
-                    ((cy[3] * z + cy[2]) * z + cy[1]) * z + cy[0];
-            }
-        }
-    }
+    box::values(c, lo, hi, rule, out);
 }
 
 // The far rule's estimated cost at one energy (complex multiply-adds):
