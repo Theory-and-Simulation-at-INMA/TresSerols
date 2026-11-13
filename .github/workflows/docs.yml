@@ -16,7 +16,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      # the dependencies' archives, kept between runs (as in tests.yml)
+      # the dependencies' archives, kept between runs (as in tests.yml,
+      # under a key of their own: this build downloads only some of them,
+      # and a cache entry, once saved, is never overwritten)
       TRES_SEROLS_DOWNLOAD_DIR: ${{ github.workspace }}/.deps
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +26,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .deps
-          key: deps-${{ hashFiles('cmake/Dependencies.cmake') }}
+          key: deps-docs-${{ hashFiles('cmake/Dependencies.cmake') }}
 
       - name: Doxygen, and LaTeX with dvisvgm for the formulas
         run: |
