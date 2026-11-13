@@ -134,9 +134,13 @@ int poly_roots(const double* a, int degree, C* roots, double trim_tol,
     // symmetric set of estimates stays symmetric, so only the real ones
     // (in real arithmetic) and one member of each complex pair are
     // updated, the other mirrored. The estimates are first made exactly
-    // symmetric; false if they do not have that structure, or if it has to
-    // change (two real roots becoming a complex pair or vice versa), which
-    // the symmetric iteration cannot follow.
+    // symmetric; false if they do not have that structure. Where the
+    // structure has to change along a warm start (the previous polynomial's
+    // roots), it is changed: a pair that reaches the real axis splits into
+    // two real estimates, and two real estimates that do not converge
+    // halfway join into a pair (if wrongly, it reaches the axis again and
+    // splits back); at most MAX_CHANGES times, then false.
+    constexpr int MAX_CHANGES = 4;
     auto iterate_symmetric = [&](int max_iter) {
         // kind: 0 real, 1 upper member of a pair, 2 lower member
         int kind[POLY_ROOTS_MAX_DEGREE], partner[POLY_ROOTS_MAX_DEGREE];
@@ -171,7 +175,57 @@ int poly_roots(const double* a, int degree, C* roots, double trim_tol,
         std::fill(done, done + n, false);
         const double eps8 =
             8.0 * std::numeric_limits<double>::epsilon();
+        int changes = 0;
+        // a pair (upper member k) onto the real axis: two real estimates
+        // x +- half
+        auto split = [&](int k, double half) {
+            const int j = partner[k];
+            const double x = roots[k].real();
+            roots[k] = x + half;
+            roots[j] = x - half;
+            kind[k] = kind[j] = 0;
+            partner[k] = partner[j] = -1;
+            done[k] = done[j] = false;
+        };
+        // the two closest unconverged real estimates into a pair
+        auto join = [&]() {
+            int bi = -1, bj = -1;
+            double best = std::numeric_limits<double>::infinity();
+            for (int i = 0; i < n; ++i)
+                for (int j = i + 1; j < n; ++j)
+                    if (kind[i] == 0 && kind[j] == 0 &&
+                        !(done[i] && done[j])) {
+                        const double d =
+                            std::abs(roots[i].real() - roots[j].real());
+                        if (d < best) {
+                            best = d;
+                            bi = i;
+                            bj = j;
+                        }
+                    }
+            if (bi < 0)
+                return false;
+            const double x =
+                0.5 * (roots[bi].real() + roots[bj].real());
+            const double h =
+                std::max(0.5 * best, 1e-8 * (1.0 + std::abs(x)));
+            roots[bi] = C(x, h);
+            roots[bj] = C(x, -h);
+            kind[bi] = 1;
+            kind[bj] = 2;
+            partner[bi] = bj;
+            partner[bj] = bi;
+            done[bi] = done[bj] = false;
+            return true;
+        };
         for (int iter = 0; iter < max_iter; ++iter) {
+            if (iter == max_iter / 2 && changes < MAX_CHANGES) {
+                bool all = true;
+                for (int k = 0; k < n; ++k)
+                    all = all && done[k];
+                if (!all && join())
+                    ++changes;
+            }
             bool all_done = true;
             for (int k = 0; k < n; ++k) {
                 if (done[k] || kind[k] == 2)
@@ -230,11 +284,20 @@ int poly_roots(const double* a, int degree, C* roots, double trim_tol,
                     if (!std::isfinite(step.real()) ||
                         !std::isfinite(step.imag()))
                         continue;
+                    const double before = roots[k].imag();
                     roots[k] -= step;
-                    // a pair collapsing onto the real axis must split into
-                    // two real roots: not representable here
-                    if (roots[k].imag() <= 0.0)
-                        return false;
+                    // a pair collapsing onto the real axis: two real roots
+                    if (roots[k].imag() <= 0.0) {
+                        if (changes++ >= MAX_CHANGES)
+                            return false;
+                        split(k,
+                              std::max(
+                                  before,
+                                  1e-8 * (1.0 +
+                                          std::abs(roots[k].real()))));
+                        all_done = false;
+                        continue;
+                    }
                     roots[partner[k]] = std::conj(roots[k]);
                     if (std::abs(step) <=
                         1e-15 * (1.0 + std::abs(roots[k])))
