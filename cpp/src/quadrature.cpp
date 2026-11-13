@@ -1811,38 +1811,60 @@ void cube_phase_corners(const double coeffs[64], int max_depth,
     const Poly3 poly = Poly3::from_tricubic(coeffs);
     const std::vector<Leaf> leaves =
         build_leaf_decomposition(coeffs, max_depth);
-    if (want_re_g) {
-        // the whole cube by the far rule, if every energy is far from its
-        // range and the rule is the cheaper (against 36 lines per
-        // certified leaf, the samples per fallback leaf)
-        const std::vector<double> b = poly.bernstein();
-        const auto [mn, mx] = std::minmax_element(b.begin(), b.end());
-        std::vector<std::pair<std::size_t, int>> far;
-        double cost = 0.0;
-        for (std::size_t w = 0; w < W_query.size(); ++w) {
-            const int rule = box_far_rule(
-                *mn, *mx, W_query[w], {1.0, 1.0, 1.0}, tables.max_abs);
-            if (rule < 0)
-                break;
-            far.emplace_back(w, rule);
-            cost += box_far_cost(rule, tables);
-        }
-        double leaf_cost = 0.0;
-        for (const Leaf& leaf : leaves)
-            leaf_cost += leaf.axis >= 0
-                             ? 36.0
-                             : double(FALLBACK_SAMPLES) *
-                                   FALLBACK_SAMPLES * FALLBACK_SAMPLES;
-        leaf_cost *=
-            8.0 * double(theta.size()) * double(W_query.size());
-        if (far.size() == W_query.size() && cost < leaf_cost) {
-            box_far_phase(coeffs, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0},
-                          W_query, far, tables, pv, W_query.size());
-            return;
-        }
+    if (!want_re_g) {
+        scan_phase_leaves(coeffs, poly, leaves, W_query, tables, pv,
+                          delta, false, true);
+        return;
     }
-    scan_phase_leaves(coeffs, poly, leaves, W_query, tables, pv, delta,
-                      want_re_g, true);
+    // Each energy far from the cube's range by the far rule of the whole
+    // cube where that is the cheaper (against 36 lines per certified
+    // leaf, the samples per fallback leaf, at each energy); the others by
+    // the leaves.
+    const std::size_t n_e = W_query.size();
+    const std::vector<double> b = poly.bernstein();
+    const auto [mn, mx] = std::minmax_element(b.begin(), b.end());
+    double leaf_cost = 0.0;
+    for (const Leaf& leaf : leaves)
+        leaf_cost += leaf.axis >= 0
+                         ? 36.0
+                         : double(FALLBACK_SAMPLES) * FALLBACK_SAMPLES *
+                               FALLBACK_SAMPLES;
+    leaf_cost *= 8.0 * double(theta.size());
+    std::vector<std::pair<std::size_t, int>> far;
+    std::vector<std::size_t> near;
+    for (std::size_t w = 0; w < n_e; ++w) {
+        const int rule = box_far_rule(*mn, *mx, W_query[w],
+                                      {1.0, 1.0, 1.0}, tables.max_abs);
+        if (rule >= 0 && box_far_cost(rule, tables) < leaf_cost)
+            far.emplace_back(w, rule);
+        else
+            near.push_back(w);
+    }
+    if (!far.empty())
+        box_far_phase(coeffs, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}, W_query,
+                      far, tables, pv, n_e);
+    if (near.empty())
+        return;
+    if (near.size() == n_e) {
+        scan_phase_leaves(coeffs, poly, leaves, W_query, tables, pv,
+                          delta, true, true);
+        return;
+    }
+    // the near energies on their own, then back into [(r 8 + c) n_e + w]
+    const std::size_t m = near.size(), rows = pv.size() / n_e;
+    std::vector<double> e_near(m);
+    for (std::size_t i = 0; i < m; ++i)
+        e_near[i] = W_query[near[i]];
+    thread_local std::vector<std::complex<double>> pv_near, delta_near;
+    pv_near.assign(rows * m, 0.0);
+    delta_near.assign(rows * m, 0.0);
+    scan_phase_leaves(coeffs, poly, leaves, e_near, tables, pv_near,
+                      delta_near, true, true);
+    for (std::size_t row = 0; row < rows; ++row)
+        for (std::size_t i = 0; i < m; ++i) {
+            pv[row * n_e + near[i]] += pv_near[row * m + i];
+            delta[row * n_e + near[i]] += delta_near[row * m + i];
+        }
 }
 
 } // namespace tres_serols

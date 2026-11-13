@@ -643,15 +643,29 @@ TEST(Quadrature, FarRuleOfBoxes)
                             delta);
     check(pv, delta, ref, 1e-13, "fallback leaves");
 
-    // with an energy inside the range, the leaves as cube_scan's
+    // with an energy inside the range: that one by the leaves, the far
+    // ones by the far rule, together as the leaves at every energy
     const std::vector<double> e = {-2.0, 1.0, 4.0};
     std::vector<std::complex<double>> leaf_pv(n_r * 8 * e.size()),
         leaf_delta = leaf_pv, cube_pv = leaf_pv, cube_delta = leaf_pv;
     cube_scan_phase_corners(c.data(), leaves, e, theta, leaf_pv,
                             leaf_delta);
     cube_phase_corners(c.data(), 6, e, theta, cube_pv, cube_delta);
-    EXPECT_EQ(leaf_pv, cube_pv);
-    EXPECT_EQ(leaf_delta, cube_delta);
+    double scale = 0.0, dscale = 0.0;
+    for (std::size_t t = 0; t < leaf_pv.size(); ++t) {
+        scale = std::max(scale, std::abs(leaf_pv[t]));
+        dscale = std::max(dscale, std::abs(leaf_delta[t]));
+    }
+    bool differ = false; // (the far energies by the far rule)
+    for (std::size_t t = 0; t < leaf_pv.size(); ++t) {
+        EXPECT_LT(std::abs(cube_pv[t] - leaf_pv[t]), 1e-13 * scale)
+            << t;
+        EXPECT_LT(std::abs(cube_delta[t] - leaf_delta[t]),
+                  1e-13 * dscale)
+            << t;
+        differ = differ || cube_pv[t] != leaf_pv[t];
+    }
+    EXPECT_TRUE(differ);
 }
 
 TEST(Quadrature, FallbackIsSmooth)
