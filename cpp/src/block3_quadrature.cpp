@@ -697,7 +697,8 @@ void leaf_contribution(const Block3Patch& patch, const Block3Leaf& leaf,
         obp.clear();
         for (int e = 0; e < 4; ++e) {
             block3_polynomial(edges[e], W, P);
-            interior_real_roots<9>(P, o_lo, o_span, edge_cache[e], obp);
+            rational::interior_real_roots_settled<9>(
+                P, o_lo, o_span, edge_cache[e], obp);
         }
         finish_breakpoints(obp, o_lo, o_hi);
         const bool one_outer = obp.size() == 2;
@@ -722,7 +723,7 @@ void leaf_contribution(const Block3Patch& patch, const Block3Leaf& leaf,
                     if (one_outer) {
                         block3_polynomial(plain_faces[2 * io + f], W,
                                           P);
-                        interior_real_roots<9>(
+                        rational::interior_real_roots_settled<9>(
                             P, i_lo, i_span,
                             plain_face_cache[2 * io + f], ibp);
                     }
@@ -734,8 +735,8 @@ void leaf_contribution(const Block3Patch& patch, const Block3Leaf& leaf,
                         block3_polynomial(
                             line_data(patch, inner, p, i_lo, i_span), W,
                             P);
-                        interior_real_roots<9>(P, i_lo, i_span,
-                                               face_cache[f], ibp);
+                        rational::interior_real_roots_settled<9>(
+                            P, i_lo, i_span, face_cache[f], ibp);
                     }
                 }
                 finish_breakpoints(ibp, i_lo, i_hi);

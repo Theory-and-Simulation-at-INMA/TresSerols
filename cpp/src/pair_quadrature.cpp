@@ -644,7 +644,8 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
         obp.clear();
         for (int e = 0; e < 4; ++e) {
             pair_polynomial(edges[e], W, P);
-            interior_real_roots<6>(P, o_lo, o_span, edge_cache[e], obp);
+            rational::interior_real_roots_settled<6>(
+                P, o_lo, o_span, edge_cache[e], obp);
         }
         finish_breakpoints(obp, o_lo, o_hi);
         const bool one_outer = obp.size() == 2;
@@ -668,11 +669,11 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
                 for (int f = 0; f < 2; ++f) {
                     pair_polynomial(face_lines[f].at(xo_all[node]), W,
                                     P);
-                    interior_real_roots<6>(P, i_lo, i_span,
-                                           one_outer
-                                               ? plain_face_cache[io][f]
-                                               : face_cache[f],
-                                           ibp);
+                    rational::interior_real_roots_settled<6>(
+                        P, i_lo, i_span,
+                        one_outer ? plain_face_cache[io][f]
+                                  : face_cache[f],
+                        ibp);
                 }
                 finish_breakpoints(ibp, i_lo, i_hi);
                 plain = plain && ibp.size() == 2;

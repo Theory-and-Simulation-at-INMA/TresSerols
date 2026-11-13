@@ -7,6 +7,7 @@
 #include "line_tools.hpp"
 #include "pair_quadrature.hpp"
 #include "quadrature.hpp"
+#include "silicon_pair_cube.hpp"
 
 #include <gtest/gtest.h>
 
@@ -374,6 +375,46 @@ TEST(BandQuadrature, FarCubeRuleMatchesTheLeaves)
         EXPECT_LT(max_rel_dev(split[1], all[1]), 1e-12); // Re G
         EXPECT_LT(max_rel_dev(split[2], all[2]), 1e-12); // g
     }
+}
+
+TEST(PairQuadrature, NearTangentBreakpointsDoNotDependOnTheEnergies)
+{
+    // a cube of silicon's top pair where the isosurface at SI_W nearly
+    // touches faces of its leaves: g there must not depend on the other
+    // energies (the warm starts), must agree between the two paths, and
+    // must match a brute-force sum (1.673e-2 to 1.677e-2 from 1000^2 and
+    // 2000^2 (x, y) lines with the roots along z)
+    // Energies densely around SI_W, each computed alone, in the list
+    // forwards and backwards, on both paths: one value each.
+    using namespace tres_serols::test;
+    const PairPatch patch{SI_S, {SI_V, SI_V + 64, SI_V + 128}};
+    std::vector<double> e;
+    for (int i = -120; i <= 120; ++i)
+        e.push_back(SI_W + 0.25 * i);
+    auto g_of = [&](const std::vector<double>& energies,
+                    bool want_re_g) {
+        const std::size_t n = energies.size();
+        std::vector<double> N(n), re(n), g(n);
+        scan_pair_patches({patch}, energies.data(), static_cast<int>(n),
+                          1, 1, N.data(), re.data(), g.data(), nullptr,
+                          want_re_g);
+        return g;
+    };
+    std::vector<double> alone;
+    for (double W : e)
+        alone.push_back(g_of({W}, true)[0]);
+    const double scale = *std::max_element(alone.begin(), alone.end());
+    const std::vector<double> back(e.rbegin(), e.rend());
+    for (bool want_re_g : {true, false}) {
+        const std::vector<double> fwd = g_of(e, want_re_g),
+                                  bwd = g_of(back, want_re_g);
+        for (std::size_t i = 0; i < e.size(); ++i) {
+            EXPECT_NEAR(fwd[i], alone[i], 1e-13 * scale) << e[i];
+            EXPECT_NEAR(bwd[e.size() - 1 - i], alone[i], 1e-13 * scale)
+                << e[i];
+        }
+    }
+    EXPECT_NEAR(alone[120], 1.675e-2, 0.003 * 1.675e-2);
 }
 
 TEST(BlockQuadratures, DosPathMatchesGreensPath)

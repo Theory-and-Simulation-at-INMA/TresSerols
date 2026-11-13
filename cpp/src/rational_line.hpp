@@ -794,4 +794,24 @@ template<int K, int DN> struct PolyNumerators
     }
 };
 
+// line::interior_real_roots with the roots settled as in poles (a close
+// pair near the axis from its local quadratic, a root without a conjugate
+// partner on the axis): which roots count as real, and where, then depends
+// on P only, not on the warm start, so that a breakpoint at a near-tangency
+// does not come and go with the energies computed before.
+template<int D>
+void interior_real_roots_settled(const double P[D + 1], double x0,
+                                 double s, line::RootCache<D>& cache,
+                                 std::vector<double>& out)
+{
+    const int n = line::roots_of<D>(P, cache);
+    const Poles<D> p =
+        poles<D>(P, D, cache.z, n, 0.0, 1.0, Ends::closed,
+                 Form::near_poles, Work{true, false});
+    for (int i = 0; i < p.n_cross; ++i)
+        if (p.cross[i] > line::BREAKPOINT_EPS &&
+            p.cross[i] < 1.0 - line::BREAKPOINT_EPS)
+            out.push_back(x0 + s * p.cross[i]);
+}
+
 } // namespace tres_serols::rational
