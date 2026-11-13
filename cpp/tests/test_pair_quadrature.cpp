@@ -339,6 +339,43 @@ TEST(BandQuadrature, FarLineRuleMatchesTheLineIntegrals)
     }
 }
 
+TEST(BandQuadrature, FarCubeRuleMatchesTheLeaves)
+{
+    // the energies far from the whole cube by one tensor rule, the others
+    // by the leaves: as the leaves at every energy
+    std::mt19937 rng(11);
+    std::vector<double> e;
+    for (int i = 0; i < 400; ++i)
+        e.push_back(-2.0 + 10.0 * i / 399.0);
+    for (int trial = 0; trial < 4; ++trial) {
+        const auto c = patch(rng, 1.0 + trial, 0.3, 0.002);
+        const auto leaves = build_leaf_decomposition(c.data(), 3);
+        std::array<std::vector<double>, 3> all, split;
+        for (auto& v : all)
+            v.assign(e.size(), 0.0);
+        cube_scan(c.data(), leaves, e, all[0], all[1], all[2], true);
+        for (auto& v : split)
+            v.assign(e.size(), 0.0);
+        std::vector<std::size_t> near;
+        cube_far_energies(c.data(), e, split[0], split[1], near);
+        EXPECT_GT(e.size() - near.size(), e.size() / 2);
+        EXPECT_GT(near.size(), 0u);
+        std::vector<double> e_near;
+        for (std::size_t w : near)
+            e_near.push_back(e[w]);
+        std::array<std::vector<double>, 3> n;
+        for (auto& v : n)
+            v.assign(near.size(), 0.0);
+        cube_scan(c.data(), leaves, e_near, n[0], n[1], n[2], true);
+        for (std::size_t i = 0; i < near.size(); ++i)
+            for (int q = 0; q < 3; ++q)
+                split[q][near[i]] += n[q][i];
+        EXPECT_LT(max_rel_dev(split[0], all[0]), 1e-13); // N
+        EXPECT_LT(max_rel_dev(split[1], all[1]), 1e-12); // Re G
+        EXPECT_LT(max_rel_dev(split[2], all[2]), 1e-12); // g
+    }
+}
+
 TEST(BlockQuadratures, DosPathMatchesGreensPath)
 {
     // the DOS path (no Re G; energies outside a leaf's sheets skipped)

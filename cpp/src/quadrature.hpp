@@ -44,6 +44,17 @@ struct PatchRange
 };
 PatchRange patch_range(const double coeffs[64]);
 
+// The Green's path's energies at which the whole cube is within the far
+// rule of boxes (box_far_rule: W outside the patch's Bernstein range, the
+// tensor Gauss rule's error below 1e-15 of the integral): N (0, or the
+// whole cube above its range) into vol and Re G into regf, g = 0, in
+// cube-local volume. The other energies' indices go to `near`, for the
+// leaves (cube_scan).
+void cube_far_energies(const double coeffs[64],
+                       const std::vector<double>& W_query,
+                       std::vector<double>& vol,
+                       std::vector<double>& regf,
+                       std::vector<std::size_t>& near);
 // want_re_g = false: the DOS path (N and g only), which skips Re G (the
 // partial fractions, the far-line Gauss sums) and every energy outside a
 // leaf's band range. far_rule = false: no far-line rule (every line by its

@@ -157,6 +157,8 @@ BandIntegrals band_integrals(
         BandArray local_dos = BandArray::Zero(n_bands, n_e);
         BandArray local_re_g = BandArray::Zero(n_bands, n_e);
         std::vector<double> vol(n_e), regf(n_e), g(n_e);
+        std::vector<std::size_t> near;
+        std::vector<double> e_near, v_near, r_near, g_near;
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic)
 #endif
@@ -181,12 +183,36 @@ BandIntegrals band_integrals(
                     continue;
                 }
             }
-            const std::vector<Leaf> leaves =
-                build_leaf_decomposition(c.data(), options.max_depth);
             std::fill(vol.begin(), vol.end(), 0.0);
             std::fill(regf.begin(), regf.end(), 0.0);
             std::fill(g.begin(), g.end(), 0.0);
-            cube_scan(c.data(), leaves, e, vol, regf, g, want_re_g);
+            if (want_re_g) {
+                // the energies far from the whole cube by one tensor rule;
+                // only the others go through the leaves
+                cube_far_energies(c.data(), e, vol, regf, near);
+                if (!near.empty()) {
+                    e_near.resize(near.size());
+                    for (std::size_t i = 0; i < near.size(); ++i)
+                        e_near[i] = e[near[i]];
+                    v_near.assign(near.size(), 0.0);
+                    r_near.assign(near.size(), 0.0);
+                    g_near.assign(near.size(), 0.0);
+                    cube_scan(c.data(),
+                              build_leaf_decomposition(
+                                  c.data(), options.max_depth),
+                              e_near, v_near, r_near, g_near, true);
+                    for (std::size_t i = 0; i < near.size(); ++i) {
+                        vol[near[i]] += v_near[i];
+                        regf[near[i]] += r_near[i];
+                        g[near[i]] += g_near[i];
+                    }
+                }
+            }
+            else
+                cube_scan(c.data(),
+                          build_leaf_decomposition(c.data(),
+                                                   options.max_depth),
+                          e, vol, regf, g, false);
             for (Index w = 0; w < n_e; ++w) {
                 local_N(band, w) += vol[w];
                 local_re_g(band, w) += regf[w];

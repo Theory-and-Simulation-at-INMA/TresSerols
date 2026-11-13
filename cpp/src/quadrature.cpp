@@ -1664,6 +1664,58 @@ PatchRange patch_range(const double coeffs[64])
     return {*mn, *mx, std::max((*mx - *mn) / total, 1e-9)};
 }
 
+void cube_far_energies(const double coeffs[64],
+                       const std::vector<double>& W_query,
+                       std::vector<double>& vol,
+                       std::vector<double>& regf,
+                       std::vector<std::size_t>& near)
+{
+    near.clear();
+    const std::vector<double> b =
+        Poly3::from_tricubic(coeffs).bernstein();
+    const auto [mn, mx] = std::minmax_element(b.begin(), b.end());
+    // the energies by rule (-1: near)
+    thread_local std::vector<int> rule_of;
+    rule_of.resize(W_query.size());
+    std::array<bool, BOX_FAR_MAX_RULE + 1> used{};
+    for (std::size_t w = 0; w < W_query.size(); ++w) {
+        const int rule = box_far_rule(*mn, *mx, W_query[w],
+                                      {1.0, 1.0, 1.0}, {0.0, 0.0, 0.0});
+        rule_of[w] = rule;
+        if (rule < 0)
+            near.push_back(w);
+        else {
+            used[rule] = true;
+            if (W_query[w] > *mx)
+                vol[w] += 1.0; // the whole cube below W
+        }
+    }
+    thread_local std::vector<double> values, weights;
+    for (int rule = 0; rule <= BOX_FAR_MAX_RULE; ++rule) {
+        if (!used[rule])
+            continue;
+        box_values(coeffs, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}, rule,
+                   values);
+        const line::GaussRule01& g = line::gauss_rule01(rule);
+        const std::size_t n = g.x.size();
+        weights.resize(n * n * n);
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j)
+                for (std::size_t k = 0; k < n; ++k)
+                    weights[(i * n + j) * n + k] =
+                        g.w[i] * g.w[j] * g.w[k];
+        for (std::size_t w = 0; w < W_query.size(); ++w) {
+            if (rule_of[w] != rule)
+                continue;
+            const double W = W_query[w];
+            double sum = 0.0;
+            for (std::size_t q = 0; q < values.size(); ++q)
+                sum += weights[q] / (W - values[q]);
+            regf[w] += sum;
+        }
+    }
+}
+
 void cube_scan(const double coeffs[64], const std::vector<Leaf>& leaves,
                const std::vector<double>& W_query,
                std::vector<double>& vol, std::vector<double>& regf,
