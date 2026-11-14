@@ -243,10 +243,16 @@ of a cubic crystal shows that treatment's error directly. Two of the
   short. Depth 3 brings that to about 0.4 % and cuts CsCl's anisotropy
   about tenfold, but costs about 20× in the pair cubes. It changes
   silicon's $g$ and $\operatorname{Re} G$ by under 0.1 points. Depth 2
-  is the middle ground: at $N = 12$, against depth 3, it about halves the
-  error of $g$ and $\operatorname{Re} G$ summed over energies in silicon,
-  BAs and TiNiSn, for 27 % (DOS path) to 40 % (Green's path) more time in
-  silicon.
+  is the middle ground: at $N = 12$, against depth 3, it cuts the
+  quadrature error of $g$ and $\operatorname{Re} G$ about threefold in
+  silicon, BAs and TiNiSn (silicon's $g$ 0.30 → 0.06 %, relative L2 over
+  energies), for 36 % (DOS path) to 47 % (Green's path) more time in
+  silicon. It is not better everywhere: BAs's $\operatorname{Re} G$ gets
+  worse (0.12 → 0.19 %), where cubes related by symmetry near the top of
+  a band pair err with the same sign at depth 2 and no longer cancel. At
+  such grids the interpolation error usually dominates anyway (silicon
+  0.5 % against the tetrahedron method on $64^3$, BAs and TiNiSn several
+  per cent), which is why the default stays at 1.
 
 Typical errors in CsCl (σ = 0.05 smearing, against a brute-force sum), with
 the default plan at depth 1 → 3: in the trace, 1.4 → 0.6 % at $N = 16$ and
