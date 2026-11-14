@@ -384,6 +384,105 @@ TEST(RationalLine, RealCrossingsDefersTheDelicateCases)
     EXPECT_EQ(p.n_cross, 0);
 }
 
+// Close to the cases poles() decides with care: conjugate pairs 1e-9 to
+// 1e-6 off the axis (no crossing, or left to poles()), and real roots on
+// the dyadic points 1/2 and 1/4 (found: the pieces are not split there);
+// wherever real_crossings decides, the same crossings as poles().
+TEST(RationalLine, RealCrossingsNearRealPairsAndDyadicRoots)
+{
+    auto agree = [](const std::vector<double>& P, int deg) {
+        rational::Poles<24> real;
+        if (!rational::real_crossings<24>(P.data(), deg, real))
+            return false;
+        Cx r[24];
+        const int n = poly_roots(P.data(), deg, r, 1e-13, 0);
+        const auto all =
+            rational::poles<24>(P.data(), deg, r, n, 0.0, 1.0);
+        EXPECT_EQ(real.n_cross, all.n_cross);
+        double ref[24];
+        std::copy(all.cross, all.cross + all.n_cross, ref);
+        std::sort(ref, ref + all.n_cross);
+        for (int i = 0; i < std::min(real.n_cross, all.n_cross); ++i)
+            EXPECT_NEAR(real.cross[i], ref[i], 1e-12);
+        return true;
+    };
+    for (double im : {1e-9, 1e-8, 1e-7, 1e-6}) {
+        const auto P = from_roots(1.0, {Cx(0.3, im), Cx(0.3, -im), 0.7,
+                                        Cx(2.0, 0.5), Cx(2.0, -0.5)});
+        rational::Poles<24> real;
+        if (rational::real_crossings<24>(P.data(), 5, real)) {
+            // one crossing, at 0.7
+            ASSERT_EQ(real.n_cross, 1) << im;
+            EXPECT_NEAR(real.cross[0], 0.7, 1e-12);
+        }
+        agree(P, 5);
+    }
+    int decided = 0;
+    for (double x : {0.5, 0.25}) {
+        const auto P = from_roots(
+            1.0, {x, 0.9, Cx(-1.0, 0.3), Cx(-1.0, -0.3), 3.0});
+        decided += agree(P, 5);
+    }
+    EXPECT_EQ(decided, 2);
+}
+
+// no_crossings: true only where P's Bernstein coefficients on [0, 1]
+// prove that it keeps one sign there (without splitting, so not always
+// where it does) and it has no root just past an end.
+TEST(RationalLine, NoCrossingsIsRealCrossingsWithoutAny)
+{
+    // a conjugate pair well off [0, 1], real roots outside
+    auto P = from_roots(1.0, {Cx(0.5, 1.0), Cx(0.5, -1.0), -3.0, 4.0});
+    EXPECT_TRUE(rational::no_crossings<6>(P.data(), 4));
+    // a pair close to [0, 1]: one sign, but the coefficients do not show
+    // it, where real_crossings' splits do
+    P = from_roots(1.0, {Cx(0.5, 0.3), Cx(0.5, -0.3), -1.0, 2.0});
+    EXPECT_FALSE(rational::no_crossings<6>(P.data(), 4));
+    rational::Poles<6> q;
+    EXPECT_TRUE(rational::real_crossings<6>(P.data(), 4, q));
+    EXPECT_EQ(q.n_cross, 0);
+    // a crossing inside
+    P = from_roots(1.0, {0.5, -1.0, 2.0});
+    EXPECT_FALSE(rational::no_crossings<6>(P.data(), 3));
+    // a root 1e-13 past an end, which poles() counts
+    P = from_roots(1.0, {-1e-13, -1.0, 2.0});
+    EXPECT_FALSE(rational::no_crossings<6>(P.data(), 3));
+    // a root 0.01 past an end: no crossing, as real_crossings finds
+    P = from_roots(1.0, {-0.01, 3.0});
+    EXPECT_TRUE(rational::no_crossings<6>(P.data(), 2));
+    rational::Poles<6> p;
+    EXPECT_TRUE(rational::real_crossings<6>(P.data(), 2, p));
+    EXPECT_EQ(p.n_cross, 0);
+    // constants
+    const double one[1] = {1.0}, zero[1] = {0.0};
+    EXPECT_TRUE(rational::no_crossings<6>(one, 0));
+    EXPECT_FALSE(rational::no_crossings<6>(zero, 0));
+}
+
+// bracketed_root: a simple root to its tolerance in few evaluations; a
+// flat slope stops at |f| <= ftol; the bracket's ends may be either way
+// round.
+TEST(LineTools, BracketedRoot)
+{
+    int calls = 0;
+    auto f = [&](double x) {
+        ++calls;
+        return std::cos(x) - x;
+    };
+    const double root = 0.7390851332151607;
+    double x = line::bracketed_root(f, 0.0, 1.0, f(0.0), f(1.0), 0.0);
+    EXPECT_NEAR(x, root, 1e-13);
+    EXPECT_LE(calls, 14); // bisection to 1e-13 takes about 45
+    x = line::bracketed_root(f, 1.0, 0.0, f(1.0), f(0.0), 0.0);
+    EXPECT_NEAR(x, root, 1e-13);
+    // (x - 0.3)^3 is flat at its root: with ftol, stopped where |f| <=
+    // ftol, so within ftol^(1/3) of it
+    auto g = [](double t) { return (t - 0.3) * (t - 0.3) * (t - 0.3); };
+    x = line::bracketed_root(g, 0.0, 1.0, g(0.0), g(1.0), 1e-12);
+    EXPECT_LE(std::abs(g(x)), 1e-12);
+    EXPECT_NEAR(x, 0.3, 2e-4);
+}
+
 TEST(RationalLine, PhaseAgainstDenseQuadrature)
 {
     // poles 0.3 off the line: a smooth integrand, against 400-point

@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <vector>
 
 namespace tres_serols
@@ -104,18 +105,72 @@ inline std::array<double, 2> bernstein_range01(const double* a, int m)
     return {lo, hi};
 }
 
-// Whether the polynomial a[0..m] has no root that a line's crossings
-// could count (rational::poles takes real roots up to INTERVAL_EPS past
-// either end of [0, 1]): its Bernstein coefficients on [0, 1] all of one
-// sign and at least 1e-10 of the largest in magnitude. Then |a| exceeds
-// that margin on [0, 1], and on the extensions it changes by at most 2m
-// times the largest coefficient times INTERVAL_EPS (the derivative's
-// Bernstein bound); so does any near-real pair stay a pair.
-inline bool no_crossing01(const double* a, int m)
+// A root of f in [a, b], where fa = f(a) and fb = f(b) have opposite
+// signs, by Brent's method (inverse quadratic interpolation or the secant,
+// bisection whenever those would not shrink the bracket fast enough): to
+// xtol in the position, or where |f| <= ftol.
+template<class F>
+double bracketed_root(F f, double a, double b, double fa, double fb,
+                      double ftol, double xtol = 1e-13)
 {
-    const auto [lo, hi] = bernstein_range01(a, m);
-    const double margin = 1e-10 * std::max(std::abs(lo), std::abs(hi));
-    return lo > margin || hi < -margin;
+    double c = a, fc = fa, d = b - a, e = d;
+    for (int it = 0; it < 100; ++it) {
+        if ((fb > 0.0) == (fc > 0.0)) {
+            c = a;
+            fc = fa;
+            d = e = b - a;
+        }
+        if (std::abs(fc) < std::abs(fb)) {
+            a = b;
+            b = c;
+            c = a;
+            fa = fb;
+            fb = fc;
+            fc = fa;
+        }
+        const double tol1 =
+            2.0 * std::numeric_limits<double>::epsilon() * std::abs(b) +
+            0.5 * xtol;
+        const double m = 0.5 * (c - b);
+        if (std::abs(m) <= tol1 || std::abs(fb) <= ftol)
+            return b;
+        if (std::abs(e) >= tol1 && std::abs(fa) > std::abs(fb)) {
+            // inverse quadratic interpolation, or the secant
+            const double s = fb / fa;
+            double p, q;
+            if (a == c) {
+                p = 2.0 * m * s;
+                q = 1.0 - s;
+            }
+            else {
+                const double qa = fa / fc, r = fb / fc;
+                p = s * (2.0 * m * qa * (qa - r) - (b - a) * (r - 1.0));
+                q = (qa - 1.0) * (r - 1.0) * (s - 1.0);
+            }
+            if (p > 0.0)
+                q = -q;
+            else
+                p = -p;
+            if (2.0 * p < std::min(3.0 * m * q - std::abs(tol1 * q),
+                                   std::abs(e * q))) {
+                e = d;
+                d = p / q;
+            }
+            else {
+                d = m;
+                e = m;
+            }
+        }
+        else {
+            d = m;
+            e = m;
+        }
+        a = b;
+        fa = fb;
+        b += std::abs(d) > tol1 ? d : (m > 0.0 ? tol1 : -tol1);
+        fb = f(b);
+    }
+    return b;
 }
 
 inline void gauss_legendre_interval(double lo, double hi, double x[6],

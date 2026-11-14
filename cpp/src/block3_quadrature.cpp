@@ -486,7 +486,7 @@ struct Block3CornerSink
         double P[10];
         block3_polynomial(L, W, P);
         // without Re G, nothing on a line P provably never crosses
-        if (!want_re_g && no_crossing01(P, 9))
+        if (!want_re_g && rational::no_crossings<9>(P, 9))
             return;
         const int n = roots_of<9>(P, cache);
         corner::Cx num[9][7];

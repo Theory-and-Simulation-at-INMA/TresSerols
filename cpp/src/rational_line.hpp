@@ -430,9 +430,64 @@ Poles<D> poles(const double* P, int deg, Cx* z, int n, double lo,
     return p;
 }
 
+// P's Bernstein coefficients on [0, 1] (degree m) into c and bounds of
+// their rounding into e: b_j = sum_{i <= j} C(j, i) / C(m, i) a_i, each a
+// combination of the a_i with weights <= 1, its rounding within (j + 2)
+// eps times the sum of the terms' sizes (four times that kept).
+inline void bernstein01_bounded(const double* P, int m, double* c,
+                                double* e)
+{
+    constexpr double EPS = std::numeric_limits<double>::epsilon();
+    for (int j = 0; j <= m; ++j) {
+        double b = 0.0, size = 0.0, cj = 1.0, cm = 1.0;
+        for (int i = 0; i <= j; ++i) {
+            b += cj / cm * P[i];
+            size += cj / cm * std::abs(P[i]);
+            cj = cj * (j - i) / (i + 1);
+            cm = cm * (m - i) / (i + 1);
+        }
+        c[j] = b;
+        e[j] = 4.0 * (j + 2) * EPS * size;
+    }
+}
+
+// Whether P (degree m >= 1) may have a root at an end of [0, 1] or within
+// INTERVAL_EPS past it, which poles() counts as a crossing (clamped).
+inline bool root_near_end(const double* P, int m)
+{
+    for (double x : {0.0, 1.0}) {
+        Cx v, dv;
+        horner(P, m, Cx(x), v, dv);
+        if (std::abs(v.real()) <=
+            4.0 * line::INTERVAL_EPS * std::abs(dv.real()))
+            return true;
+    }
+    return false;
+}
+
+// Whether P (degree deg <= D) provably has no crossing that poles() could
+// count: no root near an end, and its Bernstein coefficients on [0, 1]
+// all of one sign beyond their rounding bounds (real_crossings' first
+// test, without the search).
+template<int D> bool no_crossings(const double* P, int deg)
+{
+    while (deg > 0 && P[deg] == 0.0)
+        --deg;
+    if (deg <= 0)
+        return deg == 0 && P[0] != 0.0;
+    if (root_near_end(P, deg))
+        return false;
+    double c[D + 1], e[D + 1];
+    bernstein01_bounded(P, deg, c, e);
+    for (int j = 0; j <= deg; ++j)
+        if (!(std::abs(c[j]) > e[j]) || (c[j] > 0.0) != (c[0] > 0.0))
+            return false;
+    return true;
+}
+
 // The real crossings of P (degree deg <= D) on [0, 1] without its complex
 // roots, for the delta part and N alone: P's Bernstein coefficients,
-// halved by de Casteljau until each piece has, by Descartes' rule, no
+// split by de Casteljau until each piece has, by Descartes' rule, no
 // root or exactly one (sign changes counted with every coefficient within
 // rounding of 0 taken either way, so that a piece is settled only when
 // that holds for the exact coefficients too); each single root refined by
@@ -441,8 +496,10 @@ Poles<D> poles(const double* P, int deg, Cx* z, int n, double lo,
 // or need its more careful arithmetic: a root at or within INTERVAL_EPS
 // past an end (which it counts, clamped), two roots closer than its
 // cluster scale (1e-3, where it takes P' in double-double), or a piece
-// still undecided after 24 halvings (roots too close to isolate). The
-// caller then takes poles() on all the roots.
+// still undecided after 24 splits (roots too close to isolate). The
+// caller then takes poles() on all the roots. P' is taken in double
+// precision, where poles() would use double-double next to a complex root
+// within its cluster scale: a difference at rounding.
 template<int D>
 bool real_crossings(const double* P, int deg, Poles<D>& p)
 {
@@ -454,13 +511,8 @@ bool real_crossings(const double* P, int deg, Poles<D>& p)
     if (deg <= 0)
         return deg == 0 && P[0] != 0.0;
     // the ends: a root there or just past them is for poles()
-    for (double x : {0.0, 1.0}) {
-        Cx v, dv;
-        horner(P, deg, Cx(x), v, dv);
-        if (std::abs(v.real()) <=
-            4.0 * line::INTERVAL_EPS * std::abs(dv.real()))
-            return false;
-    }
+    if (root_near_end(P, deg))
+        return false;
     struct Piece
     {
         double c[D + 1], e[D + 1]; // coefficients, rounding bounds
@@ -468,26 +520,15 @@ bool real_crossings(const double* P, int deg, Poles<D>& p)
         int depth;
     };
     constexpr int MAX_DEPTH = 24;
+    constexpr double SPLIT = 0.4627;
     Piece stack[MAX_DEPTH + 2];
     int top = 0;
-    // Bernstein coefficients on [0, 1]: b_j = sum_{i <= j} C(j, i) /
-    // C(m, i) a_i, each a combination of the a_i with weights <= 1, its
-    // rounding within (j + 2) eps times the sum of the terms' sizes (four
-    // times that kept); each halving's averages add eps of their size
+    // each split's convex combinations add 3 eps of their size to the
+    // rounding bounds
     constexpr double EPS = std::numeric_limits<double>::epsilon();
     {
         Piece& root = stack[top++];
-        for (int j = 0; j <= deg; ++j) {
-            double b = 0.0, size = 0.0, cj = 1.0, cm = 1.0;
-            for (int i = 0; i <= j; ++i) {
-                b += cj / cm * P[i];
-                size += cj / cm * std::abs(P[i]);
-                cj = cj * (j - i) / (i + 1);
-                cm = cm * (deg - i) / (i + 1);
-            }
-            root.c[j] = b;
-            root.e[j] = 4.0 * (j + 2) * EPS * size;
-        }
+        bernstein01_bounded(P, deg, root.c, root.e);
         root.lo = 0.0;
         root.hi = 1.0;
         root.depth = 0;
@@ -555,7 +596,9 @@ bool real_crossings(const double* P, int deg, Poles<D>& p)
         }
         if (piece.depth == MAX_DEPTH)
             return false;
-        // halve: de Casteljau at 1/2
+        // split by de Casteljau at SPLIT of the piece: not at its middle,
+        // so that a root at a dyadic point (the middle of a line, common
+        // by symmetry) is not left on a split, undecided at every depth
         Piece left, right;
         double w[D + 1], we[D + 1];
         std::copy(piece.c, piece.c + deg + 1, w);
@@ -566,16 +609,16 @@ bool real_crossings(const double* P, int deg, Poles<D>& p)
         right.e[deg] = we[deg];
         for (int k = 1; k <= deg; ++k) {
             for (int j = 0; j + k <= deg; ++j) {
-                w[j] = 0.5 * (w[j] + w[j + 1]);
-                we[j] = 0.5 * (we[j] + we[j + 1]) +
-                        2.0 * EPS * std::abs(w[j]);
+                w[j] = (1.0 - SPLIT) * w[j] + SPLIT * w[j + 1];
+                we[j] = (1.0 - SPLIT) * we[j] + SPLIT * we[j + 1] +
+                        3.0 * EPS * std::abs(w[j]);
             }
             left.c[k] = w[0];
             left.e[k] = we[0];
             right.c[deg - k] = w[deg - k];
             right.e[deg - k] = we[deg - k];
         }
-        const double mid = 0.5 * (piece.lo + piece.hi);
+        const double mid = piece.lo + SPLIT * (piece.hi - piece.lo);
         left.lo = piece.lo;
         left.hi = right.lo = mid;
         right.hi = piece.hi;

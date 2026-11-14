@@ -458,7 +458,7 @@ struct PairCornerSink
         double P[7];
         pair_polynomial(L, W, P);
         // without Re G, nothing on a line P provably never crosses
-        if (!want_re_g && no_crossing01(P, 6))
+        if (!want_re_g && rational::no_crossings<6>(P, 6))
             return;
         const int n = roots_of<6>(P, cache);
         // n_0 = W - s/2, n_j = v_j; P_W = 2W - s
