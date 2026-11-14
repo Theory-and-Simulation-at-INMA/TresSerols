@@ -19,6 +19,7 @@ add_executable(tres_serols_tests
     test_pair_quadrature.cpp
     test_rational_line.cpp
     test_bernstein.cpp
+    test_poly_roots.cpp
 )
 target_include_directories(tres_serols_tests PRIVATE ${PROJECT_SOURCE_DIR}/cpp/src)
 target_link_libraries(tres_serols_tests PRIVATE

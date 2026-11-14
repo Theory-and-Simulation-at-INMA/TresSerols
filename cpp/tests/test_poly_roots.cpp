@@ -1,0 +1,186 @@
+// poly_roots (poly_roots.hpp) on polynomials built from chosen roots, in
+// long double: from a cold start, and from warm starts that need the
+// structure of the estimates to change (a conjugate pair reaching the real
+// axis, two real roots becoming a pair) or that come from another
+// effective degree (the leading coefficient trimmed on one side only).
+
+#include "poly_roots.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <random>
+#include <vector>
+
+using namespace tres_serols;
+using Cx = std::complex<double>;
+using LCx = std::complex<long double>;
+
+namespace
+{
+
+// lead prod (x - z_i), ascending, rounded to double (z closed under
+// conjugation)
+std::vector<double> from_roots(double lead, const std::vector<Cx>& z)
+{
+    std::vector<LCx> c{LCx(lead)};
+    for (const Cx& r : z) {
+        std::vector<LCx> next(c.size() + 1, 0.0L);
+        for (std::size_t i = 0; i < c.size(); ++i) {
+            next[i + 1] += c[i];
+            next[i] -= c[i] * LCx(r.real(), r.imag());
+        }
+        c = next;
+    }
+    std::vector<double> out(c.size());
+    for (std::size_t i = 0; i < c.size(); ++i)
+        out[i] = static_cast<double>(c[i].real());
+    return out;
+}
+
+// every expected root matched by a distinct found one within tol
+void expect_roots(const std::vector<Cx>& expected, const Cx* found,
+                  int n_found, double tol)
+{
+    ASSERT_EQ(n_found, static_cast<int>(expected.size()));
+    std::vector<bool> used(expected.size(), false);
+    for (const Cx& z : expected) {
+        int best = -1;
+        double d = 1e300;
+        for (int k = 0; k < n_found; ++k)
+            if (!used[k] && std::abs(found[k] - z) < d) {
+                d = std::abs(found[k] - z);
+                best = k;
+            }
+        ASSERT_GE(best, 0);
+        used[best] = true;
+        EXPECT_LE(d, tol * (1.0 + std::abs(z)))
+            << "root " << z.real() << " + " << z.imag() << " i";
+    }
+}
+
+int solve(const std::vector<double>& a, Cx* roots, int n_initial)
+{
+    return poly_roots(a.data(), static_cast<int>(a.size()) - 1, roots,
+                      1e-13, n_initial);
+}
+
+} // namespace
+
+TEST(PolyRoots, ColdStartRandomSextics)
+{
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> u(-2.0, 2.0);
+    for (int trial = 0; trial < 200; ++trial) {
+        // 0 to 3 conjugate pairs, the rest real
+        const int pairs = trial % 4;
+        std::vector<Cx> z;
+        for (int p = 0; p < pairs; ++p) {
+            const Cx c(u(rng), 0.1 + std::abs(u(rng)));
+            z.push_back(c);
+            z.push_back(std::conj(c));
+        }
+        while (z.size() < 6)
+            z.emplace_back(u(rng), 0.0);
+        Cx roots[6];
+        expect_roots(z, roots, solve(from_roots(1.5, z), roots, 0),
+                     1e-9);
+    }
+}
+
+// warm starts from a nearby polynomial whose roots have another structure
+TEST(PolyRoots, WarmStartPairReachesTheAxis)
+{
+    const std::vector<Cx> before{{0.3, 1e-3}, {0.3, -1e-3},
+                                 {-1.0, 0.0}, {1.7, 0.0},
+                                 {2.0, 0.5},  {2.0, -0.5}};
+    const std::vector<Cx> after{{0.29, 0.0}, {0.31, 0.0}, {-1.0, 0.0},
+                                {1.7, 0.0},  {2.0, 0.5},  {2.0, -0.5}};
+    Cx roots[6];
+    std::copy(before.begin(), before.end(), roots);
+    expect_roots(after, roots, solve(from_roots(1.0, after), roots, 6),
+                 1e-10);
+}
+
+TEST(PolyRoots, WarmStartRealRootsBecomeAPair)
+{
+    const std::vector<Cx> before{{0.29, 0.0}, {0.31, 0.0}, {-1.0, 0.0},
+                                 {1.7, 0.0},  {2.0, 0.5},  {2.0, -0.5}};
+    const std::vector<Cx> after{{0.3, 2e-3}, {0.3, -2e-3}, {-1.0, 0.0},
+                                {1.7, 0.0},  {2.0, 0.5},   {2.0, -0.5}};
+    Cx roots[6];
+    std::copy(before.begin(), before.end(), roots);
+    expect_roots(after, roots, solve(from_roots(1.0, after), roots, 6),
+                 1e-10);
+}
+
+// One fewer root: the leading coefficient falls below the trim level, the
+// largest root going to infinity; the guesses still hold six roots.
+TEST(PolyRoots, WarmStartFromAHigherDegree)
+{
+    const std::vector<Cx> five{
+        {0.5, 0.0}, {-1.0, 0.0}, {1.2, 0.8}, {1.2, -0.8}, {-0.4, 0.0}};
+    std::vector<double> a = from_roots(1.0, five);
+    a.push_back(1e-15); // the trimmed leading coefficient
+    // the guesses: perturbed roots plus a far one
+    std::vector<Cx> guesses{{0.51, 0.0},   {-1.01, 0.0}, {1.21, 0.79},
+                            {1.21, -0.79}, {-0.41, 0.0}, {1e6, 0.0}};
+    Cx roots[6];
+    std::copy(guesses.begin(), guesses.end(), roots);
+    expect_roots(five, roots, solve(a, roots, 6), 1e-10);
+}
+
+// The same with the two largest guesses a conjugate pair (one member is
+// kept): the result must not depend on it.
+TEST(PolyRoots, WarmStartFromAHigherDegreeSplitsAPair)
+{
+    const std::vector<Cx> five{
+        {0.5, 0.0}, {-1.0, 0.0}, {1.2, 0.8}, {1.2, -0.8}, {-0.4, 0.0}};
+    std::vector<double> a = from_roots(1.0, five);
+    std::vector<Cx> guesses{{0.51, 0.0},   {-1.01, 0.0}, {1.21, 0.79},
+                            {1.21, -0.79}, {-0.41, 0.0}, {3.0, 4.0},
+                            {3.0, -4.0}};
+    a.push_back(0.0);
+    a.push_back(1e-16);
+    Cx roots[7];
+    std::copy(guesses.begin(), guesses.end(), roots);
+    // seven guesses for five roots: the two largest dropped
+    expect_roots(five, roots, solve(a, roots, 7), 1e-10);
+    // seven guesses for six roots: one member of the pair kept
+    std::vector<Cx> six = five;
+    six.emplace_back(5.0, 0.0);
+    std::vector<double> b = from_roots(1.0, six);
+    b.push_back(1e-16);
+    std::copy(guesses.begin(), guesses.end(), roots);
+    expect_roots(six, roots, solve(b, roots, 7), 1e-10);
+}
+
+// More roots than guesses: the missing ones are added.
+TEST(PolyRoots, WarmStartFromALowerDegree)
+{
+    const std::vector<Cx> six{{0.5, 0.0},  {-1.0, 0.0}, {1.2, 0.8},
+                              {1.2, -0.8}, {-0.4, 0.0}, {40.0, 0.0}};
+    const std::vector<Cx> guesses{
+        {0.51, 0.0}, {-1.01, 0.0}, {1.21, 0.79}, {1.21, -0.79}};
+    for (int n_initial : {4, 5}) {
+        Cx roots[6];
+        std::copy(guesses.begin(), guesses.end(), roots);
+        if (n_initial == 5)
+            roots[4] = {-0.41, 0.0};
+        expect_roots(six, roots,
+                     solve(from_roots(1.0, six), roots, n_initial),
+                     1e-10);
+    }
+}
+
+// an exact double root among the guesses
+TEST(PolyRoots, WarmStartWithCoincidentGuesses)
+{
+    const std::vector<Cx> z{{0.5, 0.0}, {0.6, 0.0},  {-1.0, 0.0},
+                            {1.0, 1.0}, {1.0, -1.0}, {2.0, 0.0}};
+    Cx roots[6] = {{0.55, 0.0}, {0.55, 0.0}, {-1.0, 0.0},
+                   {1.0, 1.0},  {1.0, -1.0}, {2.0, 0.0}};
+    expect_roots(z, roots, solve(from_roots(1.0, z), roots, 6), 1e-10);
+}
