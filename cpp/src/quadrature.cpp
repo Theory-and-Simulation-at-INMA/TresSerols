@@ -12,6 +12,7 @@
 #include <cmath>
 #include <complex>
 #include <functional>
+#include <limits>
 
 namespace tres_serols
 {
@@ -839,10 +840,42 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
         if (!tc.empty())
             turning.push_back(std::move(tc));
     }
+    // Energies at which the leaf is plain without a search: no face
+    // cubic's root within the near ellipse (E_rho, rho = NEAR_RHO) of its
+    // segment -- a cubic deviates there from the centre of its range on
+    // the segment by at most rho^3 times the half-range (Bernstein-Walsh),
+    // so none once |W - centre| exceeds that (with a margin for the roots'
+    // rounding) -- and no turning curve's near miss (its window).
+    const double centre = 0.5 * (leaf_lo + leaf_hi),
+                 reach = 1.01 * NEAR_RHO * NEAR_RHO * NEAR_RHO * 0.5 *
+                         (leaf_hi - leaf_lo);
+    double near_lo = std::numeric_limits<double>::infinity(),
+           near_hi = -near_lo;
+    for (const line::TurningCurves& t : turning) {
+        double lo, hi;
+        t.near_window(NEAR_END, lo, hi);
+        near_lo = std::min(near_lo, lo);
+        near_hi = std::max(near_hi, hi);
+    }
+    auto plain_lines = [&](std::size_t w_idx, double W) {
+        for (int k = 0; k < 36; ++k) {
+            const double node_w = pwo[k / 6] * pwi[k % 6];
+            if (sink.far(w_idx, far[k], node_w, plain_va[k],
+                         plain_vb[k], W, lo_k, span))
+                continue;
+            sink.line(w_idx, plain_A[k], node_w, plain_va[k],
+                      plain_vb[k], W, lo_k, hi_k, span);
+        }
+    };
     for (std::size_t w_idx = 0; w_idx < W_query.size(); ++w_idx) {
         const double W = W_query[w_idx];
         if (!want_re_g && (W < leaf_lo || W > leaf_hi)) {
             sink.skip(w_idx, W > leaf_hi, leaf_volume);
+            continue;
+        }
+        if (std::abs(W - centre) > reach &&
+            (W < near_lo || W > near_hi)) {
+            plain_lines(w_idx, W);
             continue;
         }
         // The outer breakpoints and what each is: an end of the leaf (no
@@ -913,15 +946,7 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
         }
 
         if (plain) {
-            for (int k = 0; k < 36; ++k) {
-                const double node_w = pwo[k / 6] * pwi[k % 6];
-                if (sink.far(w_idx, far[k], node_w, plain_va[k],
-                             plain_vb[k], W, lo_k, span)) {
-                    continue;
-                }
-                sink.line(w_idx, plain_A[k], node_w, plain_va[k],
-                          plain_vb[k], W, lo_k, hi_k, span);
-            }
+            plain_lines(w_idx, W);
             continue;
         }
         for (int node = 0; node < n_nodes; ++node) {

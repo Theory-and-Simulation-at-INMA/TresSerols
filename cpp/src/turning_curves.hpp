@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -119,6 +120,23 @@ public:
             if (outside && std::abs(t) < reach)
                 out.emplace_back(p.x, std::abs(t));
         }
+    }
+
+    // The energies E at which near_misses(E, reach) can append anything,
+    // as one interval [lo, hi] (empty: lo > hi); outside it, nothing.
+    void near_window(double reach, double& lo, double& hi) const
+    {
+        lo = std::numeric_limits<double>::infinity();
+        hi = -lo;
+        auto add = [&](double h, double half) {
+            lo = std::min(lo, h - half);
+            hi = std::max(hi, h + half);
+        };
+        for (const Point& p : extrema_)
+            add(p.h, 0.5 * std::abs(p.d) * reach * reach);
+        for (const Point& p : ends_)
+            if (p.d != 0.0)
+                add(p.h, reach * std::abs(p.d));
     }
 
     bool empty() const
