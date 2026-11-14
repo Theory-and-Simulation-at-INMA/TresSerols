@@ -539,6 +539,64 @@ int far_side(const Poly& P, const Poly& PW, const Poly& Q2, double a,
     return sign(P) == s ? s : 0;
 }
 
+// Walks a ray's panels (between consecutive edges) at one W, in a fixed
+// order. A panel across which P changes sign, or at whose edge it
+// vanishes, holds a crossing and goes to crossing(k). Each run of panels
+// between them is tested by far_side; a far run goes to far(k0, k1,
+// side), which returns whether it took the run whole (it may refuse when
+// no rule for Re G is accurate enough on all of it). Runs not shown far,
+// or refused, are split at their middle edge, lower half first (the
+// halves of a far run keep its side), down to single panels, which go to
+// crossing(k).
+template<class Crossing, class Far>
+void walk_panels(const Poly& P, const Poly& PW, const Poly& Q2,
+                 const std::vector<double>& edges, Crossing crossing,
+                 Far far)
+{
+    struct Run
+    {
+        std::size_t k0, k1;
+        int side; // known from a parent, or 0
+    };
+    std::vector<Run> stack;
+    auto run = [&](std::size_t k0, std::size_t k1) {
+        stack.push_back({k0, k1, 0});
+        while (!stack.empty()) {
+            const Run r = stack.back();
+            stack.pop_back();
+            const int side = r.side
+                                 ? r.side
+                                 : far_side(P, PW, Q2, edges[r.k0],
+                                            edges[r.k1] - edges[r.k0]);
+            if (side != 0 && far(r.k0, r.k1, side))
+                continue;
+            if (r.k1 - r.k0 == 1)
+                crossing(r.k0);
+            else {
+                const std::size_t mid = (r.k0 + r.k1) / 2;
+                stack.push_back({mid, r.k1, side});
+                stack.push_back({r.k0, mid, side});
+            }
+        }
+    };
+    const std::size_t n_panels = edges.size() - 1;
+    std::vector<signed char> sgn(n_panels + 1);
+    for (std::size_t k = 0; k <= n_panels; ++k) {
+        const double v = eval_real(P, edges[k]);
+        sgn[k] = v > 0.0 ? 1 : (v < 0.0 ? -1 : 0);
+    }
+    std::size_t start = 0; // the current run of panels without a change
+    for (std::size_t k = 0; k < n_panels; ++k)
+        if (sgn[k] == 0 || sgn[k + 1] == 0 || sgn[k] != sgn[k + 1]) {
+            if (start < k)
+                run(start, k);
+            crossing(k);
+            start = k + 1;
+        }
+    if (start < n_panels)
+        run(start, n_panels);
+}
+
 // Per ray: the Frobenius norms f_n of the block's coefficient of rho^n,
 // for rigorous bounds on the eigenvalues off the real axis.
 std::array<double, 32> coefficient_norms(
@@ -682,15 +740,9 @@ bool far_rule_re_g(const Invariants& inv,
 
 // Integrals along one ray (rho in [0, 1], Jacobian rho^2) at one W, the
 // ray's components in `comps` and their invariants in `inv`. With
-// far_rule: P's signs at the panel edges first; a panel across which the
-// sign changes holds a crossing and goes by its roots. The runs of panels
-// between are tested (far_side): a far run is integrated at once without
-// roots (N is all of it or nothing, g is 0, Re G by far_rule_re_g);
-// otherwise it is split at its middle panel edge, down to single panels,
-// which go by their roots. The parts of a far run are far on the same
-// side (only Re G's rule may need the split). A ray meeting the
-// isosurface in one panel then costs a few sign tests and one panel's
-// roots instead of every panel's.
+// far_rule the panels go through walk_panels: those that may hold a
+// crossing by their roots, far runs at once; a ray meeting the isosurface
+// in one panel then costs a few sign tests and one panel's roots.
 void accumulate_ray(const std::array<Poly, BLOCK3_COMPONENTS>& comps,
                     const Invariants& inv, double W,
                     const std::vector<double>& edges, double node_w,
@@ -722,56 +774,21 @@ void accumulate_ray(const std::array<Poly, BLOCK3_COMPONENTS>& comps,
     std::array<double, 32> f{};
     if (want_re_g)
         f = coefficient_norms(comps);
-    // a run [k0, k1) of panels with no proven crossing, depth first, lower
-    // part first (a fixed order); side: known far side (from a parent) or 0
-    struct Run
-    {
-        std::size_t k0, k1;
-        int side;
-    };
-    std::vector<Run> stack;
-    auto run = [&](std::size_t k0, std::size_t k1) {
-        stack.push_back({k0, k1, 0});
-        while (!stack.empty()) {
-            const Run r = stack.back();
-            stack.pop_back();
-            const double a = edges[r.k0], h = edges[r.k1] - a;
-            const int side =
-                r.side ? r.side : far_side(P, PW, Q2, a, h);
-            if (side != 0 &&
-                (!want_re_g || far_rule_re_g(inv, f, degree, W, side, a,
-                                             h, node_w, regf))) {
-                if (side > 0) {
-                    const double b = a + h;
-                    vol += node_w * (b * b * b - a * a * a);
-                }
-                ++st.n_far_panels;
-            }
-            else if (r.k1 - r.k0 == 1)
-                by_roots(r.k0);
-            else {
-                const std::size_t mid = (r.k0 + r.k1) / 2;
-                stack.push_back({mid, r.k1, side});
-                stack.push_back({r.k0, mid, side});
-            }
+    // a far run at once: N all of it or nothing, g = 0, Re G by
+    // far_rule_re_g (if a rule is accurate enough)
+    auto far = [&](std::size_t k0, std::size_t k1, int side) {
+        const double a = edges[k0], h = edges[k1] - a;
+        if (want_re_g &&
+            !far_rule_re_g(inv, f, degree, W, side, a, h, node_w, regf))
+            return false;
+        if (side > 0) {
+            const double b = a + h;
+            vol += node_w * (b * b * b - a * a * a);
         }
+        ++st.n_far_panels;
+        return true;
     };
-    // P's sign at the edges: a change proves a crossing in the panel
-    std::vector<signed char> sgn(n_panels + 1);
-    for (std::size_t k = 0; k <= n_panels; ++k) {
-        const double v = eval_real(P, edges[k]);
-        sgn[k] = v > 0.0 ? 1 : (v < 0.0 ? -1 : 0);
-    }
-    std::size_t start = 0; // the current run of panels without a change
-    for (std::size_t k = 0; k < n_panels; ++k)
-        if (sgn[k] == 0 || sgn[k + 1] == 0 || sgn[k] != sgn[k + 1]) {
-            if (start < k)
-                run(start, k);
-            by_roots(k);
-            start = k + 1;
-        }
-    if (start < n_panels)
-        run(start, n_panels);
+    walk_panels(P, PW, Q2, edges, by_roots, far);
 }
 
 // A ray at fixed base-face nodes, for the energies at which its pyramid
@@ -2307,6 +2324,8 @@ struct MomentRay
         std::array<double, 32> f{};
         if (want_re_g)
             f = coefficient_norms(comps);
+        // a far run, panel by panel: each by far_run_rule's rule, or
+        // by its roots where none is accurate enough
         auto far_panels = [&](std::size_t k0, std::size_t k1,
                               int side) {
             for (std::size_t k = k0; k < k1; ++k) {
@@ -2325,46 +2344,9 @@ struct MomentRay
                     ++st.n_far_panels;
                 }
             }
+            return true;
         };
-        struct Run
-        {
-            std::size_t k0, k1;
-        };
-        std::vector<Run> stack;
-        auto run = [&](std::size_t k0, std::size_t k1) {
-            stack.push_back({k0, k1});
-            while (!stack.empty()) {
-                const Run r = stack.back();
-                stack.pop_back();
-                const double a = edges[r.k0], h = edges[r.k1] - a;
-                const int side = far_side(P, PW, Q2, a, h);
-                if (side != 0)
-                    far_panels(r.k0, r.k1, side);
-                else if (r.k1 - r.k0 == 1)
-                    by_roots(r.k0);
-                else {
-                    const std::size_t mid = (r.k0 + r.k1) / 2;
-                    stack.push_back({mid, r.k1});
-                    stack.push_back({r.k0, mid});
-                }
-            }
-        };
-        std::vector<signed char> sgn(n_panels + 1);
-        for (std::size_t k = 0; k <= n_panels; ++k) {
-            const double v = eval_real(P, edges[k]);
-            sgn[k] = v > 0.0 ? 1 : (v < 0.0 ? -1 : 0);
-        }
-        std::size_t start = 0;
-        for (std::size_t k = 0; k < n_panels; ++k)
-            if (sgn[k] == 0 || sgn[k + 1] == 0 ||
-                sgn[k] != sgn[k + 1]) {
-                if (start < k)
-                    run(start, k);
-                by_roots(k);
-                start = k + 1;
-            }
-        if (start < n_panels)
-            run(start, n_panels);
+        walk_panels(P, PW, Q2, edges, by_roots, far_panels);
     }
 
     // rho^{2 + p}, p = 0 .. A
@@ -2932,40 +2914,9 @@ void panels_with_crossings(const Poly& P, const Poly& PW,
                            std::vector<std::size_t>& out)
 {
     out.clear();
-    const std::size_t n_panels = edges.size() - 1;
-    std::vector<std::pair<std::size_t, std::size_t>> stack;
-    auto run = [&](std::size_t k0, std::size_t k1) {
-        stack.push_back({k0, k1});
-        while (!stack.empty()) {
-            const auto [r0, r1] = stack.back();
-            stack.pop_back();
-            if (far_side(P, PW, Q2, edges[r0], edges[r1] - edges[r0]) !=
-                0)
-                continue;
-            if (r1 - r0 == 1)
-                out.push_back(r0);
-            else {
-                const std::size_t mid = (r0 + r1) / 2;
-                stack.push_back({mid, r1});
-                stack.push_back({r0, mid});
-            }
-        }
-    };
-    std::vector<signed char> sgn(n_panels + 1);
-    for (std::size_t k = 0; k <= n_panels; ++k) {
-        const double v = eval_real(P, edges[k]);
-        sgn[k] = v > 0.0 ? 1 : (v < 0.0 ? -1 : 0);
-    }
-    std::size_t start = 0;
-    for (std::size_t k = 0; k < n_panels; ++k)
-        if (sgn[k] == 0 || sgn[k + 1] == 0 || sgn[k] != sgn[k + 1]) {
-            if (start < k)
-                run(start, k);
-            out.push_back(k);
-            start = k + 1;
-        }
-    if (start < n_panels)
-        run(start, n_panels);
+    walk_panels(
+        P, PW, Q2, edges, [&](std::size_t k) { out.push_back(k); },
+        [](std::size_t, std::size_t, int) { return true; });
 }
 
 void velocity_ray(const GammaModel& m, const Ray& ray, double W,
