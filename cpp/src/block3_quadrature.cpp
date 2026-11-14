@@ -117,7 +117,7 @@ void accumulate_line(const LineData3& L, double W, double span,
     // without Re G, a line P provably never crosses needs no roots: no
     // g, and N from the signs at its midpoint
     rational::Poles<9> poles;
-    if (want_re_g || !no_crossing01(P, 9)) {
+    if (want_re_g || !rational::real_crossings<9>(P, 9, poles)) {
         const int n = roots_of<9>(P, cache);
         poles = rational::poles<9>(
             P, 9, cache.z, n, 0.0, 1.0, rational::Ends::closed,
@@ -548,18 +548,19 @@ struct Block3VelocitySink
         static constexpr int B_[6] = {0, 1, 2, 2, 2, 1};
         double P[10];
         block3_polynomial(L, W, P);
-        if (no_crossing01(P, 9)) // no crossing, nothing to add
-            return;
-        const int n = roots_of<9>(P, cache);
+        rational::Poles<9> poles;
+        if (!rational::real_crossings<9>(P, 9, poles)) {
+            const int n = roots_of<9>(P, cache);
+            poles = rational::poles<9>(
+                P, 9, cache.z, n, 0.0, 1.0, rational::Ends::closed,
+                rational::Form::partial_fractions, {true, false});
+        }
         double PW[7];
         for (int i = 0; i < 7; ++i)
             PW[i] = L.c2[i];
         for (int i = 0; i < 4; ++i)
             PW[i] -= 2.0 * W * L.c1[i];
         PW[0] += 3.0 * W * W;
-        const auto poles = rational::poles<9>(
-            P, 9, cache.z, n, 0.0, 1.0, rational::Ends::closed,
-            rational::Form::partial_fractions, {true, false});
         for (int c = 0; c < poles.n_cross; ++c) {
             const double t = poles.cross[c], dPt = poles.dP_cross[c];
             if (dPt == 0.0)

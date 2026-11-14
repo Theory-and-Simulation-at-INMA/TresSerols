@@ -187,7 +187,7 @@ void accumulate_line(const LineData& L, double W, double span,
     // without Re G, a line P provably never crosses needs no roots: no
     // g, and N from P's sign
     rational::Poles<6> poles;
-    if (want_re_g || !no_crossing01(P, 6)) {
+    if (want_re_g || !rational::real_crossings<6>(P, 6, poles)) {
         const int n = roots_of<6>(P, cache);
         poles = rational::poles<6>(
             P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,
@@ -510,12 +510,13 @@ struct PairVelocitySink
         static constexpr int B_[6] = {0, 1, 2, 2, 2, 1};
         double P[7];
         pair_polynomial(L, W, P);
-        if (no_crossing01(P, 6)) // no crossing, nothing to add
-            return;
-        const int n = roots_of<6>(P, cache);
-        const auto poles = rational::poles<6>(
-            P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,
-            rational::Form::partial_fractions, {true, false});
+        rational::Poles<6> poles;
+        if (!rational::real_crossings<6>(P, 6, poles)) {
+            const int n = roots_of<6>(P, cache);
+            poles = rational::poles<6>(
+                P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,
+                rational::Form::partial_fractions, {true, false});
+        }
         for (int c = 0; c < poles.n_cross; ++c) {
             const double t = poles.cross[c], dPt = poles.dP_cross[c];
             const double pw = 2.0 * W - eval_real(L.s, 3, t);

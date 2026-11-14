@@ -430,6 +430,172 @@ Poles<D> poles(const double* P, int deg, Cx* z, int n, double lo,
     return p;
 }
 
+// The real crossings of P (degree deg <= D) on [0, 1] without its complex
+// roots, for the delta part and N alone: P's Bernstein coefficients,
+// halved by de Casteljau until each piece has, by Descartes' rule, no
+// root or exactly one (sign changes counted with every coefficient within
+// rounding of 0 taken either way, so that a piece is settled only when
+// that holds for the exact coefficients too); each single root refined by
+// Newton kept inside its bracket, and P' taken there as poles() does.
+// Returns false, with nothing found, where poles() might decide otherwise
+// or need its more careful arithmetic: a root at or within INTERVAL_EPS
+// past an end (which it counts, clamped), two roots closer than its
+// cluster scale (1e-3, where it takes P' in double-double), or a piece
+// still undecided after 24 halvings (roots too close to isolate). The
+// caller then takes poles() on all the roots.
+template<int D>
+bool real_crossings(const double* P, int deg, Poles<D>& p)
+{
+    p = Poles<D>{};
+    p.P = P;
+    p.deg = deg;
+    while (deg > 0 && P[deg] == 0.0)
+        --deg;
+    if (deg <= 0)
+        return deg == 0 && P[0] != 0.0;
+    // the ends: a root there or just past them is for poles()
+    for (double x : {0.0, 1.0}) {
+        Cx v, dv;
+        horner(P, deg, Cx(x), v, dv);
+        if (std::abs(v.real()) <=
+            4.0 * line::INTERVAL_EPS * std::abs(dv.real()))
+            return false;
+    }
+    struct Piece
+    {
+        double c[D + 1], e[D + 1]; // coefficients, rounding bounds
+        double lo, hi;
+        int depth;
+    };
+    constexpr int MAX_DEPTH = 24;
+    Piece stack[MAX_DEPTH + 2];
+    int top = 0;
+    // Bernstein coefficients on [0, 1]: b_j = sum_{i <= j} C(j, i) /
+    // C(m, i) a_i, each a combination of the a_i with weights <= 1, its
+    // rounding within (j + 2) eps times the sum of the terms' sizes (four
+    // times that kept); each halving's averages add eps of their size
+    constexpr double EPS = std::numeric_limits<double>::epsilon();
+    {
+        Piece& root = stack[top++];
+        for (int j = 0; j <= deg; ++j) {
+            double b = 0.0, size = 0.0, cj = 1.0, cm = 1.0;
+            for (int i = 0; i <= j; ++i) {
+                b += cj / cm * P[i];
+                size += cj / cm * std::abs(P[i]);
+                cj = cj * (j - i) / (i + 1);
+                cm = cm * (deg - i) / (i + 1);
+            }
+            root.c[j] = b;
+            root.e[j] = 4.0 * (j + 2) * EPS * size;
+        }
+        root.lo = 0.0;
+        root.hi = 1.0;
+        root.depth = 0;
+    }
+    double roots[D];
+    int n = 0;
+    while (top > 0) {
+        const Piece piece = stack[--top];
+        // the most sign changes over the signs the coefficients could
+        // have: k indefinite ones between definite signs s1 and s2 give
+        // at most k + 1 changes, of the parity of s1 != s2; before the
+        // first or after the last definite one, at most k
+        int v_max = 0, last = 0, k = 0; // last: the last definite sign
+        for (int j = 0; j <= deg; ++j) {
+            const double b = piece.c[j];
+            if (std::abs(b) <= piece.e[j]) {
+                ++k;
+                continue;
+            }
+            const int s = b > 0.0 ? 1 : -1;
+            if (last == 0)
+                v_max += k;
+            else
+                v_max += (s != last) == (k % 2 == 0) ? k + 1 : k;
+            last = s;
+            k = 0;
+        }
+        v_max += k;
+        const double c0 = piece.c[0], cm = piece.c[deg];
+        if (v_max == 0)
+            continue;
+        if (v_max == 1 && std::abs(c0) > piece.e[0] &&
+            std::abs(cm) > piece.e[deg] && (c0 > 0.0) != (cm > 0.0)) {
+            // one root, bracketed: Newton, bisecting when a step leaves
+            // the bracket or does not halve it
+            double a = piece.lo, b = piece.hi;
+            const bool rising = cm > 0.0;
+            double x = 0.5 * (a + b), dx_old = b - a;
+            for (int it = 0; it < 200; ++it) {
+                Cx v, dv;
+                horner(P, deg, Cx(x), v, dv);
+                const double f = v.real(), df = dv.real();
+                if (f == 0.0)
+                    break;
+                if ((f > 0.0) == rising)
+                    b = x;
+                else
+                    a = x;
+                double xn = df != 0.0 ? x - f / df : a - 1.0;
+                if (!(xn > a && xn < b) ||
+                    std::abs(xn - x) > 0.5 * dx_old)
+                    xn = 0.5 * (a + b);
+                dx_old = std::abs(xn - x);
+                if (xn == x ||
+                    b - a <=
+                        4.0 * std::numeric_limits<double>::epsilon() *
+                            std::max(1.0, std::abs(x)))
+                    break;
+                x = xn;
+            }
+            if (n == D)
+                return false;
+            roots[n++] = x;
+            continue;
+        }
+        if (piece.depth == MAX_DEPTH)
+            return false;
+        // halve: de Casteljau at 1/2
+        Piece left, right;
+        double w[D + 1], we[D + 1];
+        std::copy(piece.c, piece.c + deg + 1, w);
+        std::copy(piece.e, piece.e + deg + 1, we);
+        left.c[0] = w[0];
+        left.e[0] = we[0];
+        right.c[deg] = w[deg];
+        right.e[deg] = we[deg];
+        for (int k = 1; k <= deg; ++k) {
+            for (int j = 0; j + k <= deg; ++j) {
+                w[j] = 0.5 * (w[j] + w[j + 1]);
+                we[j] = 0.5 * (we[j] + we[j + 1]) +
+                        2.0 * EPS * std::abs(w[j]);
+            }
+            left.c[k] = w[0];
+            left.e[k] = we[0];
+            right.c[deg - k] = w[deg - k];
+            right.e[deg - k] = we[deg - k];
+        }
+        const double mid = 0.5 * (piece.lo + piece.hi);
+        left.lo = piece.lo;
+        left.hi = right.lo = mid;
+        right.hi = piece.hi;
+        left.depth = right.depth = piece.depth + 1;
+        stack[top++] = right; // the left first: ascending roots
+        stack[top++] = left;
+    }
+    for (int i = 0; i + 1 < n; ++i)
+        if (roots[i + 1] - roots[i] <
+            1e-3 * std::sqrt(1.0 + roots[i] * roots[i]))
+            return false;
+    for (int i = 0; i < n; ++i) {
+        Cx v, dv;
+        horner(P, deg, Cx(roots[i]), v, dv);
+        p.cross[p.n_cross] = roots[i];
+        p.dP_cross[p.n_cross++] = dv.real();
+    }
+    return true;
+}
+
 // Storage for n values per row: fixed (at most K) for K > 0, on the heap
 // for K = 0 (a number of numerators known only at run time).
 template<int K, int ROWS> class Table

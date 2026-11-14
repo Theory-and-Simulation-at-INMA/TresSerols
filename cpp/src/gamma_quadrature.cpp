@@ -384,11 +384,17 @@ void panel_contribution(const Poly& Pp, const Poly& Np, const Poly& P,
                         double& dos, bool want_re_g)
 {
     ++st.n_panels;
-    const int n = roots_of(Pp, cache);
-    const auto poles = rational::poles<MAX_P_DEGREE>(
-        Pp.data(), static_cast<int>(Pp.size()) - 1, cache.z, n, 0.0,
-        1.0, rational::Ends::closed, rational::Form::near_poles,
-        {false, want_re_g});
+    // the DOS path needs only the real crossings
+    rational::Poles<MAX_P_DEGREE> poles;
+    if (want_re_g ||
+        !rational::real_crossings<MAX_P_DEGREE>(
+            Pp.data(), static_cast<int>(Pp.size()) - 1, poles)) {
+        const int n = roots_of(Pp, cache);
+        poles = rational::poles<MAX_P_DEGREE>(
+            Pp.data(), static_cast<int>(Pp.size()) - 1, cache.z, n, 0.0,
+            1.0, rational::Ends::closed, rational::Form::near_poles,
+            {false, want_re_g});
+    }
     // --- Re G: h * PV int_0^1 Np/Pp dt. At W = 0 exactly, the apex is a
     // root of Pp of high multiplicity (every block entry starts at rho^2,
     // so the low-order coefficients are exact zeros): the common power of t

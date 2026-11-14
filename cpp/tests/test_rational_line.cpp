@@ -7,12 +7,15 @@
 #include "cubic_line.hpp"
 #include "line_tools.hpp"
 #include "phase_line.hpp"
+#include "poly_roots.hpp"
 #include "rational_line.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -268,6 +271,117 @@ TEST(RationalLine, DeltaPartCountsEachCrossing)
     const double ref =
         1.0 / (0.35 * (0.0625 + 1.0)) + 1.0 / (0.35 * (0.36 + 1.0));
     EXPECT_NEAR(out[0].real(), ref, 1e-13 * ref);
+}
+
+// real_crossings against poles() on all the roots: random polynomials of
+// degree 6, 9 and 24 with real roots in and around [0, 1] and complex
+// ones, the same crossings and P' there wherever it does not defer; and
+// for polynomials like a Gamma panel's (three real roots in and around
+// [0, 1], the others off the axis or farther) it defers only for close
+// roots.
+TEST(RationalLine, RealCrossingsAgreeWithPoles)
+{
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> u(-0.5, 1.5), im(0.01, 1.0),
+        far_re(-2.0, 3.0), far_im(0.2, 2.0);
+    int deferred = 0, total = 0;
+    auto check = [&](int deg, bool panel) {
+        std::vector<Cx> z;
+        if (panel) {
+            for (int r = 0; r < 3; ++r)
+                z.push_back(u(rng));
+            while (static_cast<int>(z.size()) + 2 <= deg) {
+                const Cx c(far_re(rng), far_im(rng));
+                z.push_back(c);
+                z.push_back(std::conj(c));
+            }
+        }
+        while (static_cast<int>(z.size()) + 2 <= deg && u(rng) > 0.3) {
+            const Cx c(u(rng), im(rng));
+            z.push_back(c);
+            z.push_back(std::conj(c));
+        }
+        while (static_cast<int>(z.size()) < deg)
+            z.push_back(u(rng));
+        const auto P = from_roots(u(rng) + 2.0, z);
+        rational::Poles<24> real;
+        total += panel;
+        if (!rational::real_crossings<24>(P.data(), deg, real)) {
+            deferred += panel;
+            return;
+        }
+        Cx r[24];
+        const int n = poly_roots(P.data(), deg, r, 1e-13, 0);
+        const auto all =
+            rational::poles<24>(P.data(), deg, r, n, 0.0, 1.0);
+        ASSERT_EQ(real.n_cross, all.n_cross) << deg;
+        double ref[24];
+        std::copy(all.cross, all.cross + all.n_cross, ref);
+        std::sort(ref, ref + all.n_cross);
+        for (int i = 0; i < real.n_cross; ++i) {
+            // the root of the rounded P by Newton in long double, and
+            // the root's condition: sum |a_k t^k| / |P'(t)|
+            long double t = ref[i], p = 0.0L, dp = 0.0L;
+            for (int it = 0; it < 8; ++it) {
+                p = P[deg];
+                dp = 0.0L;
+                for (int k = deg - 1; k >= 0; --k) {
+                    dp = dp * t + p;
+                    p = p * t + P[k];
+                }
+                t -= p / dp;
+            }
+            double size = 0.0, dsize = 0.0;
+            for (int k = 0; k <= deg; ++k) {
+                size +=
+                    std::abs(P[k]) * std::pow(std::abs(double(t)), k);
+                if (k > 0)
+                    dsize += k * std::abs(P[k]) *
+                             std::pow(std::abs(double(t)), k - 1);
+            }
+            const double eps = std::numeric_limits<double>::epsilon();
+            const double cond = size / std::abs(double(dp));
+            // (Newton stops at a bracket 4 eps wide, or 4 eps |t|)
+            EXPECT_NEAR(real.cross[i], double(t),
+                        64.0 * eps * cond + 8.0 * eps)
+                << deg;
+            EXPECT_NEAR(real.dP_cross[i], double(dp),
+                        256.0 * eps * dsize * (1.0 + cond))
+                << deg;
+        }
+    };
+    for (bool panel : {false, true})
+        for (int deg : {6, 9, 24})
+            for (int k = 0; k < 300; ++k)
+                check(deg, panel);
+    // only close roots (1e-3 apart, about 1 in 200 here) defer
+    EXPECT_LT(deferred, total / 50);
+}
+
+// What real_crossings leaves to poles(): a root on or just past an end,
+// two roots closer than the cluster scale; a line with no root at all
+// needs nothing.
+TEST(RationalLine, RealCrossingsDefersTheDelicateCases)
+{
+    rational::Poles<6> p;
+    // a root at 0 and one 1e-13 past 1
+    auto P = from_roots(1.0, {0.0, 0.5, 2.0});
+    EXPECT_FALSE(rational::real_crossings<6>(P.data(), 3, p));
+    P = from_roots(1.0, {1.0 + 1e-13, 0.5, 2.0});
+    EXPECT_FALSE(rational::real_crossings<6>(P.data(), 3, p));
+    // a grazing line: two roots 1e-6 apart
+    P = from_roots(1.0, {0.4, 0.4 + 1e-6, 2.0});
+    EXPECT_FALSE(rational::real_crossings<6>(P.data(), 3, p));
+    // a near miss (a conjugate pair 1e-6 off the axis): no crossing, or
+    // left to poles()
+    P = from_roots(1.0, {Cx(0.4, 1e-6), Cx(0.4, -1e-6), 2.0});
+    if (rational::real_crossings<6>(P.data(), 3, p)) {
+        EXPECT_EQ(p.n_cross, 0);
+    }
+    // no root near [0, 1]
+    P = from_roots(1.0, {Cx(0.4, 1.0), Cx(0.4, -1.0), 2.0, -3.0});
+    ASSERT_TRUE(rational::real_crossings<6>(P.data(), 4, p));
+    EXPECT_EQ(p.n_cross, 0);
 }
 
 TEST(RationalLine, PhaseAgainstDenseQuadrature)
