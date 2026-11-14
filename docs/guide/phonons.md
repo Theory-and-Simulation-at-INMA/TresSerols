@@ -246,7 +246,7 @@ of a cubic crystal shows that treatment's error directly. Two of the
   is the middle ground: at $N = 12$, against depth 3, it cuts the
   quadrature error of $g$ and $\operatorname{Re} G$ about threefold in
   silicon, BAs and TiNiSn (silicon's $g$ 0.30 → 0.06 %, relative L2 over
-  energies), for 36 % (DOS path) to 47 % (Green's path) more time in
+  energies), for 31 % (DOS path) to 48 % (Green's path) more time in
   silicon. It is not better everywhere: BAs's $\operatorname{Re} G$ gets
   worse (0.12 → 0.19 %), where cubes related by symmetry near the top of
   a band pair err with the same sign at depth 2 and no longer cancel. At
