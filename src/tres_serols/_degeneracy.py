@@ -240,11 +240,14 @@ class ChannelPlan:
         Cubes where each band is integrated on its own.
     triple_cubes : (Na, Nb, Nc) bool
         Cubes next to a point where three bands meet (unsupported: those
-        bands stay per-band there).
+        bands stay per-band there). All false when conflicts are resolved
+        by the corner gaps (the default), which give such cubes to the
+        pair with the smaller gap.
     conflict_cubes : (Na, Nb, Nc) bool
         Cubes reached by two different contacts sharing a band (e.g.
         (n-1, n) and (n, n+1) at different places), so that neither pair is
-        isolated there: those bands stay per-band there.
+        isolated there: those bands stay per-band there. Likewise all
+        false when conflicts are resolved by the corner gaps.
     rejected_cubes : dict (n, n+1) -> (Na, Nb, Nc) bool
         Cubes planned for a pair but moved back to per-band because the
         pair's subspace is not continuous over the cube's stencil.

@@ -140,6 +140,44 @@ TEST(Degeneracy, APairNotAllowedGivesWayInAConflict)
     EXPECT_EQ(count(p.conflict_cubes), 0);
 }
 
+// 4 bands, all three pairs needed at one node: the cube goes to the pairs
+// in increasing order of gap, each excluding its neighbours
+TEST(Degeneracy, AChainOfConflictsKeepsEveryPairItCan)
+{
+    const GridShape s(6, 6, 6);
+    GridMask m(s.n_nodes(), 0);
+    m[s.flat(3, 3, 3)] = 1;
+    const std::vector<double> triple(s.n_nodes(), 10.0);
+    auto plan = [&](double g01, double g12, double g23) {
+        const std::vector<std::vector<double>> gaps{
+            std::vector<double>(s.n_nodes(), g01),
+            std::vector<double>(s.n_nodes(), g12),
+            std::vector<double>(s.n_nodes(), g23)};
+        return plan_channels(s, 4, {m, m, m}, {triple, triple}, 1.0,
+                             nullptr, &gaps);
+    };
+    {
+        // decreasing gaps: (2, 3) first, then (0, 1) is free again
+        const ChannelPlan p = plan(0.3, 0.2, 0.1);
+        ASSERT_EQ(p.pair_cubes.size(), 2u);
+        EXPECT_EQ(count(p.pair_cubes.at({0, 1})), 8);
+        EXPECT_EQ(count(p.pair_cubes.at({2, 3})), 8);
+        const Index n = 216;
+        for (Index c = 0; c < n; ++c)
+            for (Index b = 0; b < 4; ++b)
+                EXPECT_EQ(p.single_cubes[b * n + c] +
+                              (b < 2 ? p.pair_cubes.at({0, 1})[c]
+                                     : p.pair_cubes.at({2, 3})[c]),
+                          1);
+    }
+    {
+        // the middle pair closest: it alone keeps the cube
+        const ChannelPlan p = plan(0.2, 0.1, 0.3);
+        ASSERT_EQ(p.pair_cubes.size(), 1u);
+        EXPECT_EQ(count(p.pair_cubes.at({1, 2})), 8);
+    }
+}
+
 TEST(Degeneracy, CornerGapsMustCoverEveryPairAndCube)
 {
     const GridShape s(6, 6, 6);

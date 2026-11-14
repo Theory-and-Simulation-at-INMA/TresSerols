@@ -9,6 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <tuple>
 
 namespace tres_serols
 {
@@ -272,21 +273,40 @@ ChannelPlan plan_channels(
     for (const auto& m : extended_masks)
         need.push_back(any_corner(m, s));
     if (corner_gaps) {
-        // two pairs sharing a band: the one with the smaller gap keeps the
-        // cube, unless it is not allowed
+        // pairs sharing a band: in each cube, the pairs it needs keep it in
+        // increasing order of gap (allowed ones first, the lower pair on a
+        // tie), each dropping its two neighbours -- so in a chain such as
+        // (0, 1), (1, 2), (2, 3) with decreasing gaps, (2, 3) and (0, 1)
+        // both keep it
         auto usable = [allowed](Index b) {
             return !allowed || allowed->count(BandPair{b, b + 1});
         };
-        for (Index b = 0; b + 1 < n_pairs; ++b)
-            for (Index p = 0; p < n; ++p) {
-                if (!(need[b][p] && need[b + 1][p]))
-                    continue;
-                const bool lower =
-                    usable(b) &&
-                    (!usable(b + 1) ||
-                     (*corner_gaps)[b][p] <= (*corner_gaps)[b + 1][p]);
-                (lower ? need[b + 1] : need[b])[p] = 0;
-            }
+        std::vector<Index> chain;
+        for (Index p = 0; p < n; ++p) {
+            chain.clear();
+            bool shared = false;
+            for (Index b = 0; b < n_pairs; ++b)
+                if (need[b][p]) {
+                    shared = shared || (b > 0 && need[b - 1][p]);
+                    chain.push_back(b);
+                }
+            if (!shared)
+                continue;
+            std::sort(
+                chain.begin(), chain.end(), [&](Index x, Index y) {
+                    return std::make_tuple(!usable(x),
+                                           (*corner_gaps)[x][p], x) <
+                           std::make_tuple(!usable(y),
+                                           (*corner_gaps)[y][p], y);
+                });
+            for (Index b : chain)
+                if (need[b][p]) {
+                    if (b > 0)
+                        need[b - 1][p] = 0;
+                    if (b + 1 < n_pairs)
+                        need[b + 1][p] = 0;
+                }
+        }
     }
     ChannelPlan plan;
     plan.triple_cubes.assign(n, 0);

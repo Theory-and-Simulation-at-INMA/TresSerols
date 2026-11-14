@@ -124,9 +124,12 @@ struct ChannelPlan
 /// stay per-band. `allowed` (optional) restricts the pair treatment.
 ///
 /// With `corner_gaps` (one per pair, per cube: corner_gaps()), a cube
-/// needing two pairs that share a band keeps the one with the smaller gap
-/// instead, settled pair by pair in band order (a pair not in `allowed`
-/// always gives way); it is then neither a triple nor a conflict cube.
+/// needing pairs that share a band keeps them instead in increasing order
+/// of gap, each dropping its two neighbours (a pair not in `allowed`
+/// always gives way): of two pairs, the one with the smaller gap; of a
+/// chain (0, 1), (1, 2), (2, 3) with decreasing gaps, (2, 3) and (0, 1).
+/// There are then no triple or conflict cubes: three bands meeting at a
+/// point also give the cube to the closer pair.
 ChannelPlan plan_channels(
     const GridShape& shape, Index n_bands,
     const std::vector<GridMask>& extended_masks,
