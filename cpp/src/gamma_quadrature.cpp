@@ -1047,6 +1047,75 @@ Spectrum block_spectrum(const std::array<Poly, BLOCK3_COMPONENTS>& p,
     return {eig.eigenvalues(), gradient.diagonal().real()};
 }
 
+// A root of f in [a, b], where fa = f(a) and fb = f(b) have opposite
+// signs, by Brent's method: to 1e-13 in the position, or where |f| <=
+// ftol. (Bisection to the same width took about 45 evaluations; this
+// takes a handful.)
+template<class F>
+double bracketed_root(F f, double a, double b, double fa, double fb,
+                      double ftol)
+{
+    constexpr double xtol = 1e-13;
+    double c = a, fc = fa, d = b - a, e = d;
+    for (int it = 0; it < 100; ++it) {
+        if ((fb > 0.0) == (fc > 0.0)) {
+            c = a;
+            fc = fa;
+            d = e = b - a;
+        }
+        if (std::abs(fc) < std::abs(fb)) {
+            a = b;
+            b = c;
+            c = a;
+            fa = fb;
+            fb = fc;
+            fc = fa;
+        }
+        const double tol1 =
+            2.0 * std::numeric_limits<double>::epsilon() * std::abs(b) +
+            0.5 * xtol;
+        const double m = 0.5 * (c - b);
+        if (std::abs(m) <= tol1 || std::abs(fb) <= ftol)
+            return b;
+        if (std::abs(e) >= tol1 && std::abs(fa) > std::abs(fb)) {
+            // inverse quadratic interpolation, or the secant
+            const double s = fb / fa;
+            double p, q;
+            if (a == c) {
+                p = 2.0 * m * s;
+                q = 1.0 - s;
+            }
+            else {
+                const double qa = fa / fc, r = fb / fc;
+                p = s * (2.0 * m * qa * (qa - r) - (b - a) * (r - 1.0));
+                q = (qa - 1.0) * (r - 1.0) * (s - 1.0);
+            }
+            if (p > 0.0)
+                q = -q;
+            else
+                p = -p;
+            if (2.0 * p < std::min(3.0 * m * q - std::abs(tol1 * q),
+                                   std::abs(e * q))) {
+                e = d;
+                d = p / q;
+            }
+            else {
+                d = m;
+                e = m;
+            }
+        }
+        else {
+            d = m;
+            e = m;
+        }
+        a = b;
+        fa = fb;
+        b += std::abs(d) > tol1 ? d : (m > 0.0 ? tol1 : -tol1);
+        fb = f(b);
+    }
+    return b;
+}
+
 // The acoustic block restricted to a pyramid's base face, as polynomials
 // in the two transverse coordinates. Stationary eigenvalues along the inner
 // coordinate trace the missing interior folds of the face's level curves.
@@ -1120,19 +1189,13 @@ public:
                                       samples[j + 1].slope[band] >=
                                   0.0)
                     continue;
-                double lo = double(j) / n, hi = double(j + 1) / n;
-                const bool rising = samples[j].slope[band] < 0.0;
-                for (int it = 0; it < 50 && hi - lo > 1e-13; ++it) {
-                    const double mid = 0.5 * (lo + hi);
-                    const double slope =
-                        block_spectrum(inner, mid).slope[band];
-                    if (std::abs(slope) <= tol) {
-                        lo = hi = mid;
-                        break;
-                    }
-                    ((slope < 0.0) == rising ? lo : hi) = mid;
-                }
-                roots.push_back(0.5 * (lo + hi));
+                roots.push_back(bracketed_root(
+                    [&](double t) {
+                        return block_spectrum(inner, t).slope[band];
+                    },
+                    double(j) / n, double(j + 1) / n,
+                    samples[j].slope[band], samples[j + 1].slope[band],
+                    tol));
             }
             std::sort(roots.begin(), roots.end());
             roots.erase(std::unique(roots.begin(), roots.end(),
