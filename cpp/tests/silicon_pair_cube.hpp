@@ -1,6 +1,6 @@
 // A pair cube from silicon's grid data (phonopy, 12^3; pair (4, 5),
 // cube (6, 11, 0)) whose isosurface at SI_W is nearly tangent to faces of
-// its leaves: there the breakpoint search's roots once depended on the
+// its leaves: there the breakpoint search's roots must not depend on the
 // warm start, i.e. on the energies computed before.
 #pragma once
 

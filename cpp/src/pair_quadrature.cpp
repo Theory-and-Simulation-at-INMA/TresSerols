@@ -723,7 +723,7 @@ void leaf_contribution(const PairPatch& patch, const PairLeaf& leaf,
                         const double weight = wo_all[node] * wi[ii];
                         // without Re G, a line outside both sheets' range
                         // (its Bernstein bounds) needs no roots: g = 0, N
-                        // a step (about a fifth of these lines)
+                        // a step
                         if (!want_re_g) {
                             FarLine f(L, far_rule);
                             if (sink.far(w_idx, f, W, a_span, weight,
@@ -823,8 +823,8 @@ void decompose(const PairCertifier& cert,
     }
     // Below the cube level, sheets monotone in opposite directions also
     // certify (and stop) a leaf; at the depth limit they pick its axis.
-    // Taken at the cube level too, they cost Re G accuracy (silicon (2,3)
-    // and BAs (3,4) at depth 1, against depth 3).
+    // Not at the cube level: where the sheets come close, one leaf's nodes
+    // over a whole cube do not resolve Re G.
     if (depth >= 1) {
         int opp_axis = best_axis;
         double opp = -1e300;

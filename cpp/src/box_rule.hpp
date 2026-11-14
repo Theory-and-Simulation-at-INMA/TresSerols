@@ -3,10 +3,10 @@
 // (quadrature.cpp): the tricubic patches' values on the rule's grid and
 // the corner weights' contraction over them.
 //
-// The rule is chosen there (box_far_rule) from a rigorous bound: on the polyellipse E_r^3 (the box mapped to [0, 1]^3, foci 0
-// and 1 along each axis) |t| + |1 - t| <= a = (r + 1/r) / 2, so a tricubic
-// deviates from the centre of its Bernstein range by at most its half-range
-// times a^9. If the integrand stays below M(r) there, the tensor rule's
+// The rule is chosen there (box_far_rule) from a rigorous bound: on the
+// polyellipse E_r^3 (the box mapped to [0, 1]^3, foci 0 and 1 along each
+// axis) |t| + |1 - t| <= a = (r + 1/r) / 2, so a tricubic deviates from
+// the centre of its Bernstein range by at most its half-range times a^9. If the integrand stays below M(r) there, the tensor rule's
 // error is at most three times the one-dimensional bound (32/15) M r^{-2n}
 // / (r^2 - 1), times the box's volume.
 #pragma once

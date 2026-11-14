@@ -177,16 +177,15 @@ inline double distance(const Breakpoint& p)
 // singular there (a logarithm in Re G just past an end, or just off the
 // real axis), which then gets the endpoint substitution too, graded towards
 // the crossing. Near means inside the Bernstein ellipse that a real
-// crossing NEAR_END of the segment's length past an end lies on: the
-// 6-point rule's error goes as rho^-12, and a conjugate pair over the
-// middle of the segment, a distance D off it, lies on that ellipse for D =
-// 0.56 of the length (D = 0.25 left a logarithm off by 1e-3 of the
-// segment's integral; plain beyond the ellipse, 3e-6). This also covers the
-// near misses, energies just outside the band's range on the leaf: on E =
-// (x - 1/2)^2 + 0.3 y + 0.1 z, W = -0.02 (2 % below its minimum, in the
-// middle of an edge) puts the edge cubics' roots 0.14 off the real axis and
-// the inner lines' crossings up to 0.2 beyond their ends; 0.1 for NEAR_END
-// left Re G off by 7e-3, 0.25 by 3e-7.
+// crossing NEAR_END of the segment's length past an end lies on (a
+// conjugate pair over the middle of the segment then counts as near up to
+// 0.56 of the length off it). The 6-point rule's error goes as rho^-12;
+// beyond this ellipse a logarithm is integrated plainly to about 3e-6 of
+// the segment's integral. This also covers the near misses, energies just
+// outside the band's range on the leaf, whose face cubics have roots
+// slightly off the axis or past the ends: on E = (x - 1/2)^2 + 0.3 y +
+// 0.1 z at W 2 % below its minimum, Re G is right to 3e-7 with this
+// value, against 7e-3 with 0.1.
 constexpr double NEAR_END = 0.25;
 
 // The Bernstein ellipse parameter of z on [lo, hi], and the one of a real
@@ -886,17 +885,15 @@ void finish_kinded_breakpoints(std::vector<Breakpoint>& bp, double lo,
 }
 
 // line::endpoint_rule on the segment between two breakpoints, graded
-// towards their singular points: on an inner line, over the first
+// towards their singular points: on an inner line over the first
 // line::GRADED_SHARE of the segment (the logarithm of t^4 needs it, which
 // over the whole segment would sample its far end poorly); on an outer
 // segment over all of it (t^2, 6 nodes), which keeps the outer integrals'
-// errors at ~1e-5 of Re G's maximum on the closed-form cube while the
-// split there would make the Green's path ~15 % slower for ~3x less. A
-// conjugate pair takes line::sinh_piece on the first GRADED_SHARE on
-// both: on E = (x - 1/2)^2 + (z - 1/2)^2 + 0.3 y, whose minimum is inside
-// the face y = 0, the near misses below it were up to 1.3e-4 of Re G's
-// maximum off its closed form graded towards a real point instead (t^4
-// inner, t^2 outer), now 2e-8.
+// errors at about 1e-5 of Re G's maximum on the closed-form cube at less
+// cost than a split there. A conjugate pair takes line::sinh_piece on the
+// first GRADED_SHARE on both, graded towards the pair rather than a real
+// point: near misses below a minimum inside a face then stay within about
+// 2e-8 of Re G's maximum.
 inline int segment_rule(const Breakpoint& a, const Breakpoint& b,
                         bool inner, double x[line::MAX_RULE_NODES],
                         double w[line::MAX_RULE_NODES])
