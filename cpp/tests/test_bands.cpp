@@ -668,6 +668,100 @@ TEST(Quadrature, FarRuleOfBoxes)
     EXPECT_TRUE(differ);
 }
 
+TEST(Quadrature, FarSeriesAgainstDirectRules)
+{
+    // The totals' far energies by the Chebyshev series, at energies from
+    // far below the range to far above it: on the whole cube
+    // (cube_far_energies) and through the leaves (the lines' series and the
+    // fallback leaves') against a 48^3 Gauss rule summed in long double;
+    // and, for a band with certified leaves only, the leaves at every
+    // energy against the same scan without far rules (every line by its
+    // roots). Two bands: the saddle of FarRuleOfBoxes (fallback leaves
+    // around it) and a smooth one.
+    std::array<double, 64> saddle{}, smooth{};
+    saddle[0] = 1.025;
+    saddle[16] = -0.1;
+    saddle[32] = 0.1;
+    saddle[4] = -0.1;
+    saddle[8] = 0.1;
+    saddle[1] = 0.1;
+    saddle[2] = -0.1;
+    saddle[21] = 0.01;
+    smooth[0] = 1.0;
+    smooth[16] = 0.3;
+    smooth[4] = 0.2;
+    smooth[1] = 0.1;
+    smooth[20] = 0.05;
+    smooth[32] = -0.04;
+    for (const auto* c : {&saddle, &smooth}) {
+        std::vector<double> e;
+        for (int k = 0; k <= 80; ++k)
+            e.push_back(-6.0 + 0.15 * k);
+        const std::size_t n_e = e.size();
+
+        // the whole cube
+        std::vector<double> vol(n_e), regf(n_e);
+        std::vector<std::size_t> near;
+        cube_far_energies(c->data(), e, vol, regf, near);
+        ASSERT_LT(near.size(), n_e);
+        const line::GaussRule01& g = line::gauss_rule01(7);
+        const std::size_t n = g.x.size();
+        std::vector<long double> ref(n_e, 0.0L);
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j)
+                for (std::size_t k = 0; k < n; ++k) {
+                    const double x[3] = {g.x[i], g.x[j], g.x[k]};
+                    double E = 0.0;
+                    for (int p = 0; p < 4; ++p)
+                        for (int q = 0; q < 4; ++q)
+                            for (int s = 0; s < 4; ++s)
+                                E += (*c)[p * 16 + q * 4 + s] *
+                                     std::pow(x[0], p) *
+                                     std::pow(x[1], q) *
+                                     std::pow(x[2], s);
+                    const double w = g.w[i] * g.w[j] * g.w[k];
+                    for (std::size_t t = 0; t < n_e; ++t)
+                        ref[t] += w / (e[t] - E);
+                }
+        std::vector<bool> is_near(n_e, false);
+        for (std::size_t w : near)
+            is_near[w] = true;
+        for (std::size_t t = 0; t < n_e; ++t)
+            if (!is_near[t])
+                // (the tensor rules themselves, without the series, are
+                // within 1.2e-14 of this reference)
+                EXPECT_NEAR(regf[t], double(ref[t]),
+                            5e-14 * std::abs(double(ref[t])))
+                    << e[t];
+
+        // through the leaves: at the same far energies against the same
+        // reference; and for the smooth band (no fallback leaf, whose
+        // samples are an approximation of their own) at every energy
+        // against no far rules at all, every line by its roots
+        const std::vector<Leaf> leaves =
+            build_leaf_decomposition(c->data(), 3);
+        std::vector<double> v1(n_e), r1(n_e), g1(n_e), v0(n_e), r0(n_e),
+            g0(n_e);
+        cube_scan(c->data(), leaves, e, v1, r1, g1, true, true);
+        for (std::size_t t = 0; t < n_e; ++t)
+            if (!is_near[t])
+                EXPECT_NEAR(r1[t], double(ref[t]),
+                            5e-14 * std::abs(double(ref[t])))
+                    << e[t];
+        if (c != &smooth)
+            continue;
+        cube_scan(c->data(), leaves, e, v0, r0, g0, true, false);
+        double scale = 0.0;
+        for (double r : r0)
+            scale = std::max(scale, std::abs(r));
+        for (std::size_t t = 0; t < n_e; ++t) {
+            EXPECT_NEAR(r1[t], r0[t], 1e-13 * scale) << e[t];
+            EXPECT_NEAR(v1[t], v0[t], 1e-14) << e[t];
+            EXPECT_NEAR(g1[t], g0[t], 1e-13) << e[t];
+        }
+    }
+}
+
 TEST(Quadrature, FallbackIsSmooth)
 {
     // E = 1 + 0.3 x + 0.2 y + 0.1 z + 0.05 x y, range [1, 1.65], has a

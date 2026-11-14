@@ -13,6 +13,8 @@
 #include <complex>
 #include <functional>
 #include <limits>
+#include <type_traits>
+#include <utility>
 
 namespace tres_serols
 {
@@ -303,6 +305,147 @@ int breakpoints_from_cubics(const double* const cubics[], int n_cubics,
 // What the lines add up to is the sink's business (TotalSink: N, Re G and
 // g; CornerSink: the trilinear corner weights), so the decomposition, the
 // breakpoints and the roots are shared.
+
+// --- The far rule as a Chebyshev series ---------------------------------
+//
+// A box's tensor rule at a far energy, S(W) = sum_q w_q / (W - v_q), is
+// the Stieltjes transform of a positive discrete measure (the weights)
+// on the band's Bernstein range [lo, hi], which holds every node's value.
+// With c, R the range's centre and half-width, x = (v - c) / R and z =
+// (W - c) / R, |z| > 1,
+//   1 / (z - x) = s (2 / sqrt(z^2 - 1)) sum'_k (s / rho)^k T_k(x),
+// s = sgn z, rho = |z| + sqrt(z^2 - 1), the prime halving the k = 0 term
+// (from the generating function of the T_k). So S(W) = s (2 / (R sqrt(z^2
+// - 1))) sum'_k (s / rho)^k mu_k with the moments mu_k = sum_q w_q
+// T_k(x_q); |T_k| <= 1 on [-1, 1], so the terms from K on add at most
+// mu_0 (2 / (R sqrt(z^2 - 1))) rho^-K / (1 - 1 / rho). The moments, taken
+// once per box from the largest rule its far energies need (a larger rule
+// keeps every smaller one's bound), then serve each energy with K terms
+// instead of n^3 divisions. The truncation is held to half the far rule's
+// tolerance, so the two errors together stay within it.
+class FarSeries
+{
+public:
+    static constexpr int MAX_TERMS = 48;
+
+    // The terms needed at W, or MAX_TERMS + 1 if more.
+    static int terms(double lo, double hi, double W)
+    {
+        const double c = 0.5 * (lo + hi), R = 0.5 * (hi - lo);
+        if (!(R > 0.0))
+            return 1; // a constant band: mu_0 / (W - c) exactly
+        const double a = std::abs(W - c) / R;
+        if (!(a > 1.0))
+            return MAX_TERMS + 1;
+        const double root = std::sqrt((a - 1.0) * (a + 1.0));
+        const double rho = a + root;
+        const double bound = 2.0 / (R * root) / (1.0 - 1.0 / rho);
+        const double tol =
+            0.5e-15 / std::max(std::abs(W - lo), std::abs(W - hi));
+        if (bound <= tol)
+            return 1;
+        const double K =
+            std::ceil(std::log(bound / tol) / std::log(rho));
+        return K > MAX_TERMS ? MAX_TERMS + 1 : std::max(1, int(K));
+    }
+
+    // The moments up to n_terms of the rule's measure on the box (volume
+    // times the tensor Gauss weights), the band's range [lo, hi].
+    void build(const double coeffs[64],
+               const std::array<double, 3>& blo,
+               const std::array<double, 3>& bhi, int rule, double lo,
+               double hi, int n_terms)
+    {
+        c_ = 0.5 * (lo + hi);
+        R_ = 0.5 * (hi - lo);
+        thread_local std::vector<double> values;
+        box::values(coeffs, blo, bhi, rule, values);
+        const line::GaussRule01& g = line::gauss_rule01(rule);
+        const std::size_t n = g.x.size();
+        const double volume =
+            (bhi[0] - blo[0]) * (bhi[1] - blo[1]) * (bhi[2] - blo[2]);
+        mu_.assign(static_cast<std::size_t>(n_terms), 0.0);
+        const double inv_R = R_ > 0.0 ? 1.0 / R_ : 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j) {
+                const double wij = volume * g.w[i] * g.w[j];
+                for (std::size_t k = 0; k < n; ++k) {
+                    const double w = wij * g.w[k];
+                    const double x = std::clamp(
+                        (values[(i * n + j) * n + k] - c_) * inv_R,
+                        -1.0, 1.0);
+                    double t0 = 1.0, t1 = x;
+                    mu_[0] += w;
+                    if (n_terms > 1)
+                        mu_[1] += w * x;
+                    for (int q = 2; q < n_terms; ++q) {
+                        const double t2 = 2.0 * x * t1 - t0;
+                        mu_[q] += w * t2;
+                        t0 = t1;
+                        t1 = t2;
+                    }
+                }
+            }
+    }
+
+    // The terms at most for a leaf's lines (build_lines).
+    static constexpr int LINE_TERMS = 16;
+
+    // The moments up to LINE_TERMS of the measure of n lines (line k:
+    // the band B_k(t), a cubic on [0, 1], weight w[k] dt), the band's
+    // range on them within [lo, hi]: each moment's integrand T_q(x(B_k))
+    // a polynomial of degree 3 q <= 45 in t, which 24-point Gauss-Legendre
+    // integrates exactly.
+    void build_lines(const double (*B)[4], const double* w, int n,
+                     double lo, double hi)
+    {
+        c_ = 0.5 * (lo + hi);
+        R_ = 0.5 * (hi - lo);
+        const double inv_R = R_ > 0.0 ? 1.0 / R_ : 0.0;
+        const line::GaussRule01& g = line::gauss_rule01(LINE_RULE);
+        mu_.assign(LINE_TERMS, 0.0);
+        for (int k = 0; k < n; ++k)
+            for (std::size_t i = 0; i < g.x.size(); ++i) {
+                const double t = g.x[i];
+                const double v =
+                    ((B[k][3] * t + B[k][2]) * t + B[k][1]) * t +
+                    B[k][0];
+                const double x =
+                    std::clamp((v - c_) * inv_R, -1.0, 1.0);
+                const double wq = w[k] * g.w[i];
+                double t0 = 1.0, t1 = x;
+                mu_[0] += wq;
+                mu_[1] += wq * x;
+                for (int q = 2; q < LINE_TERMS; ++q) {
+                    const double t2 = 2.0 * x * t1 - t0;
+                    mu_[q] += wq * t2;
+                    t0 = t1;
+                    t1 = t2;
+                }
+            }
+    }
+
+    // S(W) from the first K moments (K <= the moments built).
+    double sum(double W, int K) const
+    {
+        if (!(R_ > 0.0))
+            return mu_[0] / (W - c_);
+        const double z = (W - c_) / R_, a = std::abs(z);
+        const double s = z > 0.0 ? 1.0 : -1.0;
+        const double root = std::sqrt((a - 1.0) * (a + 1.0));
+        const double t = s / (a + root);
+        double h = 0.0;
+        for (int k = K - 1; k >= 1; --k)
+            h = h * t + mu_[static_cast<std::size_t>(k)];
+        h = h * t + 0.5 * mu_[0];
+        return s * 2.0 / (R_ * root) * h;
+    }
+
+private:
+    static constexpr int LINE_RULE = 5; // 24 nodes
+    double c_ = 0.0, R_ = 0.0;
+    std::vector<double> mu_;
+};
 
 // N, Re G and g of the band, per energy.
 struct TotalSink
@@ -867,12 +1010,45 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                       plain_vb[k], W, lo_k, hi_k, span);
         }
     };
+    // The totals on the Green's path: an energy outside the leaf's range
+    // whose Chebyshev series is short takes it over the 36 lines' measure
+    // (FarSeries::build_lines, the moments once per leaf), instead of 36
+    // far rules.
+    FarSeries series;
+    bool series_built = false;
+    auto by_series = [&](std::size_t w_idx, double W) {
+        if constexpr (!std::is_same_v<Sink, TotalSink>)
+            return false;
+        else {
+            if (!want_re_g || !far_rule ||
+                (W >= leaf_lo && W <= leaf_hi))
+                return false;
+            const int K = FarSeries::terms(leaf_lo, leaf_hi, W);
+            if (K > FarSeries::LINE_TERMS)
+                return false;
+            if (!series_built) {
+                double B[36][4], w[36];
+                for (int k = 0; k < 36; ++k) {
+                    line::restrict_cubic(plain_A[k], lo_k, span, B[k]);
+                    w[k] = pwo[k / 6] * pwi[k % 6] * span;
+                }
+                series.build_lines(B, w, 36, leaf_lo, leaf_hi);
+                series_built = true;
+            }
+            sink.regf[w_idx] += series.sum(W, K);
+            if (W > leaf_hi)
+                sink.vol[w_idx] += leaf_volume;
+            return true;
+        }
+    };
     for (std::size_t w_idx = 0; w_idx < W_query.size(); ++w_idx) {
         const double W = W_query[w_idx];
         if (!want_re_g && (W < leaf_lo || W > leaf_hi)) {
             sink.skip(w_idx, W > leaf_hi, leaf_volume);
             continue;
         }
+        if (by_series(w_idx, W))
+            continue;
         if (std::abs(W - centre) > reach &&
             (W < near_lo || W > near_hi)) {
             plain_lines(w_idx, W);
@@ -1465,7 +1641,7 @@ void split_fallback_energies(
     const std::vector<double>& W_query, bool want_re_g, bool far_rule,
     const std::array<double, 3>& max_theta,
     std::vector<std::pair<std::size_t, int>>& far,
-    std::vector<std::size_t>& near, double& hi)
+    std::vector<std::size_t>& near, double& hi, double* lo = nullptr)
 {
     far.clear();
     near.clear();
@@ -1473,6 +1649,8 @@ void split_fallback_energies(
         poly.restricted(leaf.lo.data(), leaf.hi.data()).bernstein();
     const auto [mn, mx] = std::minmax_element(b.begin(), b.end());
     hi = *mx;
+    if (lo)
+        *lo = *mn;
     constexpr double total =
         double(FALLBACK_SAMPLES) * FALLBACK_SAMPLES * FALLBACK_SAMPLES;
     const double margin = std::max((*mx - *mn) / total, 1e-9);
@@ -1517,24 +1695,48 @@ void box_far_corners(
             pv[cc * n_e + f.first] += out[cc * n_e + f.first].real();
 }
 
-// The far rule of a leaf without corners or phase: its pv at the energies
-// W_query[w] of far (w, rule), added to regf[w]. The same rules as
-// box_far_corners, whose corner weights sum to this.
-void box_far_scalar(const double c[64], const Leaf& leaf,
-                    const std::vector<double>& W_query,
-                    const std::vector<std::pair<std::size_t, int>>& far,
-                    std::vector<double>& regf)
+// Re G of a box (a cube or a leaf; the band's range on it [lo, hi]) at
+// the energies W_query[w] of far (w, rule), added to regf[w]: by the
+// series where it needs at most FarSeries::MAX_TERMS terms (the moments
+// from the largest of their rules), the others by their tensor rule.
+void box_far_regf(const double c[64], const std::array<double, 3>& blo,
+                  const std::array<double, 3>& bhi, double lo,
+                  double hi, const std::vector<double>& W_query,
+                  const std::vector<std::pair<std::size_t, int>>& far,
+                  std::vector<double>& regf)
 {
-    const double volume = (leaf.hi[0] - leaf.lo[0]) *
-                          (leaf.hi[1] - leaf.lo[1]) *
-                          (leaf.hi[2] - leaf.lo[2]);
+    thread_local std::vector<std::pair<std::size_t, int>> series,
+        direct;
+    series.clear();
+    direct.clear();
+    int rule_s = -1, terms_s = 0;
+    for (const auto& [w, rule] : far) {
+        const int K = FarSeries::terms(lo, hi, W_query[w]);
+        if (K <= FarSeries::MAX_TERMS) {
+            series.emplace_back(w, K);
+            rule_s = std::max(rule_s, rule);
+            terms_s = std::max(terms_s, K);
+        }
+        else
+            direct.emplace_back(w, rule);
+    }
+    if (!series.empty()) {
+        thread_local FarSeries s;
+        s.build(c, blo, bhi, rule_s, lo, hi, terms_s);
+        for (const auto& [w, K] : series)
+            regf[w] += s.sum(W_query[w], K);
+    }
+    if (direct.empty())
+        return;
+    const double volume =
+        (bhi[0] - blo[0]) * (bhi[1] - blo[1]) * (bhi[2] - blo[2]);
     thread_local std::vector<double> values, weights;
     for (int rule = 0; rule <= BOX_FAR_MAX_RULE; ++rule) {
-        if (std::none_of(far.begin(), far.end(), [&](const auto& f) {
-                return f.second == rule;
-            }))
+        if (std::none_of(
+                direct.begin(), direct.end(),
+                [&](const auto& f) { return f.second == rule; }))
             continue;
-        box_values(c, leaf.lo, leaf.hi, rule, values);
+        box_values(c, blo, bhi, rule, values);
         const line::GaussRule01& g = line::gauss_rule01(rule);
         const std::size_t n = g.x.size();
         weights.resize(n * n * n);
@@ -1543,7 +1745,7 @@ void box_far_scalar(const double c[64], const Leaf& leaf,
                 for (std::size_t k = 0; k < n; ++k)
                     weights[(i * n + j) * n + k] =
                         volume * g.w[i] * g.w[j] * g.w[k];
-        for (const auto& [w, f_rule] : far) {
+        for (const auto& [w, f_rule] : direct) {
             if (f_rule != rule)
                 continue;
             const double W = W_query[w];
@@ -1620,46 +1822,22 @@ void cube_far_energies(const double coeffs[64],
     const std::vector<double> b =
         Poly3::from_tricubic(coeffs).bernstein();
     const auto [mn, mx] = std::minmax_element(b.begin(), b.end());
-    // the energies by rule (-1: near)
-    thread_local std::vector<int> rule_of;
-    rule_of.resize(W_query.size());
-    std::array<bool, BOX_FAR_MAX_RULE + 1> used{};
+    // the energies with a far rule, the others near
+    thread_local std::vector<std::pair<std::size_t, int>> far;
+    far.clear();
     for (std::size_t w = 0; w < W_query.size(); ++w) {
         const int rule = box_far_rule(*mn, *mx, W_query[w],
                                       {1.0, 1.0, 1.0}, {0.0, 0.0, 0.0});
-        rule_of[w] = rule;
-        if (rule < 0)
+        if (rule < 0) {
             near.push_back(w);
-        else {
-            used[rule] = true;
-            if (W_query[w] > *mx)
-                vol[w] += 1.0; // the whole cube below W
-        }
-    }
-    thread_local std::vector<double> values, weights;
-    for (int rule = 0; rule <= BOX_FAR_MAX_RULE; ++rule) {
-        if (!used[rule])
             continue;
-        box_values(coeffs, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}, rule,
-                   values);
-        const line::GaussRule01& g = line::gauss_rule01(rule);
-        const std::size_t n = g.x.size();
-        weights.resize(n * n * n);
-        for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t j = 0; j < n; ++j)
-                for (std::size_t k = 0; k < n; ++k)
-                    weights[(i * n + j) * n + k] =
-                        g.w[i] * g.w[j] * g.w[k];
-        for (std::size_t w = 0; w < W_query.size(); ++w) {
-            if (rule_of[w] != rule)
-                continue;
-            const double W = W_query[w];
-            double sum = 0.0;
-            for (std::size_t q = 0; q < values.size(); ++q)
-                sum += weights[q] / (W - values[q]);
-            regf[w] += sum;
         }
+        far.emplace_back(w, rule);
+        if (W_query[w] > *mx)
+            vol[w] += 1.0; // the whole cube below W
     }
+    box_far_regf(coeffs, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}, *mn, *mx,
+                 W_query, far, regf);
 }
 
 void cube_scan(const double coeffs[64], const std::vector<Leaf>& leaves,
@@ -1671,7 +1849,7 @@ void cube_scan(const double coeffs[64], const std::vector<Leaf>& leaves,
     const Poly3 poly = Poly3::from_tricubic(coeffs);
     std::vector<std::size_t> near;
     std::vector<std::pair<std::size_t, int>> far;
-    double hi = 0.0;
+    double lo = 0.0, hi = 0.0;
     for (const Leaf& leaf : leaves) {
         if (leaf.axis >= 0) {
             leaf_contribution(coeffs, leaf, W_query, sink, want_re_g,
@@ -1682,9 +1860,10 @@ void cube_scan(const double coeffs[64], const std::vector<Leaf>& leaves,
         // leaf, Re G by the far rule
         split_fallback_energies(poly, leaf, W_query, want_re_g,
                                 far_rule, {0.0, 0.0, 0.0}, far, near,
-                                hi);
+                                hi, &lo);
         if (want_re_g && !far.empty())
-            box_far_scalar(coeffs, leaf, W_query, far, regf);
+            box_far_regf(coeffs, leaf.lo, leaf.hi, lo, hi, W_query, far,
+                         regf);
         const double leaf_volume = (leaf.hi[0] - leaf.lo[0]) *
                                    (leaf.hi[1] - leaf.lo[1]) *
                                    (leaf.hi[2] - leaf.lo[2]);
