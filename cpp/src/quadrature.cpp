@@ -1517,6 +1517,44 @@ void box_far_corners(
             pv[cc * n_e + f.first] += out[cc * n_e + f.first].real();
 }
 
+// The far rule of a leaf without corners or phase: its pv at the energies
+// W_query[w] of far (w, rule), added to regf[w]. The same rules as
+// box_far_corners, whose corner weights sum to this.
+void box_far_scalar(const double c[64], const Leaf& leaf,
+                    const std::vector<double>& W_query,
+                    const std::vector<std::pair<std::size_t, int>>& far,
+                    std::vector<double>& regf)
+{
+    const double volume = (leaf.hi[0] - leaf.lo[0]) *
+                          (leaf.hi[1] - leaf.lo[1]) *
+                          (leaf.hi[2] - leaf.lo[2]);
+    thread_local std::vector<double> values, weights;
+    for (int rule = 0; rule <= BOX_FAR_MAX_RULE; ++rule) {
+        if (std::none_of(far.begin(), far.end(), [&](const auto& f) {
+                return f.second == rule;
+            }))
+            continue;
+        box_values(c, leaf.lo, leaf.hi, rule, values);
+        const line::GaussRule01& g = line::gauss_rule01(rule);
+        const std::size_t n = g.x.size();
+        weights.resize(n * n * n);
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j)
+                for (std::size_t k = 0; k < n; ++k)
+                    weights[(i * n + j) * n + k] =
+                        volume * g.w[i] * g.w[j] * g.w[k];
+        for (const auto& [w, f_rule] : far) {
+            if (f_rule != rule)
+                continue;
+            const double W = W_query[w];
+            double sum = 0.0;
+            for (std::size_t q = 0; q < values.size(); ++q)
+                sum += weights[q] / (W - values[q]);
+            regf[w] += sum;
+        }
+    }
+}
+
 // The leaves' phase corner weights; a fallback leaf's energies far from
 // its range by the far rule (if any is within tolerance; with want_re_g
 // false they get nothing), the others by its samples.
@@ -1631,10 +1669,8 @@ void cube_scan(const double coeffs[64], const std::vector<Leaf>& leaves,
 {
     TotalSink sink{vol, regf, dos, want_re_g};
     const Poly3 poly = Poly3::from_tricubic(coeffs);
-    const std::size_t n_e = W_query.size();
     std::vector<std::size_t> near;
     std::vector<std::pair<std::size_t, int>> far;
-    std::vector<double> pv;
     double hi = 0.0;
     for (const Leaf& leaf : leaves) {
         if (leaf.axis >= 0) {
@@ -1647,13 +1683,8 @@ void cube_scan(const double coeffs[64], const std::vector<Leaf>& leaves,
         split_fallback_energies(poly, leaf, W_query, want_re_g,
                                 far_rule, {0.0, 0.0, 0.0}, far, near,
                                 hi);
-        if (want_re_g && !far.empty()) {
-            pv.assign(8 * n_e, 0.0);
-            box_far_corners(coeffs, leaf, W_query, far, pv);
-            for (const auto& f : far)
-                for (int cc = 0; cc < 8; ++cc)
-                    regf[f.first] += pv[cc * n_e + f.first];
-        }
+        if (want_re_g && !far.empty())
+            box_far_scalar(coeffs, leaf, W_query, far, regf);
         const double leaf_volume = (leaf.hi[0] - leaf.lo[0]) *
                                    (leaf.hi[1] - leaf.lo[1]) *
                                    (leaf.hi[2] - leaf.lo[2]);
