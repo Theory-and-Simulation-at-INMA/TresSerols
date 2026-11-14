@@ -322,7 +322,9 @@ int breakpoints_from_cubics(const double* const cubics[], int n_cubics,
 // once per box from the largest rule its far energies need (a larger rule
 // keeps every smaller one's bound), then serve each energy with K terms
 // instead of n^3 divisions. The truncation is held to half the far rule's
-// tolerance, so the two errors together stay within it.
+// tolerance: with a tensor rule's moments the error stays within 1.5
+// times that tolerance; with a leaf's lines (exact moments, see
+// build_lines) within half of it.
 class FarSeries
 {
 public:
@@ -983,15 +985,43 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
         if (!tc.empty())
             turning.push_back(std::move(tc));
     }
-    // Energies at which the leaf is plain without a search: no face
-    // cubic's root within the near ellipse (E_rho, rho = NEAR_RHO) of its
-    // segment -- a cubic deviates there from the centre of its range on
-    // the segment by at most rho^3 times the half-range (Bernstein-Walsh),
-    // so none once |W - centre| exceeds that (with a margin for the roots'
-    // rounding) -- and no turning curve's near miss (its window).
-    const double centre = 0.5 * (leaf_lo + leaf_hi),
-                 reach = 1.01 * NEAR_RHO * NEAR_RHO * NEAR_RHO * 0.5 *
-                         (leaf_hi - leaf_lo);
+    // Energies at which the leaf is plain without a search: no root,
+    // within the near ellipse (E_rho, rho = NEAR_RHO) of its segment, of
+    // the face cubics the search examines when it finds nothing -- the
+    // four outer edges' and the inner ones at the outer segment's nodes;
+    // a cubic deviates on E_rho from the centre of its range on its
+    // segment by at most rho^3 times the half-range (Bernstein-Walsh), so
+    // has none once W is farther than that (with margins, relative and
+    // absolute, for the roots' rounding) -- and no turning curve's near
+    // miss (its window).
+    double face_c[4 + 2 * line::MAX_RULE_NODES],
+        face_r[4 + 2 * line::MAX_RULE_NODES];
+    int n_face = 0;
+    auto face_range = [&](const double A[4], double lo, double hi) {
+        double B[4];
+        line::restrict_cubic(A, lo, hi - lo, B);
+        const auto r = line::bernstein_range01(B, 3);
+        face_c[n_face] = 0.5 * (r[0] + r[1]);
+        face_r[n_face++] = 0.5 * (r[1] - r[0]);
+    };
+    for (const double* cubic : outer_edge_cubics)
+        face_range(cubic, outer_lo, outer_hi);
+    {
+        const Breakpoint ends[2] = {{outer_lo, BP_END, outer_lo, 0.0},
+                                    {outer_hi, BP_END, outer_hi, 0.0}};
+        double xo[line::MAX_RULE_NODES], wo[line::MAX_RULE_NODES];
+        const int n = segment_rule(ends[0], ends[1], false, xo, wo);
+        for (int node = 0; node < n; ++node) {
+            double cubic[4];
+            contract_outer_axis(leaf.wtilde_lo_coeffs.data(),
+                                outer_local, xo[node], cubic);
+            face_range(cubic, inner_lo, inner_hi);
+            contract_outer_axis(leaf.wtilde_hi_coeffs.data(),
+                                outer_local, xo[node], cubic);
+            face_range(cubic, inner_lo, inner_hi);
+        }
+    }
+    const double rho3 = 1.01 * NEAR_RHO * NEAR_RHO * NEAR_RHO;
     double near_lo = std::numeric_limits<double>::infinity(),
            near_hi = -near_lo;
     for (const line::TurningCurves& t : turning) {
@@ -1000,6 +1030,15 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
         near_lo = std::min(near_lo, lo);
         near_hi = std::max(near_hi, hi);
     }
+    auto provably_plain = [&](double W) {
+        if (!(W < near_lo || W > near_hi))
+            return false;
+        for (int k = 0; k < n_face; ++k)
+            if (!(std::abs(W - face_c[k]) >
+                  rho3 * face_r[k] + 1e-14 * std::abs(face_c[k])))
+                return false;
+        return true;
+    };
     auto plain_lines = [&](std::size_t w_idx, double W) {
         for (int k = 0; k < 36; ++k) {
             const double node_w = pwo[k / 6] * pwi[k % 6];
@@ -1010,10 +1049,11 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                       plain_vb[k], W, lo_k, hi_k, span);
         }
     };
-    // The totals on the Green's path: an energy outside the leaf's range
-    // whose Chebyshev series is short takes it over the 36 lines' measure
-    // (FarSeries::build_lines, the moments once per leaf), instead of 36
-    // far rules.
+    // The totals on the Green's path: an energy at which the leaf is
+    // plain without a search (below) and whose Chebyshev series is short
+    // takes the series over the 36 lines' measure (FarSeries::build_lines,
+    // the moments once per leaf) instead of the lines' 36 far rules: the
+    // same lines, integrated exactly up to the series' truncation.
     FarSeries series;
     bool series_built = false;
     auto by_series = [&](std::size_t w_idx, double W) {
@@ -1047,11 +1087,9 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
             sink.skip(w_idx, W > leaf_hi, leaf_volume);
             continue;
         }
-        if (by_series(w_idx, W))
-            continue;
-        if (std::abs(W - centre) > reach &&
-            (W < near_lo || W > near_hi)) {
-            plain_lines(w_idx, W);
+        if (provably_plain(W)) {
+            if (!by_series(w_idx, W))
+                plain_lines(w_idx, W);
             continue;
         }
         // The outer breakpoints and what each is: an end of the leaf (no

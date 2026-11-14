@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -676,9 +677,12 @@ TEST(Quadrature, FarSeriesAgainstDirectRules)
     // fallback leaves') against a 48^3 Gauss rule summed in long double;
     // and, for a band with certified leaves only, the leaves at every
     // energy against the same scan without far rules (every line by its
-    // roots). Two bands: the saddle of FarRuleOfBoxes (fallback leaves
-    // around it) and a smooth one.
-    std::array<double, 64> saddle{}, smooth{};
+    // roots). Four bands: the saddle of FarRuleOfBoxes (fallback leaves
+    // around it), a smooth one, one with an oscillating cubic face
+    // (z + 0.02 x + 0.1 T_3(2 y - 1), whose Bernstein range is loose and
+    // whose face cubics have roots near the segment at energies close to
+    // the range) and a constant one (a range of width 0).
+    std::array<double, 64> saddle{}, smooth{}, wavy{}, flat{};
     saddle[0] = 1.025;
     saddle[16] = -0.1;
     saddle[32] = 0.1;
@@ -693,10 +697,18 @@ TEST(Quadrature, FarSeriesAgainstDirectRules)
     smooth[1] = 0.1;
     smooth[20] = 0.05;
     smooth[32] = -0.04;
-    for (const auto* c : {&saddle, &smooth}) {
+    // 0.1 T_3(2 y - 1) = 0.1 (32 y^3 - 48 y^2 + 18 y - 1)
+    wavy[0] = 1.0 - 0.1;
+    wavy[4] = 1.8;
+    wavy[8] = -4.8;
+    wavy[12] = 3.2;
+    wavy[1] = 1.0;
+    wavy[16] = 0.02;
+    flat[0] = 1.3;
+    for (const auto* c : {&saddle, &smooth, &wavy, &flat}) {
         std::vector<double> e;
         for (int k = 0; k <= 80; ++k)
-            e.push_back(-6.0 + 0.15 * k);
+            e.push_back(-20.0 + 0.5 * k);
         const std::size_t n_e = e.size();
 
         // the whole cube
@@ -735,7 +747,7 @@ TEST(Quadrature, FarSeriesAgainstDirectRules)
                     << e[t];
 
         // through the leaves: at the same far energies against the same
-        // reference; and for the smooth band (no fallback leaf, whose
+        // reference; and for the bands without fallback leaves (whose
         // samples are an approximation of their own) at every energy
         // against no far rules at all, every line by its roots
         const std::vector<Leaf> leaves =
@@ -743,12 +755,15 @@ TEST(Quadrature, FarSeriesAgainstDirectRules)
         std::vector<double> v1(n_e), r1(n_e), g1(n_e), v0(n_e), r0(n_e),
             g0(n_e);
         cube_scan(c->data(), leaves, e, v1, r1, g1, true, true);
+        // (the oscillating face's leaf, the whole cube, has a transverse
+        // rule error of its own, 4e-11 to 3e-6 of the reference)
         for (std::size_t t = 0; t < n_e; ++t)
-            if (!is_near[t])
+            if (!is_near[t] && c != &wavy)
                 EXPECT_NEAR(r1[t], double(ref[t]),
                             5e-14 * std::abs(double(ref[t])))
                     << e[t];
-        if (c != &smooth)
+        if (std::any_of(leaves.begin(), leaves.end(),
+                        [](const Leaf& l) { return l.axis < 0; }))
             continue;
         cube_scan(c->data(), leaves, e, v0, r0, g0, true, false);
         double scale = 0.0;
