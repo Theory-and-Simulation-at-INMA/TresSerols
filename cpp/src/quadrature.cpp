@@ -906,6 +906,251 @@ inline int segment_rule(const Breakpoint& a, const Breakpoint& b,
         w, a.c, b.c, inner ? line::GRADED_SHARE : 1.0, a.d, b.d);
 }
 
+// A certified leaf's transverse frame: the reduction axis, the outer and
+// inner transverse axes (the outer one split first), their extents, and
+// the four outer-axis boundary cubics (wtilde_lo/hi at the leaf's two
+// inner edges), which do not depend on W.
+struct LeafFrame
+{
+    const Leaf& leaf;
+    int axis, oa, ob;
+    int inner_local, outer_local;
+    double inner_lo, inner_hi, outer_lo, outer_hi;
+    double edge_cubics[4][4];
+    const double* outer_edge_cubics[4];
+
+    LeafFrame(const Leaf& l, int axis_, int oa_, int ob_)
+        : leaf(l), axis(axis_), oa(oa_), ob(ob_)
+    {
+        inner_local = leaf.transverse_inner_local_axis;
+        outer_local = 1 - inner_local;
+        const int inner_global = inner_local == 0 ? oa : ob;
+        const int outer_global = inner_local == 0 ? ob : oa;
+        inner_lo = leaf.lo[inner_global];
+        inner_hi = leaf.hi[inner_global];
+        outer_lo = leaf.lo[outer_global];
+        outer_hi = leaf.hi[outer_global];
+        contract_outer_axis(leaf.wtilde_lo_coeffs.data(), inner_local,
+                            inner_lo, edge_cubics[0]);
+        contract_outer_axis(leaf.wtilde_lo_coeffs.data(), inner_local,
+                            inner_hi, edge_cubics[1]);
+        contract_outer_axis(leaf.wtilde_hi_coeffs.data(), inner_local,
+                            inner_lo, edge_cubics[2]);
+        contract_outer_axis(leaf.wtilde_hi_coeffs.data(), inner_local,
+                            inner_hi, edge_cubics[3]);
+        for (int k = 0; k < 4; ++k)
+            outer_edge_cubics[k] = edge_cubics[k];
+    }
+
+    int inner_global() const
+    {
+        return inner_local == 0 ? oa : ob;
+    }
+    int outer_global() const
+    {
+        return inner_local == 0 ? ob : oa;
+    }
+    // the line's transverse coordinates (va along oa, vb along ob)
+    void transverse(double outer, double inner, double& va,
+                    double& vb) const
+    {
+        va = inner_local == 0 ? inner : outer;
+        vb = inner_local == 0 ? outer : inner;
+    }
+    // the inner-axis boundary cubics at an outer coordinate
+    void inner_cubics(double outer, double lo_cubic[4],
+                      double hi_cubic[4]) const
+    {
+        contract_outer_axis(leaf.wtilde_lo_coeffs.data(), outer_local,
+                            outer, lo_cubic);
+        contract_outer_axis(leaf.wtilde_hi_coeffs.data(), outer_local,
+                            outer, hi_cubic);
+    }
+};
+
+// The lines of the energies without a transverse breakpoint (almost
+// all): the same 6 x 6 Gauss nodes, one segment per transverse axis, so
+// the same lines, their cubics built once, each with its far-line rule.
+// For the totals on the Green's path, the Chebyshev series of their
+// measure (FarSeries::build_lines, built on first use) can take an
+// energy instead: the same lines, integrated exactly up to the series'
+// truncation.
+class PlainLines
+{
+public:
+    PlainLines(const double c[64], const LeafFrame& f, double lo_k,
+               double hi_k, double span, bool far_rule)
+        : lo_k_(lo_k), hi_k_(hi_k), span_(span)
+    {
+        double pxo[6], pwo[6], pxi[6], pwi[6];
+        gauss_legendre_interval(f.outer_lo, f.outer_hi, pxo, pwo);
+        gauss_legendre_interval(f.inner_lo, f.inner_hi, pxi, pwi);
+        far_.reserve(36);
+        for (int io = 0; io < 6; ++io)
+            for (int ii = 0; ii < 6; ++ii) {
+                const int k = 6 * io + ii;
+                f.transverse(pxo[io], pxi[ii], va_[k], vb_[k]);
+                node_w_[k] = pwo[io] * pwi[ii];
+                axis_coeffs(c, f.axis, f.oa, f.ob, va_[k], vb_[k],
+                            A_[k]);
+                far_.emplace_back(A_[k], lo_k, span, far_rule);
+            }
+    }
+
+    // Every line at W into the sink: by its far-line rule where that
+    // applies, otherwise by its roots.
+    template<class Sink> void add(Sink& sink, std::size_t w, double W)
+    {
+        for (int k = 0; k < 36; ++k) {
+            if (sink.far(w, far_[k], node_w_[k], va_[k], vb_[k], W,
+                         lo_k_, span_))
+                continue;
+            sink.line(w, A_[k], node_w_[k], va_[k], vb_[k], W, lo_k_,
+                      hi_k_, span_);
+        }
+    }
+
+    // The lines at W by the series, if it needs at most LINE_TERMS terms
+    // there (W outside the band's range [lo, hi] on the leaf); returns
+    // whether it did. Re G added to regf, the leaf's volume to vol if W
+    // is above the range.
+    bool add_series(double W, double lo, double hi, double volume,
+                    double& vol, double& regf)
+    {
+        if (W >= lo && W <= hi)
+            return false;
+        const int K = FarSeries::terms(lo, hi, W);
+        if (K > FarSeries::LINE_TERMS)
+            return false;
+        if (!series_built_) {
+            double B[36][4], w[36];
+            for (int k = 0; k < 36; ++k) {
+                line::restrict_cubic(A_[k], lo_k_, span_, B[k]);
+                w[k] = node_w_[k] * span_;
+            }
+            series_.build_lines(B, w, 36, lo, hi);
+            series_built_ = true;
+        }
+        regf += series_.sum(W, K);
+        if (W > hi)
+            vol += volume;
+        return true;
+    }
+
+private:
+    double lo_k_, hi_k_, span_;
+    double A_[36][4], va_[36], vb_[36], node_w_[36];
+    std::vector<FarLine> far_;
+    FarSeries series_;
+    bool series_built_ = false;
+};
+
+// The energies at which a leaf is plain without a breakpoint search: no
+// root, within the near ellipse (E_rho, rho = NEAR_RHO) of its segment,
+// of the face cubics the search examines when it finds nothing -- the
+// four outer edges' and the inner ones at the outer segment's nodes; a
+// cubic deviates on E_rho from the centre of its range on its segment by
+// at most rho^3 times the half-range (Bernstein-Walsh), so has none once
+// W is farther than that (with margins, relative and absolute, for the
+// roots' rounding) -- and no turning curve's near miss (its window).
+class NoSearchTest
+{
+public:
+    NoSearchTest(const LeafFrame& f,
+                 const std::vector<line::TurningCurves>& turning)
+    {
+        for (const double* cubic : f.outer_edge_cubics)
+            add(cubic, f.outer_lo, f.outer_hi);
+        const Breakpoint ends[2] = {
+            {f.outer_lo, BP_END, f.outer_lo, 0.0},
+            {f.outer_hi, BP_END, f.outer_hi, 0.0}};
+        double xo[line::MAX_RULE_NODES], wo[line::MAX_RULE_NODES];
+        const int n = segment_rule(ends[0], ends[1], false, xo, wo);
+        for (int node = 0; node < n; ++node) {
+            double lo_cubic[4], hi_cubic[4];
+            f.inner_cubics(xo[node], lo_cubic, hi_cubic);
+            add(lo_cubic, f.inner_lo, f.inner_hi);
+            add(hi_cubic, f.inner_lo, f.inner_hi);
+        }
+        for (const line::TurningCurves& t : turning) {
+            double lo, hi;
+            t.near_window(NEAR_END, lo, hi);
+            near_lo_ = std::min(near_lo_, lo);
+            near_hi_ = std::max(near_hi_, hi);
+        }
+    }
+
+    bool operator()(double W) const
+    {
+        if (!(W < near_lo_ || W > near_hi_))
+            return false;
+        for (int k = 0; k < n_; ++k)
+            if (!(std::abs(W - c_[k]) >
+                  rho3_ * r_[k] + 1e-14 * std::abs(c_[k])))
+                return false;
+        return true;
+    }
+
+private:
+    // a cubic's centre and half-width of its range on [lo, hi]
+    void add(const double A[4], double lo, double hi)
+    {
+        double B[4];
+        line::restrict_cubic(A, lo, hi - lo, B);
+        const auto r = line::bernstein_range01(B, 3);
+        c_[n_] = 0.5 * (r[0] + r[1]);
+        r_[n_++] = 0.5 * (r[1] - r[0]);
+    }
+
+    double c_[4 + 2 * line::MAX_RULE_NODES],
+        r_[4 + 2 * line::MAX_RULE_NODES];
+    int n_ = 0;
+    double rho3_ = 1.01 * NEAR_RHO * NEAR_RHO * NEAR_RHO;
+    double near_lo_ = std::numeric_limits<double>::infinity(),
+           near_hi_ = -std::numeric_limits<double>::infinity();
+};
+
+// The outer breakpoints at W and what each is: an end of the leaf (no
+// singularity), a face curve meeting an inner edge (a kink in N and g, x
+// ln x in Re G) or a turning point (square root in N, inverse square root
+// in g, log in Re G); and where the band comes close to W inside a face
+// (an extremum of a turning curve) or just past the leaf's outer ends
+// without reaching it, graded towards that point, as for the edge
+// cubics' complex roots (a conjugate pair at an extremum, the tangent's
+// real crossing past an end).
+std::vector<Breakpoint> outer_breakpoints(
+    const LeafFrame& f, const std::vector<line::TurningCurves>& turning,
+    double W)
+{
+    Breakpoint edge_bp[14]; // 2 + 3*4
+    const int n_edge = breakpoints_from_cubics(
+        f.outer_edge_cubics, 4, f.outer_lo, f.outer_hi, W, edge_bp);
+    std::vector<Breakpoint> bp(edge_bp, edge_bp + n_edge);
+    if (turning.empty())
+        return bp;
+    const double L = f.outer_hi - f.outer_lo;
+    std::vector<double> tp;
+    for (const line::TurningCurves& t : turning)
+        t.breakpoints(W, tp);
+    for (double x : tp)
+        bp.push_back(
+            {f.outer_lo + x * L, BP_TURNING, f.outer_lo + x * L, 0.0});
+    std::vector<std::pair<double, double>> near;
+    for (const line::TurningCurves& t : turning)
+        t.near_misses(W, NEAR_END, near);
+    for (const auto& [x, s] : near) {
+        const double xb = f.outer_lo + x * L;
+        if (x == 0.0)
+            bp.push_back({xb, BP_NEAR, xb - s * L, 0.0});
+        else if (x == 1.0)
+            bp.push_back({xb, BP_NEAR, xb + s * L, 0.0});
+        else
+            bp.push_back({xb, BP_TURNING, xb, s * L});
+    }
+    finish_kinded_breakpoints(bp, f.outer_lo, f.outer_hi);
+    return bp;
+}
+
 template<class Sink>
 void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                              int axis, int oa, int ob, double lo_k,
@@ -913,49 +1158,8 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                              const std::vector<double>& W_query,
                              Sink& sink, bool want_re_g, bool far_rule)
 {
-    const int inner_local = leaf.transverse_inner_local_axis;
-    const int outer_local = 1 - inner_local;
-    const int inner_global = (inner_local == 0) ? oa : ob;
-    const int outer_global = (inner_local == 0) ? ob : oa;
-    const double inner_lo = leaf.lo[inner_global],
-                 inner_hi = leaf.hi[inner_global];
-    const double outer_lo = leaf.lo[outer_global],
-                 outer_hi = leaf.hi[outer_global];
-
-    // Outer-axis boundary cubics, W-independent (computed once per leaf):
-    // wtilde_lo/hi each restricted to inner=inner_lo and inner=inner_hi.
-    double edge_lo_at_inner_lo[4], edge_lo_at_inner_hi[4];
-    double edge_hi_at_inner_lo[4], edge_hi_at_inner_hi[4];
-    contract_outer_axis(leaf.wtilde_lo_coeffs.data(), inner_local,
-                        inner_lo, edge_lo_at_inner_lo);
-    contract_outer_axis(leaf.wtilde_lo_coeffs.data(), inner_local,
-                        inner_hi, edge_lo_at_inner_hi);
-    contract_outer_axis(leaf.wtilde_hi_coeffs.data(), inner_local,
-                        inner_lo, edge_hi_at_inner_lo);
-    contract_outer_axis(leaf.wtilde_hi_coeffs.data(), inner_local,
-                        inner_hi, edge_hi_at_inner_hi);
-    const double* outer_edge_cubics[4] = {
-        edge_lo_at_inner_lo, edge_lo_at_inner_hi, edge_hi_at_inner_lo,
-        edge_hi_at_inner_hi};
-
-    // Energies with no transverse breakpoint (almost all) use the same
-    // Gauss nodes -- one segment per transverse axis -- so the same lines:
-    // their cubics built once, each with its far-line rule.
-    double pxo[6], pwo[6], pxi[6], pwi[6];
-    gauss_legendre_interval(outer_lo, outer_hi, pxo, pwo);
-    gauss_legendre_interval(inner_lo, inner_hi, pxi, pwi);
-    double plain_A[36][4], plain_va[36], plain_vb[36];
-    std::vector<FarLine> far;
-    far.reserve(36);
-    for (int io = 0; io < 6; ++io)
-        for (int ii = 0; ii < 6; ++ii) {
-            const int k = 6 * io + ii;
-            plain_va[k] = (inner_local == 0) ? pxi[ii] : pxo[io];
-            plain_vb[k] = (inner_local == 0) ? pxo[io] : pxi[ii];
-            axis_coeffs(c, axis, oa, ob, plain_va[k], plain_vb[k],
-                        plain_A[k]);
-            far.emplace_back(plain_A[k], lo_k, span, far_rule);
-        }
+    const LeafFrame f(leaf, axis, oa, ob);
+    PlainLines plain_lines(c, f, lo_k, hi_k, span, far_rule);
 
     // The band's range on the leaf (rigorous Bernstein bounds). Energies
     // outside it need no lines on the DOS path (g = 0, N is 0 or the
@@ -969,165 +1173,42 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
         Poly3::from_tricubic(c)
             .restricted(leaf.lo.data(), leaf.hi.data())
             .bernstein();
-    const auto range_mn =
-        std::min_element(range_b.begin(), range_b.end());
-    const auto range_mx =
-        std::max_element(range_b.begin(), range_b.end());
+    const auto [range_mn, range_mx] =
+        std::minmax_element(range_b.begin(), range_b.end());
     const double leaf_lo = *range_mn, leaf_hi = *range_mx;
     const double leaf_volume = (leaf.hi[0] - leaf.lo[0]) *
                                (leaf.hi[1] - leaf.lo[1]) *
                                (leaf.hi[2] - leaf.lo[2]);
     // the face curves' turning points (energy-independent families)
-    const LocalPatch local(c, leaf, axis, inner_global, outer_global);
+    const LocalPatch local(c, leaf, axis, f.inner_global(),
+                           f.outer_global());
     std::vector<line::TurningCurves> turning;
     for (double t0 : {0.0, 1.0}) {
         line::TurningCurves tc = face_turning(local, t0);
         if (!tc.empty())
             turning.push_back(std::move(tc));
     }
-    // Energies at which the leaf is plain without a search: no root,
-    // within the near ellipse (E_rho, rho = NEAR_RHO) of its segment, of
-    // the face cubics the search examines when it finds nothing -- the
-    // four outer edges' and the inner ones at the outer segment's nodes;
-    // a cubic deviates on E_rho from the centre of its range on its
-    // segment by at most rho^3 times the half-range (Bernstein-Walsh), so
-    // has none once W is farther than that (with margins, relative and
-    // absolute, for the roots' rounding) -- and no turning curve's near
-    // miss (its window).
-    double face_c[4 + 2 * line::MAX_RULE_NODES],
-        face_r[4 + 2 * line::MAX_RULE_NODES];
-    int n_face = 0;
-    auto face_range = [&](const double A[4], double lo, double hi) {
-        double B[4];
-        line::restrict_cubic(A, lo, hi - lo, B);
-        const auto r = line::bernstein_range01(B, 3);
-        face_c[n_face] = 0.5 * (r[0] + r[1]);
-        face_r[n_face++] = 0.5 * (r[1] - r[0]);
-    };
-    for (const double* cubic : outer_edge_cubics)
-        face_range(cubic, outer_lo, outer_hi);
-    {
-        const Breakpoint ends[2] = {{outer_lo, BP_END, outer_lo, 0.0},
-                                    {outer_hi, BP_END, outer_hi, 0.0}};
-        double xo[line::MAX_RULE_NODES], wo[line::MAX_RULE_NODES];
-        const int n = segment_rule(ends[0], ends[1], false, xo, wo);
-        for (int node = 0; node < n; ++node) {
-            double cubic[4];
-            contract_outer_axis(leaf.wtilde_lo_coeffs.data(),
-                                outer_local, xo[node], cubic);
-            face_range(cubic, inner_lo, inner_hi);
-            contract_outer_axis(leaf.wtilde_hi_coeffs.data(),
-                                outer_local, xo[node], cubic);
-            face_range(cubic, inner_lo, inner_hi);
-        }
-    }
-    const double rho3 = 1.01 * NEAR_RHO * NEAR_RHO * NEAR_RHO;
-    double near_lo = std::numeric_limits<double>::infinity(),
-           near_hi = -near_lo;
-    for (const line::TurningCurves& t : turning) {
-        double lo, hi;
-        t.near_window(NEAR_END, lo, hi);
-        near_lo = std::min(near_lo, lo);
-        near_hi = std::max(near_hi, hi);
-    }
-    auto provably_plain = [&](double W) {
-        if (!(W < near_lo || W > near_hi))
-            return false;
-        for (int k = 0; k < n_face; ++k)
-            if (!(std::abs(W - face_c[k]) >
-                  rho3 * face_r[k] + 1e-14 * std::abs(face_c[k])))
-                return false;
-        return true;
-    };
-    auto plain_lines = [&](std::size_t w_idx, double W) {
-        for (int k = 0; k < 36; ++k) {
-            const double node_w = pwo[k / 6] * pwi[k % 6];
-            if (sink.far(w_idx, far[k], node_w, plain_va[k],
-                         plain_vb[k], W, lo_k, span))
-                continue;
-            sink.line(w_idx, plain_A[k], node_w, plain_va[k],
-                      plain_vb[k], W, lo_k, hi_k, span);
-        }
-    };
-    // The totals on the Green's path: an energy at which the leaf is
-    // plain without a search (below) and whose Chebyshev series is short
-    // takes the series over the 36 lines' measure (FarSeries::build_lines,
-    // the moments once per leaf) instead of the lines' 36 far rules: the
-    // same lines, integrated exactly up to the series' truncation.
-    FarSeries series;
-    bool series_built = false;
-    auto by_series = [&](std::size_t w_idx, double W) {
-        if constexpr (!std::is_same_v<Sink, TotalSink>)
-            return false;
-        else {
-            if (!want_re_g || !far_rule ||
-                (W >= leaf_lo && W <= leaf_hi))
-                return false;
-            const int K = FarSeries::terms(leaf_lo, leaf_hi, W);
-            if (K > FarSeries::LINE_TERMS)
-                return false;
-            if (!series_built) {
-                double B[36][4], w[36];
-                for (int k = 0; k < 36; ++k) {
-                    line::restrict_cubic(plain_A[k], lo_k, span, B[k]);
-                    w[k] = pwo[k / 6] * pwi[k % 6] * span;
-                }
-                series.build_lines(B, w, 36, leaf_lo, leaf_hi);
-                series_built = true;
-            }
-            sink.regf[w_idx] += series.sum(W, K);
-            if (W > leaf_hi)
-                sink.vol[w_idx] += leaf_volume;
-            return true;
-        }
-    };
+    const NoSearchTest no_search(f, turning);
+
     for (std::size_t w_idx = 0; w_idx < W_query.size(); ++w_idx) {
         const double W = W_query[w_idx];
         if (!want_re_g && (W < leaf_lo || W > leaf_hi)) {
             sink.skip(w_idx, W > leaf_hi, leaf_volume);
             continue;
         }
-        if (provably_plain(W)) {
-            if (!by_series(w_idx, W))
-                plain_lines(w_idx, W);
+        if (no_search(W)) {
+            if constexpr (std::is_same_v<Sink, TotalSink>) {
+                if (want_re_g && far_rule &&
+                    plain_lines.add_series(W, leaf_lo, leaf_hi,
+                                           leaf_volume, sink.vol[w_idx],
+                                           sink.regf[w_idx]))
+                    continue;
+            }
+            plain_lines.add(sink, w_idx, W);
             continue;
         }
-        // The outer breakpoints and what each is: an end of the leaf (no
-        // singularity), a face curve meeting an inner edge (a kink in N
-        // and g, x ln x in Re G) or a turning point (square root in N,
-        // inverse square root in g, log in Re G).
-        Breakpoint edge_bp[14]; // 2 + 3*4
-        const int n_edge = breakpoints_from_cubics(
-            outer_edge_cubics, 4, outer_lo, outer_hi, W, edge_bp);
-        std::vector<Breakpoint> outer_bp(edge_bp, edge_bp + n_edge);
-        if (!turning.empty()) {
-            std::vector<double> tp;
-            for (const line::TurningCurves& t : turning)
-                t.breakpoints(W, tp);
-            for (double x : tp)
-                outer_bp.push_back(
-                    {outer_lo + x * (outer_hi - outer_lo), BP_TURNING,
-                     outer_lo + x * (outer_hi - outer_lo), 0.0});
-            // where the band comes close to W inside a face (an extremum
-            // of a turning curve) or just past the leaf's outer ends,
-            // without reaching it: graded towards that point, as for the
-            // edge cubics' complex roots (a conjugate pair at an
-            // extremum, the tangent's real crossing past an end)
-            std::vector<std::pair<double, double>> near;
-            for (const line::TurningCurves& t : turning)
-                t.near_misses(W, NEAR_END, near);
-            const double L = outer_hi - outer_lo;
-            for (const auto& [x, s] : near) {
-                const double xb = outer_lo + x * L;
-                if (x == 0.0)
-                    outer_bp.push_back({xb, BP_NEAR, xb - s * L, 0.0});
-                else if (x == 1.0)
-                    outer_bp.push_back({xb, BP_NEAR, xb + s * L, 0.0});
-                else
-                    outer_bp.push_back({xb, BP_TURNING, xb, s * L});
-            }
-            finish_kinded_breakpoints(outer_bp, outer_lo, outer_hi);
-        }
+        const std::vector<Breakpoint> outer_bp =
+            outer_breakpoints(f, turning, W);
         const int n_obp = static_cast<int>(outer_bp.size());
 
         // inner breakpoints at every outer node
@@ -1145,42 +1226,33 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
         bool plain = n_obp == 2 && outer_bp[0].kind == BP_END &&
                      outer_bp[1].kind == BP_END;
         for (int node = 0; node < n_nodes; ++node) {
-            double wlo_cubic[4], whi_cubic[4];
-            contract_outer_axis(leaf.wtilde_lo_coeffs.data(),
-                                outer_local, xo_all[node], wlo_cubic);
-            contract_outer_axis(leaf.wtilde_hi_coeffs.data(),
-                                outer_local, xo_all[node], whi_cubic);
-            const double* inner_cubics[2] = {wlo_cubic, whi_cubic};
+            double lo_cubic[4], hi_cubic[4];
+            f.inner_cubics(xo_all[node], lo_cubic, hi_cubic);
+            const double* inner_cubics[2] = {lo_cubic, hi_cubic};
             n_bp_all[node] = breakpoints_from_cubics(
-                inner_cubics, 2, inner_lo, inner_hi, W,
+                inner_cubics, 2, f.inner_lo, f.inner_hi, W,
                 bp_all[node].data());
             plain = plain && n_bp_all[node] == 2 &&
                     bp_all[node][0].kind == BP_END &&
                     bp_all[node][1].kind == BP_END;
         }
-
         if (plain) {
-            plain_lines(w_idx, W);
+            plain_lines.add(sink, w_idx, W);
             continue;
         }
+        // the inner breakpoints are face crossings: a kink in N, a jump in
+        // g, a log in Re G
         for (int node = 0; node < n_nodes; ++node) {
-            const double outer_val = xo_all[node];
             const Breakpoint* breakpoints = bp_all[node].data();
-            const int n_bp = n_bp_all[node];
-            for (int seg = 0; seg + 1 < n_bp; ++seg) {
-                // the inner breakpoints are face crossings: a kink in N,
-                // a jump in g, a log in Re G
+            for (int seg = 0; seg + 1 < n_bp_all[node]; ++seg) {
                 double xi[line::MAX_RULE_NODES],
                     wi[line::MAX_RULE_NODES];
                 const int n =
                     segment_rule(breakpoints[seg], breakpoints[seg + 1],
                                  true, xi, wi);
                 for (int ii = 0; ii < n; ++ii) {
-                    const double va =
-                        (inner_local == 0) ? xi[ii] : outer_val;
-                    const double vb =
-                        (inner_local == 0) ? outer_val : xi[ii];
-                    double A[4];
+                    double va, vb, A[4];
+                    f.transverse(xo_all[node], xi[ii], va, vb);
                     axis_coeffs(c, axis, oa, ob, va, vb, A);
                     sink.line(w_idx, A, wo_all[node] * wi[ii], va, vb,
                               W, lo_k, hi_k, span);
@@ -1673,22 +1745,21 @@ void box_far_phase(const double c[64], const std::array<double, 3>& lo,
 // A fallback leaf's energies: in far those outside its range (by a margin
 // beyond the reach of the samples' g), with want_re_g the far rule's size
 // where it is within tolerance (without, -1); in near the others, for the
-// samples. Its range's top in hi.
+// samples. The band's range on it (Bernstein bounds) in lo, hi.
 void split_fallback_energies(
     const Poly3& poly, const Leaf& leaf,
     const std::vector<double>& W_query, bool want_re_g, bool far_rule,
     const std::array<double, 3>& max_theta,
     std::vector<std::pair<std::size_t, int>>& far,
-    std::vector<std::size_t>& near, double& hi, double* lo = nullptr)
+    std::vector<std::size_t>& near, double& lo, double& hi)
 {
     far.clear();
     near.clear();
     const std::vector<double> b =
         poly.restricted(leaf.lo.data(), leaf.hi.data()).bernstein();
     const auto [mn, mx] = std::minmax_element(b.begin(), b.end());
+    lo = *mn;
     hi = *mx;
-    if (lo)
-        *lo = *mn;
     constexpr double total =
         double(FALLBACK_SAMPLES) * FALLBACK_SAMPLES * FALLBACK_SAMPLES;
     const double margin = std::max((*mx - *mn) / total, 1e-9);
@@ -1808,7 +1879,7 @@ void scan_phase_leaves(const double coeffs[64], const Poly3& poly,
     const std::size_t n_e = W_query.size();
     std::vector<std::size_t> near;
     std::vector<std::pair<std::size_t, int>> far;
-    double hi = 0.0;
+    double lo = 0.0, hi = 0.0;
     for (const Leaf& leaf : leaves) {
         int oa = 1, ob = 2;
         double lo_k = 0.0, hi_k = 1.0;
@@ -1825,7 +1896,7 @@ void scan_phase_leaves(const double coeffs[64], const Poly3& poly,
             continue;
         }
         split_fallback_energies(poly, leaf, W_query, want_re_g,
-                                far_rule, tables.max_abs, far, near,
+                                far_rule, tables.max_abs, far, near, lo,
                                 hi);
         if (want_re_g && !far.empty())
             box_far_phase(coeffs, leaf.lo, leaf.hi, W_query, far,
@@ -1898,7 +1969,7 @@ void cube_scan(const double coeffs[64], const std::vector<Leaf>& leaves,
         // leaf, Re G by the far rule
         split_fallback_energies(poly, leaf, W_query, want_re_g,
                                 far_rule, {0.0, 0.0, 0.0}, far, near,
-                                hi, &lo);
+                                lo, hi);
         if (want_re_g && !far.empty())
             box_far_regf(coeffs, leaf.lo, leaf.hi, lo, hi, W_query, far,
                          regf);
@@ -1943,7 +2014,7 @@ void cube_scan_corners(const double coeffs[64],
     const Poly3 poly = Poly3::from_tricubic(coeffs);
     std::vector<std::size_t> near;
     std::vector<std::pair<std::size_t, int>> far;
-    double hi = 0.0;
+    double lo = 0.0, hi = 0.0;
     for (const Leaf& leaf : leaves) {
         int oa = 1, ob = 2;
         if (leaf.axis >= 0)
@@ -1956,7 +2027,7 @@ void cube_scan_corners(const double coeffs[64],
         }
         split_fallback_energies(poly, leaf, W_query, want_re_g,
                                 far_rule, {0.0, 0.0, 0.0}, far, near,
-                                hi);
+                                lo, hi);
         if (want_re_g && !far.empty())
             box_far_corners(coeffs, leaf, W_query, far, pv);
         if (!near.empty())
