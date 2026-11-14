@@ -104,6 +104,20 @@ inline std::array<double, 2> bernstein_range01(const double* a, int m)
     return {lo, hi};
 }
 
+// Whether the polynomial a[0..m] has no root that a line's crossings
+// could count (rational::poles takes real roots up to INTERVAL_EPS past
+// either end of [0, 1]): its Bernstein coefficients on [0, 1] all of one
+// sign and at least 1e-10 of the largest in magnitude. Then |a| exceeds
+// that margin on [0, 1], and on the extensions it changes by at most 2m
+// times the largest coefficient times INTERVAL_EPS (the derivative's
+// Bernstein bound); so does any near-real pair stay a pair.
+inline bool no_crossing01(const double* a, int m)
+{
+    const auto [lo, hi] = bernstein_range01(a, m);
+    const double margin = 1e-10 * std::max(std::abs(lo), std::abs(hi));
+    return lo > margin || hi < -margin;
+}
+
 inline void gauss_legendre_interval(double lo, double hi, double x[6],
                                     double w[6])
 {

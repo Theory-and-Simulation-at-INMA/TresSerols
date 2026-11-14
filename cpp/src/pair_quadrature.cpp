@@ -184,10 +184,15 @@ void accumulate_line(const LineData& L, double W, double span,
     // Tr (W - H_eff)^-1 = (2W - s(t)) / P(t)
     const double Nm[4] = {2.0 * W - L.s[0], -L.s[1], -L.s[2], -L.s[3]};
 
-    const int n = roots_of<6>(P, cache);
-    const auto poles = rational::poles<6>(
-        P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,
-        rational::Form::partial_fractions, {true, want_re_g});
+    // without Re G, a line P provably never crosses needs no roots: no
+    // g, and N from P's sign
+    rational::Poles<6> poles;
+    if (want_re_g || !no_crossing01(P, 6)) {
+        const int n = roots_of<6>(P, cache);
+        poles = rational::poles<6>(
+            P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,
+            rational::Form::partial_fractions, {true, want_re_g});
+    }
     rational::PolyNumerators<1, 3> num{};
     for (int e = 0; e < 4; ++e)
         num.c[0][e] = Nm[e];
@@ -452,6 +457,9 @@ struct PairCornerSink
     {
         double P[7];
         pair_polynomial(L, W, P);
+        // without Re G, nothing on a line P provably never crosses
+        if (!want_re_g && no_crossing01(P, 6))
+            return;
         const int n = roots_of<6>(P, cache);
         // n_0 = W - s/2, n_j = v_j; P_W = 2W - s
         corner::Cx num[4][4];
@@ -502,6 +510,8 @@ struct PairVelocitySink
         static constexpr int B_[6] = {0, 1, 2, 2, 2, 1};
         double P[7];
         pair_polynomial(L, W, P);
+        if (no_crossing01(P, 6)) // no crossing, nothing to add
+            return;
         const int n = roots_of<6>(P, cache);
         const auto poles = rational::poles<6>(
             P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,

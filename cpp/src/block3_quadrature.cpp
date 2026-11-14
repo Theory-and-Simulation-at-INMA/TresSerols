@@ -114,10 +114,15 @@ void accumulate_line(const LineData3& L, double W, double span,
     const double Q2[4] = {3.0 * W - L.c1[0], -L.c1[1], -L.c1[2],
                           -L.c1[3]};
 
-    const int n = roots_of<9>(P, cache);
-    const auto poles = rational::poles<9>(
-        P, 9, cache.z, n, 0.0, 1.0, rational::Ends::closed,
-        rational::Form::partial_fractions, {true, want_re_g});
+    // without Re G, a line P provably never crosses needs no roots: no
+    // g, and N from the signs at its midpoint
+    rational::Poles<9> poles;
+    if (want_re_g || !no_crossing01(P, 9)) {
+        const int n = roots_of<9>(P, cache);
+        poles = rational::poles<9>(
+            P, 9, cache.z, n, 0.0, 1.0, rational::Ends::closed,
+            rational::Form::partial_fractions, {true, want_re_g});
+    }
     rational::PolyNumerators<1, 6> num{};
     for (int e = 0; e < 7; ++e)
         num.c[0][e] = PW[e];
@@ -480,6 +485,9 @@ struct Block3CornerSink
     {
         double P[10];
         block3_polynomial(L, W, P);
+        // without Re G, nothing on a line P provably never crosses
+        if (!want_re_g && no_crossing01(P, 9))
+            return;
         const int n = roots_of<9>(P, cache);
         corner::Cx num[9][7];
         adjugate_poly(L, W, num);
@@ -540,6 +548,8 @@ struct Block3VelocitySink
         static constexpr int B_[6] = {0, 1, 2, 2, 2, 1};
         double P[10];
         block3_polynomial(L, W, P);
+        if (no_crossing01(P, 9)) // no crossing, nothing to add
+            return;
         const int n = roots_of<9>(P, cache);
         double PW[7];
         for (int i = 0; i < 7; ++i)
