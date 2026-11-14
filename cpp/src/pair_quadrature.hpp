@@ -26,8 +26,6 @@
 // breakpoint-split transverse grid; they only lose the no-fold guarantee.
 #pragma once
 
-#include "box_rule.hpp"
-
 #include <array>
 #include <complex>
 #include <vector>
@@ -100,44 +98,6 @@ struct PairScanStats
     long long n_leaf_energies = 0;
     long long n_leaf_energies_without_breakpoints = 0;
 };
-
-// The Green's path's energies at which the whole cube is within a tensor
-// Gauss rule's rigorous bound (box_rule.hpp; Bauer-Fike from the centre
-// matrix S/2 + v.sigma/2 of the components' Bernstein ranges): N (0, or 2
-// above both sheets) into vol and Re G = int Tr (W - H)^-1 into regf, g =
-// 0, in cube-local volume, with rules up to max_rule (an index of
-// line::GAUSS_RULE_SIZES; larger ones cost more than the leaves'' far
-// lines, box::max_rule_for_lines). The other energies' indices go to
-// `near`, for the leaves (pair_cube_scan).
-void pair_far_energies(const PairPatch& patch,
-                       const std::vector<double>& W_query,
-                       std::vector<double>& vol,
-                       std::vector<double>& regf,
-                       std::vector<std::size_t>& near,
-                       int max_rule = box::MAX_RULE);
-
-// The far part of pair_cube_phase_corners: the energies at which the whole
-// cube is within the rule's bound and the rule's estimated cost
-// (box::contraction_cost) is below max_cost get their pv moments (delta
-// is 0); the others' indices go to `near`.
-void pair_far_phase_corners(
-    const PairPatch& patch, const std::vector<double>& W_query,
-    const std::vector<std::array<double, 3>>& theta, double max_cost,
-    std::vector<std::complex<double>>& pv,
-    std::vector<std::size_t>& near);
-
-// pair_cube_scan_phase_corners of the cube's leaves to max_depth (built
-// only if needed), except, with want_re_g, at the energies far from the
-// cube's sheets by a tensor Gauss rule's rigorous bound (as
-// pair_far_energies, with the corner and phase factors): there delta is 0
-// and the pv moments of n_k / P come from one contraction over the rule's
-// nodes. Layout as pair_cube_scan_phase_corners'.
-void pair_cube_phase_corners(
-    const PairPatch& patch, int max_depth,
-    const std::vector<double>& W_query,
-    const std::vector<std::array<double, 3>>& theta,
-    std::vector<std::complex<double>>& pv,
-    std::vector<std::complex<double>>& delta, bool want_re_g);
 
 // S_coeffs: flat (n_cubes*64); V_coeffs: flat (n_cubes*3*64), both C-contiguous
 // (numpy shapes (Na,Nb,Nc,4,4,4) and (Na,Nb,Nc,3,4,4,4)). N_out, ReG_out, dos_out:

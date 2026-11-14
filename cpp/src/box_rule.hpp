@@ -1,9 +1,9 @@
 // Tensor Gauss-Legendre rules over a box for integrands with poles off the
-// box (energies far from a patch's range), shared by the band, pair and
-// acoustic-block scans: the tricubic patches' values on the rule's grid
-// and the smallest rule within a tolerance, from a rigorous error bound.
+// box (energies far from a patch's range), for the per-band scans
+// (quadrature.cpp): the tricubic patches' values on the rule's grid and
+// the corner weights' contraction over them.
 //
-// The bound: on the polyellipse E_r^3 (the box mapped to [0, 1]^3, foci 0
+// The rule is chosen there (box_far_rule) from a rigorous bound: on the polyellipse E_r^3 (the box mapped to [0, 1]^3, foci 0
 // and 1 along each axis) |t| + |1 - t| <= a = (r + 1/r) / 2, so a tricubic
 // deviates from the centre of its Bernstein range by at most its half-range
 // times a^9. If the integrand stays below M(r) there, the tensor rule's
@@ -69,14 +69,6 @@ inline double contraction_cost(int rule, const PhaseTables& t)
                  m2 = 2.0 * double(t.values[2].size());
     return n * n * n * m2 + n * n * m1 * m2 +
            8.0 * n * double(t.theta.size());
-}
-
-// The leaves' estimated cost per energy on the same scale (36 lines per
-// leaf, each spread over 8 corners and every R), against which a far rule
-// of the whole cube is taken only when cheaper.
-inline double leaves_cost(std::size_t n_leaves, const PhaseTables& t)
-{
-    return 36.0 * double(n_leaves) * 8.0 * double(t.theta.size());
 }
 
 // The corner weights of an integrand f given at a box's tensor nodes of
@@ -169,9 +161,6 @@ private:
     std::vector<C> along2_, along1_;
 };
 
-// the largest rule of the boxes: 32 nodes per axis
-constexpr int MAX_RULE = 6;
-
 // The tricubic c (64 power-basis coefficients, c[i*16 + j*4 + k]) on the
 // box's tensor grid of the rule, [(i n + j) n + k].
 inline void values(const double c[64], const std::array<double, 3>& lo,
@@ -201,67 +190,6 @@ inline void values(const double c[64], const std::array<double, 3>& lo,
             }
         }
     }
-}
-
-// The rule's tensor weights, [(i n + j) n + k].
-inline void weights(int rule, std::vector<double>& out)
-{
-    const line::GaussRule01& g = line::gauss_rule01(rule);
-    const std::size_t n = g.x.size();
-    out.resize(n * n * n);
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j)
-            for (std::size_t k = 0; k < n; ++k)
-                out[(i * n + j) * n + k] = g.w[i] * g.w[j] * g.w[k];
-}
-
-// The largest rule worth taking for a cube instead of its leaves at one
-// energy on the scalar paths: one with no more nodes than the leaves'
-// lines would evaluate (36 lines per leaf, about 8 nodes each, on the far
-// lines' rule), n^3 <= 288 n_leaves.
-inline int max_rule_for_lines(std::size_t n_leaves)
-{
-    int k = 0;
-    while (k < MAX_RULE &&
-           std::pow(double(line::GAUSS_RULE_SIZES[k + 1]), 3) <=
-               288.0 * double(n_leaves))
-        ++k;
-    return k;
-}
-
-// The smallest rule (an index of line::GAUSS_RULE_SIZES, up to MAX_RULE)
-// for an integrand with |f| <= scale / (G - reach a^9) on E_r^3 (the poles
-// at least G from the centre matrix's spectrum, which they leave by at
-// most reach a^9), whose error must stay below tol (times the volume);
-// -1 if none is within it. For the corner weights of the whole cube
-// (corners, max_theta), the integrand also carries a trilinear factor of
-// each axis, at most 1 + (a - 1) / 2 + (r - 1/r) / 4 on E_r, and the
-// phase, at most e^{sum_a |theta_a| (r - 1/r) / 4} (as quadrature.cpp's
-// box_far_rule).
-inline int rule_for(double G, double reach, double scale, double tol,
-                    bool corners = false,
-                    const std::array<double, 3>& max_theta = {})
-{
-    double n_needed = 1e300;
-    for (double r : {1.25, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0,
-                     12.0, 16.0, 32.0}) {
-        const double a = 0.5 * (r + 1.0 / r), im = 0.25 * (r - 1.0 / r);
-        const double far = reach * std::pow(a, 9);
-        if (!(far < 0.95 * G))
-            break; // and for every larger r
-        double M = scale / (G - far);
-        for (int ax = 0; ax < 3; ++ax)
-            M *= (corners ? 1.0 + 0.5 * (a - 1.0) + im : 1.0) *
-                 std::exp(max_theta[ax] * im);
-        const double bound = 3.0 * (32.0 / 15.0) * M / (r * r - 1.0);
-        n_needed =
-            std::min(n_needed, std::log(std::max(bound / tol, 1.0)) /
-                                   (2.0 * std::log(r)));
-    }
-    for (int k = 0; k <= MAX_RULE; ++k)
-        if (line::GAUSS_RULE_SIZES[k] >= n_needed)
-            return k;
-    return -1;
 }
 
 } // namespace tres_serols::box
