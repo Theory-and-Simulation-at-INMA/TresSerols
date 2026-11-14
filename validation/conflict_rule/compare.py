@@ -54,7 +54,7 @@ def main(name, n_W=400):
         dt = time.perf_counter() - t0
         g, re = -r.im_g.total / np.pi, r.re_g.total
         results[flag] = (g, re)
-        label = "resolve_conflicts" if flag else "today"
+        label = "resolve_conflicts" if flag else "per band"
         print(
             f"  {label:>17}: g {100 * rel(g, g_ref, W):.3f} %, Re G "
             f"{100 * rel(re, re_ref, W):.3f} % off the reference; "

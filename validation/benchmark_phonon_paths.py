@@ -1,10 +1,10 @@
-"""Runtimes and results of the phonon paths with the acoustic treatment at
-Gamma (radius 2), to measure speed-ups of the Gamma block against a saved
-baseline: the Green's-function path (g and Re G at 400 W) and the DOS path
-(N and g at the 400 matching omega), per crystal and grid; and the
-projected and velocity paths (pdos: the projected DOS at 100 omega;
-matrix: the 2x2x2 supercell Green's matrix at 50 W; velocity: the
-velocity-weighted DOS at 100 omega).
+"""Runtimes and results of the phonon paths (with the acoustic treatment
+at Gamma, radius 2), saved, or compared against a saved run: how much a
+change in the library costs or saves, and how far it moves the results.
+Paths: the Green's function (g and Re G at 400 W) and the DOS (N and g at
+the 400 matching omega), the projected DOS at 100 omega (pdos), the 2x2x2
+supercell Green's matrix at 50 W (matrix) and the velocity-weighted DOS
+at 100 omega (velocity).
 
 usage: benchmark.py save|compare FILE name:N[:path] ...
 (name: silicon, bas, tinisn; path: green, dos, both (the default), pdos,
@@ -18,8 +18,8 @@ import time
 
 import numpy as np
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-sys.path.insert(0, os.path.join(ROOT, "validation", "conflict_rule"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "conflict_rule"))
 from harness import LOADERS  # noqa: E402
 
 from tres_serols import (  # noqa: E402

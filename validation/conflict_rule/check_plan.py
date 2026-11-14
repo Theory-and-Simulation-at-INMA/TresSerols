@@ -13,8 +13,8 @@ from harness import (
     best_pairs,
     corner_gaps,
     measure,
+    pair_needs,
     resolve,
-    today_needs,
 )
 
 from tres_serols import BlockOptions, phonon_greens, phonopy_grid
@@ -50,7 +50,7 @@ def main(name):
 
     grid = phonopy_grid(LOADERS[name](), 12)
     gaps = corner_gaps(W, shape)
-    need = today_needs(m["report"], shape)
+    need = pair_needs(m["report"], shape)
 
     def by_gap(b, both):
         f = np.zeros(nc, bool)
@@ -58,7 +58,7 @@ def main(name):
 
     predicted, _, _ = resolve(need, by_gap)
     print(f"\n=== {name}")
-    for label, flag in (("today", False), ("resolve_conflicts", True)):
+    for label, flag in (("per band", False), ("resolve_conflicts", True)):
         plan = driver_plan(grid, flag)
         sel = as_array(plan.pair_cubes, n, nc)
         g = (gain * sel).sum()

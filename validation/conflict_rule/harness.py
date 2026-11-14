@@ -1,7 +1,8 @@
-"""The measuring harness for the conflict rule (branch conflict-gap-rule):
-per-cube interpolation errors of the per-band patches and of the pair
-model against the exact bands, the gain of each pair in each cube, today's
-plan rebuilt from its per-pair needs, and the best choice of pairs.
+"""Measurements behind BlockOptions(resolve_conflicts): per-cube
+interpolation errors of the per-band patches and of the pair model
+against the exact bands, the gain of each pair in each cube, the plan
+without the rule (cubes needing two pairs that share a band integrated
+per band) rebuilt from the pairs' needs, and the best choice of pairs.
 
 Crystals: silicon (data/silicon), BAs (data/bas, untracked), TiNiSn
 (data/tinisn, untracked); 12^3 grids."""
@@ -140,8 +141,8 @@ def best_pairs(gain):
 
 def measure(name):
     """The grid data, the per-band errors (n, n_cubes), the gain of each
-    pair in each cube (n - 1, n_cubes; 0 where not isolated), today's
-    diagnosis and plan."""
+    pair in each cube (n - 1, n_cubes; 0 where not isolated), the
+    diagnosis and the plan without the rule."""
     W, gW, U, V, exact, radius = cases(name)
     n = W.shape[0]
     shape = W.shape[1:]
@@ -227,9 +228,9 @@ def resolve(need, decide):
     return selected, triple, conflict & ~triple
 
 
-def today_needs(report, shape):
-    """(n_pairs, n_cubes): today's need of each pair in each cube (a
-    corner in the pair's extended contact)."""
+def pair_needs(report, shape):
+    """(n_pairs, n_cubes): whether each pair needs each cube (a corner in
+    the pair's extended contact)."""
     corner = corners(shape)
     return np.stack(
         [
