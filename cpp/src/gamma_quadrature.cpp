@@ -696,20 +696,8 @@ void accumulate_ray(const std::array<Poly, BLOCK3_COMPONENTS>& comps,
     characteristic(inv, W, P, PW, Q2);
     Poly N; // rho^2 P_W
     add_product(PW, Poly{0.0, 0.0, 1.0}, 1.0, N);
-    // Every panel restricts the same P(rho): a panel without a warm start
-    // (the pyramid's first ray) starts from the roots of the panel solved
-    // last on this ray, mapped to its own t, instead of a cold start.
-    std::size_t last = edges.size();
     auto by_roots = [&](std::size_t k) {
         const double a = edges[k], h = edges[k + 1] - a;
-        if (caches[k].n == 0 && last < edges.size() && last != k) {
-            const RootCache& from = caches[last];
-            const double a0 = edges[last], h0 = edges[last + 1] - a0;
-            for (int i = 0; i < from.n; ++i)
-                caches[k].z[i] = (a0 + h0 * from.z[i] - a) / h;
-            caches[k].n = from.n;
-        }
-        last = k;
         panel_contribution(affine_substitute(P, a, h),
                            affine_substitute(N, a, h), P, PW, Q2, a, h,
                            node_w, caches[k], st, vol, regf, dos,
