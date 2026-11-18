@@ -24,6 +24,9 @@
 #include <complex>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -137,24 +140,29 @@ public:
                                  : std::array<Index, 2>{2, 0};
     }
 
-    // (the node's plane must be allocated)
+    // (the node's plane must be allocated). Node-major, then slot, then
+    // lattice vector: a cube's weights over the R are contiguous.
     Cx* at(int part, Index r, Index node, Index slot)
     {
         return planes_[node / plane_][part].data() +
-               ((r * plane_ + node % plane_) * slots() + slot) * n_e_;
+               (((node % plane_) * slots() + slot) * n_R_ + r) * n_e_;
     }
     const Cx* at(int part, Index r, Index node, Index slot) const
     {
         return planes_[node / plane_][part].data() +
-               ((r * plane_ + node % plane_) * slots() + slot) * n_e_;
+               (((node % plane_) * slots() + slot) * n_R_ + r) * n_e_;
     }
 
     // Adds the M x M block X (per R and energy, X[(r n_e + w) M^2 + M i +
     // j]) at bands b0 .. b0 + M - 1 of a node.
+    // (the lattice vectors r0 <= r < r1 only)
     template<int M>
-    void add_block(int part, Index node, Index b0, const Cx* X)
+    void add_block(int part, Index node, Index b0, const Cx* X,
+                   Index r0 = 0, Index r1 = -1)
     {
-        for (Index r = 0; r < n_R_; ++r)
+        if (r1 < 0)
+            r1 = n_R_;
+        for (Index r = r0; r < r1; ++r)
             for (int i = 0; i < M; ++i)
                 for (int j = 0; j < M; ++j) {
                     Cx* dst = at(part, r, node, slot(b0 + i, b0 + j));
@@ -181,10 +189,9 @@ std::vector<std::array<double, 3>> phases_of(
 }
 
 // Q C Q^H per R and energy for the corner moments C of a block, into X.
-template<int M>
+template<int M, class Moments>
 void rotate(const blocks::Small<M>& Q, Index n_R, Index n_e,
-            const std::function<blocks::Small<M>(Index, Index)>& C,
-            std::vector<Cx>& X)
+            const Moments& C, std::vector<Cx>& X)
 {
     X.resize(n_R * n_e * M * M);
     for (Index r = 0; r < n_R; ++r)
@@ -196,24 +203,17 @@ void rotate(const blocks::Small<M>& Q, Index n_R, Index n_e,
         }
 }
 
-// The cubes of `wanted` (flat indices) by colour class.
-std::vector<std::vector<Index>> coloured(
-    const GridShape& shape, const std::vector<Index>& wanted)
+
+// The blocks' leaf decompositions, per cube: they do not depend on the
+// energies, so each is built once per run, on the first chunk that needs
+// it (each cube is scanned by one thread at a time).
+struct LeafCache
 {
-    std::vector<std::uint8_t> in(shape.n_cubes(), 0);
-    for (Index p : wanted)
-        in[p] = 1;
-    std::vector<std::vector<Index>> out;
-    for (const auto& cls : colour_classes(shape)) {
-        std::vector<Index> c;
-        for (Index p : cls)
-            if (in[p])
-                c.push_back(p);
-        if (!c.empty())
-            out.push_back(std::move(c));
-    }
-    return out;
-}
+    std::map<BandPair,
+             std::vector<std::optional<std::vector<PairLeaf>>>>
+        pair;
+    std::vector<std::optional<std::vector<Block3Leaf>>> acoustic;
+};
 
 struct Context
 {
@@ -224,6 +224,7 @@ struct Context
     std::vector<std::array<double, 3>> theta;
     bool want_re_g;
     detail::ProgressTracker& progress;
+    std::shared_ptr<LeafCache> leaves = std::make_shared<LeafCache>();
 };
 
 // --- the channels' weights ----------------------------------------------
@@ -252,20 +253,20 @@ void add_single_bands(const Context& ctx, const BandPatches& patches,
         [&](Index band, Index cube, const std::vector<Cx>& pv,
             const std::vector<Cx>& delta) {
             const auto [i, j, k] = shape.unflat(cube);
-            for (Index r = 0; r < n_R; ++r)
-                for (int c = 0; c < 8; ++c) {
-                    const Index node = shape.flat(
-                        i + (c >> 2), j + ((c >> 1) & 1), k + (c & 1));
-                    for (int part = 0; part < 2; ++part) {
-                        if (!nw.has(part))
-                            continue;
-                        const Cx* src = (part ? pv : delta).data() +
-                                        (r * 8 + c) * n_e;
-                        Cx* dst = nw.at(part, r, node, band);
+            for (int c = 0; c < 8; ++c) {
+                const Index node = shape.flat(
+                    i + (c >> 2), j + ((c >> 1) & 1), k + (c & 1));
+                for (int part = 0; part < 2; ++part) {
+                    if (!nw.has(part))
+                        continue;
+                    const Cx* src = (part ? pv : delta).data();
+                    Cx* dst = nw.at(part, 0, node, band);
+                    for (Index r = 0; r < n_R; ++r)
                         for (Index w = 0; w < n_e; ++w)
-                            dst[w] += scale * src[w];
-                    }
+                            dst[r * n_e + w] +=
+                                scale * src[(r * 8 + c) * n_e + w];
                 }
+            }
         });
 }
 
@@ -282,17 +283,36 @@ void add_block_cubes(const Context& ctx, Index b0,
     const Index n_R = ctx.Rs.size(), n_e = nw.n_e();
     const double scale =
         shape.cube_volume() * ctx.options.volume_prefactor;
-    for (const std::vector<Index>& cls : coloured(shape, cubes)) {
+    const int nthreads = thread_count(ctx.options.num_threads);
+    // The cubes in batches: each cube's scan and rotation in parallel,
+    // then the rotated blocks added to the nodes in the cubes' order (so
+    // that the sums do not depend on the threads).
+    struct Rotated
+    {
+        bool done = false;
+        std::array<Index, 8> node;
+        std::array<std::array<std::vector<Cx>, 2>, 8> X;
+    };
+    // as many cubes per batch as about 256 MB of rotated blocks hold, at
+    // least four per thread
+    const double per_cube = 8.0 * 2 * n_R * n_e * M * M * sizeof(Cx);
+    const Index batch = std::max<Index>(4 * Index(nthreads),
+                                        Index((256 << 20) / per_cube));
+    std::vector<Rotated> out(
+        std::min<Index>(batch, Index(cubes.size())));
+    for (Index first = 0; first < Index(cubes.size()); first += batch) {
+        const Index nb = std::min(batch, Index(cubes.size()) - first);
 #ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic)                             \
-    num_threads(thread_count(ctx.options.num_threads))
+#pragma omp parallel for schedule(dynamic) num_threads(nthreads)
 #endif
-        for (Index idx = 0; idx < Index(cls.size()); ++idx) {
+        for (Index idx = 0; idx < nb; ++idx) {
+            Rotated& o = out[idx];
+            o.done = false;
             if (ctx.progress.stopped())
                 continue;
-            const Index p = cls[idx];
+            const Index p = cubes[first + idx];
             const auto [i, j, k] = shape.unflat(p);
-            std::vector<Cx> pv, delta, X;
+            std::vector<Cx> pv, delta;
             scan(p, pv, delta);
             const blocks::Vectors<M> T = block.vectors(i, j, k);
             for (int c = 0; c < 8; ++c) {
@@ -303,7 +323,7 @@ void add_block_cubes(const Context& ctx, Index b0,
                                              block.values(ni, nj, nk),
                                              T)
                         .Q;
-                const Index node = shape.flat(ni, nj, nk);
+                o.node[c] = shape.flat(ni, nj, nk);
                 for (int part = 0; part < 2; ++part) {
                     if (!nw.has(part))
                         continue;
@@ -314,11 +334,32 @@ void add_block_cubes(const Context& ctx, Index b0,
                             return blocks::Small<M>(
                                 scale * moments(src, r, c, w, n_e));
                         },
-                        X);
-                    nw.add_block<M>(part, node, b0, X.data());
+                        o.X[c][part]);
                 }
             }
+            o.done = true;
             ctx.progress.advance();
+        }
+        // in parallel over the lattice vectors, each in the cubes' order
+        const Index n_chunks =
+            std::min<Index>(4 * Index(nthreads), n_R);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(nthreads)
+#endif
+        for (Index rc = 0; rc < n_chunks; ++rc) {
+            const Index r0 = rc * n_R / n_chunks,
+                        r1 = (rc + 1) * n_R / n_chunks;
+            for (Index idx = 0; idx < nb; ++idx) {
+                const Rotated& o = out[idx];
+                if (!o.done)
+                    continue;
+                for (int c = 0; c < 8; ++c)
+                    for (int part = 0; part < 2; ++part)
+                        if (nw.has(part))
+                            nw.add_block<M>(part, o.node[c], b0,
+                                            o.X[c][part].data(), r0,
+                                            r1);
+            }
         }
         ctx.progress.check();
     }
@@ -335,13 +376,18 @@ void add_pairs(const Context& ctx, const Eigen::VectorXd& E,
         for (Index p : slab)
             if (mask[p])
                 cubes.push_back(p);
+        auto& cached = ctx.leaves->pair[pair];
+        if (cached.empty())
+            cached.resize(ctx.grid.bands.shape().n_cubes());
         auto scan = [&, &pp = pp](Index p, std::vector<Cx>& pv,
                                   std::vector<Cx>& delta) {
             const PairPatch patch{pp.S[p].data(),
                                   {pp.v[p][0].data(), pp.v[p][1].data(),
                                    pp.v[p][2].data()}};
-            const auto leaves = build_pair_leaf_decomposition(
-                patch, ctx.options.pair_max_depth);
+            if (!cached[p])
+                cached[p] = build_pair_leaf_decomposition(
+                    patch, ctx.options.pair_max_depth);
+            const std::vector<PairLeaf>& leaves = *cached[p];
             pv.assign(n_R * 8 * 4 * e.size(), 0.0);
             delta.assign(pv.size(), 0.0);
             pair_cube_scan_phase_corners(patch, leaves, e, ctx.theta,
@@ -381,13 +427,19 @@ void add_acoustic_patches(const Context& ctx, const Eigen::VectorXd& E,
             list_of[p] = c;
         }
     }
+    auto& cached = ctx.leaves->acoustic;
+    if (cached.empty())
+        cached.resize(s.acoustic_list.size());
     auto scan = [&](Index p, std::vector<Cx>& pv,
                     std::vector<Cx>& delta) {
         Block3Patch patch;
         for (int k = 0; k < BLOCK3_COMPONENTS; ++k)
             patch.H[k] = s.acoustic.coeffs[list_of[p]][k].data();
-        const auto leaves = build_block3_leaf_decomposition(
-            patch, ctx.options.acoustic_max_depth);
+        auto& slot = cached[list_of[p]];
+        if (!slot)
+            slot = build_block3_leaf_decomposition(
+                patch, ctx.options.acoustic_max_depth);
+        const std::vector<Block3Leaf>& leaves = *slot;
         pv.assign(n_R * 8 * 9 * e.size(), 0.0);
         delta.assign(pv.size(), 0.0);
         block3_cube_scan_phase_corners(patch, leaves, e, ctx.theta, pv,
@@ -498,20 +550,29 @@ Eigen::MatrixXcd stacked_eigenvectors(const PhononGrid& grid)
     return out;
 }
 
-// e^{2 pi i q_m.R} per node
-std::vector<Cx> node_phases(const PhononGrid& grid,
-                            const std::array<int, 3>& R)
+// e^{2 pi i q_m.R} per node of plane p (nodes (p, j, k), in order), as
+// the product of one factor per axis
+std::vector<Cx> plane_phases(const PhononGrid& grid,
+                             const std::array<int, 3>& R, Index p)
 {
     const GridShape& shape = grid.bands.shape();
-    std::vector<Cx> out(shape.n_nodes());
-    for (Index m = 0; m < shape.n_nodes(); ++m) {
-        const auto idx = shape.unflat(m);
-        double q_R = 0.0;
-        for (int a = 0; a < 3; ++a)
-            q_R +=
-                (double(idx[a]) / double(shape[a]) + grid.offset[a]) *
-                R[a];
-        out[m] = std::polar(1.0, 2.0 * M_PI * q_R);
+    auto factor = [&](int a, Index i) {
+        return std::polar(
+            1.0, 2.0 * M_PI *
+                     (double(i) / double(shape[a]) + grid.offset[a]) *
+                     R[a]);
+    };
+    std::vector<Cx> fb(shape[1]), fc(shape[2]);
+    for (Index j = 0; j < shape[1]; ++j)
+        fb[j] = factor(1, j);
+    for (Index k = 0; k < shape[2]; ++k)
+        fc[k] = factor(2, k);
+    const Cx fa = factor(0, p);
+    std::vector<Cx> out(shape[1] * shape[2]);
+    for (Index j = 0; j < shape[1]; ++j) {
+        const Cx ab = fa * fb[j];
+        for (Index k = 0; k < shape[2]; ++k)
+            out[j * shape[2] + k] = ab * fc[k];
     }
     return out;
 }
@@ -563,34 +624,60 @@ void contract_full(const PhononGrid& grid, const Eigen::MatrixXcd& U,
 {
     const Index n = grid.bands.n_bands(), n_p = nw.plane_size(),
                 m0 = p * n_p, n_e = nw.n_e();
-    // energies per GEMM: Y (n bw x n n_p) of about 64 MB
+    // energies per GEMM: the threads' Y (n bw x n n_p, 8 per thread) of
+    // about 64 MB together
     const Index bw = std::clamp<Index>(
-        Index((64 << 20) / (16 * n * n * n_p)), 1, n_e);
+        Index((64 << 20) /
+              (16 * 8 * n * n * n_p * std::max(num_threads, 1))),
+        1, n_e);
     const auto Up = U.middleCols(m0 * n, n_p * n);
-    for (std::size_t r = 0; r < Rs.size(); ++r) {
-        const std::vector<Cx> ph = node_phases(grid, Rs[r]);
+    // blocks of consecutive R per task (the weights of a node and slot are
+    // contiguous over R): their phases, products and matrix products
+    constexpr Index R_BLOCK = 8;
+    const Index n_R = Index(Rs.size());
+    const Index n_blocks = (n_R + R_BLOCK - 1) / R_BLOCK;
+    // few blocks (a single R, as for the delta weights): the nodes in
+    // parallel instead
+    const bool by_nodes = n_blocks < Index(num_threads);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)                             \
+    num_threads(num_threads) if (!by_nodes)
+#endif
+    for (Index rb = 0; rb < n_blocks; ++rb) {
+        const Index r0 = rb * R_BLOCK, r1 = std::min(n_R, r0 + R_BLOCK);
+        std::vector<std::vector<Cx>> ph(r1 - r0);
+        for (Index r = r0; r < r1; ++r)
+            ph[r - r0] = plane_phases(grid, Rs[r], p);
+        std::vector<Cx> y(n * n);
+        std::vector<Eigen::MatrixXcd> Y(r1 - r0);
         for (int part = 0; part < 2; ++part) {
             if (!nw.has(part))
                 continue;
             for (Index e0 = 0; e0 < n_e; e0 += bw) {
                 const Index nb = std::min(bw, n_e - e0);
-                Eigen::MatrixXcd Y(n * nb, n * n_p);
+                for (Eigen::MatrixXcd& Yr : Y)
+                    Yr.resize(n * nb, n * n_p);
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) num_threads(num_threads)
+#pragma omp parallel for schedule(static)                              \
+    num_threads(num_threads) if (by_nodes) firstprivate(y)
 #endif
-                for (Index l = 0; l < n_p; ++l) {
-                    std::vector<Cx> y(n * n);
-                    for (Index w = 0; w < nb; ++w) {
-                        times_weights(U, m0 + l, n, nw, part, r, e0 + w,
-                                      ph[m0 + l], y.data());
-                        for (Index b = 0; b < n; ++b)
-                            for (Index a = 0; a < n; ++a)
-                                Y(w * n + a, l * n + b) = y[b * n + a];
-                    }
+                for (Index l = 0; l < n_p; ++l)
+                    for (Index r = r0; r < r1; ++r)
+                        for (Index w = 0; w < nb; ++w) {
+                            times_weights(U, m0 + l, n, nw, part, r,
+                                          e0 + w, ph[r - r0][l],
+                                          y.data());
+                            for (Index b = 0; b < n; ++b)
+                                for (Index a = 0; a < n; ++a)
+                                    Y[r - r0](w * n + a, l * n + b) =
+                                        y[b * n + a];
+                        }
+                for (Index r = r0; r < r1; ++r) {
+                    const Eigen::MatrixXcd G = Y[r - r0] * Up.adjoint();
+                    for (Index w = 0; w < nb; ++w)
+                        out[part][r][w0 + e0 + w] +=
+                            G.middleRows(w * n, n);
                 }
-                const Eigen::MatrixXcd G = Y * Up.adjoint();
-                for (Index w = 0; w < nb; ++w)
-                    out[part][r][w0 + e0 + w] += G.middleRows(w * n, n);
             }
         }
     }
