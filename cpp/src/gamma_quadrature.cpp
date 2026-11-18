@@ -7,6 +7,7 @@
 #include "phase_line.hpp"
 #include "turning_curves.hpp"
 
+#include <Eigen/Dense>
 #include <Eigen/Eigenvalues>
 
 #include <algorithm>
@@ -2243,6 +2244,9 @@ struct MomentRay
     int A;
     std::vector<double> kappa; // theta_r . d
     double kappa_max = 0.0;
+    // the distinct theta_r[a] per axis a, and their index per R
+    std::array<std::vector<double>, 3> axis_theta;
+    std::array<std::vector<int>, 3> axis_of;
     std::array<Poly, BLOCK3_COMPONENTS> comps; // in rho (the panels
                                                // point to them)
     Invariants inv;                            // in rho
@@ -2263,6 +2267,13 @@ struct MomentRay
             kappa.push_back(th[0] * r.dir[0] + th[1] * r.dir[1] +
                             th[2] * r.dir[2]);
             kappa_max = std::max(kappa_max, std::abs(kappa.back()));
+            for (int ax = 0; ax < 3; ++ax) {
+                std::vector<double>& v = axis_theta[ax];
+                const auto it = std::find(v.begin(), v.end(), th[ax]);
+                axis_of[ax].push_back(int(it - v.begin()));
+                if (it == v.end())
+                    v.push_back(th[ax]);
+            }
         }
         const double base[3] = {0.0, 0.0, 0.0};
         comps = model_on_line(m, base, r.dir.data());
@@ -2357,30 +2368,48 @@ struct MomentRay
             pw[p] = pw[p - 1] * rho;
     }
 
+    // The panel by its Gauss rule: mp[r K + 9 p + k] += sum_i E_ri M_ik,
+    // E_ri = e^{i kappa_r rho_i} (the product of the axes' factors),
+    // M_ik = w_i h rho_i^{2+p} adj_k(rho_i) / P(rho_i): a matrix product.
     void far_panel(MomentPanel& pn, int rule, double W, C* mp) const
     {
         const line::GaussRule01& g = line::gauss_rule01(rule);
         const MomentPanel::Nodes& n = pn.rule_nodes(rule);
         const int K = 9 * (A + 1);
+        const Eigen::Index n_i = Eigen::Index(g.x.size()),
+                           n_r = Eigen::Index(kappa.size());
+        thread_local Eigen::MatrixXcd E, M;
+        thread_local std::array<std::vector<C>, 3> factor;
+        E.resize(n_r, n_i);
+        M.resize(n_i, K);
         double pw[16];
         C adj[9];
-        for (std::size_t i = 0; i < g.x.size(); ++i) {
+        for (Eigen::Index i = 0; i < n_i; ++i) {
             const double rho = pn.a + pn.h * g.x[i];
             const auto& c = n.c[i];
             const double P = ((W - c[0]) * W + c[1]) * W - c[2];
             adjugate_at(W, n.B[i].data(), n.A0[i].data(), adj);
             powers(rho, pw);
             const double f = g.w[i] * pn.h / P;
-            for (std::size_t r = 0; r < kappa.size(); ++r) {
-                const C e = f * std::polar(1.0, kappa[r] * rho);
-                C* out = mp + r * K;
-                for (int p = 0; p <= A; ++p) {
-                    const C ep = e * pw[p];
-                    for (int k = 0; k < 9; ++k)
-                        out[9 * p + k] += ep * adj[k];
-                }
+            for (int p = 0; p <= A; ++p)
+                for (int k = 0; k < 9; ++k)
+                    M(i, 9 * p + k) = f * pw[p] * adj[k];
+            for (int ax = 0; ax < 3; ++ax) {
+                const std::vector<double>& v = axis_theta[ax];
+                factor[ax].resize(v.size());
+                for (std::size_t j = 0; j < v.size(); ++j)
+                    factor[ax][j] =
+                        std::polar(1.0, v[j] * ray.dir[ax] * rho);
             }
+            for (Eigen::Index r = 0; r < n_r; ++r)
+                E(r, i) = factor[0][axis_of[0][r]] *
+                          factor[1][axis_of[1][r]] *
+                          factor[2][axis_of[2][r]];
         }
+        Eigen::Map<Eigen::Matrix<C, Eigen::Dynamic, Eigen::Dynamic,
+                                 Eigen::RowMajor>>
+            out(mp, n_r, K);
+        out.noalias() += E * M;
     }
 
     void panel(MomentPanel& pn, double W, RootCache& cache,
@@ -2648,29 +2677,44 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
         }
     };
 
-    // 1. per energy and pyramid, the pyramids with breakpoints (one task
-    //    each: a single energy inside the model's range keeps every thread
-    //    busy); the plain ones are left to 2.
+    // 1. per energy and pyramid, the pyramids with breakpoints: their
+    //    rays first, then the rays in chunks of RAY_CHUNK consecutive ones
+    //    (one task each, so that a single energy inside the model's range
+    //    keeps every thread busy); the plain ones are left to 2.
     std::vector<unsigned char> plain(nW * n_pyr);
+    std::vector<std::vector<Ray>> lists(nW * n_pyr);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(nthreads)
+#endif
+    for (int task = 0; task < n_W * n_pyr; ++task) {
+        const int w = task / n_pyr, p = task % n_pyr;
+        plain[task] =
+            pyramid_rays(model, cube_signs + 3 * (p / 3), p % 3,
+                         turning[p], folds[p].get(), W_query[w],
+                         t_stats[thread()], true, lists[task]);
+    }
+    // the panels' roots warm-started from the previous (neighbouring) ray
+    // of the pyramid within a chunk, as in scan_gamma_cubes
+    constexpr std::size_t RAY_CHUNK = 16;
+    std::vector<std::array<std::size_t, 3>> chunks; // task, first, end
+    for (std::size_t task = 0; task < lists.size(); ++task)
+        for (std::size_t i = 0; i < lists[task].size(); i += RAY_CHUNK)
+            chunks.push_back(
+                {task, i, std::min(i + RAY_CHUNK, lists[task].size())});
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
     reduction(+ : rays)
 #endif
-    for (int task = 0; task < n_W * n_pyr; ++task) {
-        const int w = task / n_pyr, p = task % n_pyr;
+    for (std::size_t ch = 0; ch < chunks.size(); ++ch) {
+        const auto [task, first, end] = chunks[ch];
+        const int w = int(task) / n_pyr;
         const int tid = thread();
         GammaScanStats& st = t_stats[tid];
+        outputs(tid);
         std::vector<C> md(n_R * K), mp(n_R * K);
-        std::vector<Ray> list;
-        plain[task] = pyramid_rays(model, cube_signs + 3 * (p / 3),
-                                   p % 3, turning[p], folds[p].get(),
-                                   W_query[w], st, true, list);
-        if (!list.empty())
-            outputs(tid);
-        // the panels' roots warm-started from the previous (neighbouring)
-        // ray of the pyramid, as in scan_gamma_cubes
         std::vector<RootCache> caches(edges.size());
-        for (const Ray& r : list) {
+        for (std::size_t i = first; i < end; ++i) {
+            const Ray& r = lists[task][i];
             MomentRay mr(model, r, edges, degree, theta, false);
             std::fill(md.begin(), md.end(), C(0.0));
             std::fill(mp.begin(), mp.end(), C(0.0));
