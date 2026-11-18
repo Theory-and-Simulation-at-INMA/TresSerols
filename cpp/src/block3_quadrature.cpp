@@ -446,8 +446,8 @@ struct Block3CornerSink
 {
     corner::Phases ph;
     std::size_t n_e;
-    std::vector<corner::Cx>& pv;
-    std::vector<corner::Cx>& delta;
+    corner::Spread<9>& pv;
+    corner::Spread<9>& delta;
     bool want_re_g;
     corner::Moments<9> md, mp;
 
@@ -476,7 +476,7 @@ struct Block3CornerSink
             adjugate(W, h, at.c1[i], at.c2[i], num[i].data());
         }
         corner::far_moments<9>(g.x, g.w, inv_P, num, span, ph, mp);
-        ph.spread<9>(pv, n_e, w, node_w, u, wv, mp);
+        pv.add(w, node_w, u, wv, mp);
         return true;
     }
 
@@ -499,9 +499,9 @@ struct Block3CornerSink
         PW[0] += 3.0 * W * W;
         corner::line_moments<9, 6, 6, 9>(P, n, cache.z, PW, num, span,
                                          ph, want_re_g, md, mp);
-        ph.spread<9>(delta, n_e, w, node_w, u, wv, md);
+        delta.add(w, node_w, u, wv, md);
         if (want_re_g)
-            ph.spread<9>(pv, n_e, w, node_w, u, wv, mp);
+            pv.add(w, node_w, u, wv, mp);
     }
 };
 
@@ -918,21 +918,27 @@ void block3_cube_scan_phase_corners(
     std::vector<std::complex<double>>& delta, bool want_re_g,
     bool far_rule)
 {
+    const auto backs = corner::corner_backs(theta);
+    corner::Spread<9> sp(pv, W_query.size()), sd(delta, W_query.size());
     for (const Block3Leaf& leaf : leaves) {
         int outer, inner;
         other_axes(leaf.axis, outer, inner);
         Block3CornerSink sink{
             corner::Phases(leaf.axis, outer, inner, leaf.lo[leaf.axis],
                            leaf.hi[leaf.axis] - leaf.lo[leaf.axis],
-                           theta),
+                           theta, backs),
             W_query.size(),
-            pv,
-            delta,
+            sp,
+            sd,
             want_re_g,
             {},
             {}};
+        sp.begin(sink.ph);
+        sd.begin(sink.ph);
         leaf_contribution(patch, leaf, W_query, sink, want_re_g,
                           far_rule);
+        sp.finish();
+        sd.finish();
     }
 }
 

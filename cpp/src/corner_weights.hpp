@@ -35,39 +35,41 @@ struct Phases
     int axis, outer, inner;
     double a_lo, a_span;
     const std::vector<std::array<double, 3>>& theta;
-    std::vector<double> kappas;          // distinct theta[axis]
-    std::vector<int> kappa_of;           // per R
-    std::vector<PhaseLine> lines;        // per kappa, in t on [0, 1]
-    std::vector<std::array<Cx, 8>> back; // e^{-i theta.b_c} per R
+    std::vector<double> kappas;   // distinct theta[axis]
+    std::vector<int> kappa_of;    // per R
+    std::vector<PhaseLine> lines; // per kappa, in t on [0, 1]
+    // the distinct theta[outer] and theta[inner], and their index per R
+    std::vector<double> outer_values, inner_values;
+    std::vector<int> outer_of, inner_of;
+    const std::vector<std::array<Cx, 8>>& back; // corner_backs(theta)
 
     Phases(int axis_, int outer_, int inner_, double a_lo_,
            double a_span_,
-           const std::vector<std::array<double, 3>>& theta_)
+           const std::vector<std::array<double, 3>>& theta_,
+           const std::vector<std::array<Cx, 8>>& back_)
         : axis(axis_),
           outer(outer_),
           inner(inner_),
           a_lo(a_lo_),
           a_span(a_span_),
-          theta(theta_)
+          theta(theta_),
+          back(back_)
     {
+        auto index = [](std::vector<double>& values, double v) {
+            for (std::size_t i = 0; i < values.size(); ++i)
+                if (values[i] == v)
+                    return int(i);
+            values.push_back(v);
+            return int(values.size()) - 1;
+        };
         for (const auto& th : theta) {
-            int k = -1;
-            for (std::size_t i = 0; i < kappas.size(); ++i)
-                if (kappas[i] == th[axis])
-                    k = int(i);
-            if (k < 0) {
-                k = int(kappas.size());
-                kappas.push_back(th[axis]);
-                // e^{i kappa x} = e^{i kappa a_lo} e^{i kappa a_span t}
+            const std::size_t before = kappas.size();
+            kappa_of.push_back(index(kappas, th[axis]));
+            // e^{i kappa x} = e^{i kappa a_lo} e^{i kappa a_span t}
+            if (kappas.size() > before)
                 lines.emplace_back(0.0, 1.0, th[axis] * a_span);
-            }
-            kappa_of.push_back(k);
-            std::array<Cx, 8> b8;
-            for (int c = 0; c < 8; ++c)
-                b8[c] = std::polar(1.0, -(th[0] * (c >> 2) +
-                                          th[1] * ((c >> 1) & 1) +
-                                          th[2] * (c & 1)));
-            back.push_back(b8);
+            outer_of.push_back(index(outer_values, th[outer]));
+            inner_of.push_back(index(inner_values, th[inner]));
         }
     }
 
@@ -76,31 +78,175 @@ struct Phases
     {
         return std::polar(1.0, kappas[kk] * a_lo);
     }
+};
 
-    // m[kappa][k][p] of a line at transverse (u, w) -> out[((r * 8 + c)
-    // * K + k) n_e + idx]
-    template<int K>
-    void spread(std::vector<Cx>& out, std::size_t n_e, std::size_t idx,
-                double node_w, double u, double wv,
-                const Moments<K>& m) const
+// e^{-i theta.b_c} per R and corner c (b_c the corner's offset in the cube)
+inline std::vector<std::array<Cx, 8>> corner_backs(
+    const std::vector<std::array<double, 3>>& theta)
+{
+    std::vector<std::array<Cx, 8>> out;
+    out.reserve(theta.size());
+    for (const auto& th : theta) {
+        std::array<Cx, 8> b8;
+        for (int c = 0; c < 8; ++c)
+            b8[c] = std::polar(1.0, -(th[0] * (c >> 2) +
+                                      th[1] * ((c >> 1) & 1) +
+                                      th[2] * (c & 1)));
+        out.push_back(b8);
+    }
+    return out;
+}
+
+// The lines' moments m[kappa][k][p] spread over the R and the corners,
+//   out[((r 8 + c) K + k) n_e + w] += sum over lines of node_w
+//       phi_c(u, wv) e^{i (theta_r[outer] u + theta_r[inner] wv)}
+//       e^{-i theta_r.b_c} (m[kappa_r][k][1] or m[...][0] - m[...][1]),
+// phi_c the corner's transverse factor (u or 1 - u, wv or 1 - wv; u along
+// Phases::outer, wv along Phases::inner). The phase factors per axis, so
+// the sum is taken in three stages: per line, over the distinct theta of
+// the axis the lines vary along; per group of lines sharing their
+// coordinate on the other axis, over the R; per energy, into `out`. The
+// lines come grouped by u, or by wv after group_by(inner); a new group or
+// energy flushes the stages before, finish() the rest.
+template<int K> class Spread
+{
+public:
+    Spread(std::vector<Cx>& out, std::size_t n_e)
+        : out_(&out), n_e_(n_e)
     {
-        for (std::size_t r = 0; r < theta.size(); ++r) {
-            const auto& mk = m[kappa_of[r]];
-            const Cx tau = std::polar(1.0, theta[r][outer] * u +
-                                               theta[r][inner] * wv);
+    }
+
+    // a new leaf (after finish() on the previous one), lines grouped by u
+    void begin(const Phases& ph)
+    {
+        ph_ = &ph;
+        nk_ = ph.kappas.size();
+        A_.assign(ph.theta.size() * 8 * K, Cx(0.0));
+        have_B_ = have_A_ = false;
+        roles(false);
+    }
+
+    // the lines grouped by their coordinate along `axis` (Phases::outer
+    // or Phases::inner), before the leaf's first line
+    void group_by(int axis)
+    {
+        roles(axis == ph_->inner);
+    }
+
+    void add(std::size_t w, double node_w, double u, double wv,
+             const Moments<K>& m)
+    {
+        const double xg = by_inner_ ? wv : u, xs = by_inner_ ? u : wv;
+        if (have_B_ && (w != w_ || xg != xg_))
+            flush_group();
+        if (have_A_ && w != w_)
+            flush_energy();
+        w_ = w;
+        xg_ = xg;
+        const std::vector<double>& sv = *s_values_;
+        for (std::size_t i = 0; i < ns_; ++i)
+            es_[i] = std::polar(1.0, sv[i] * xs);
+        for (std::size_t i = 0; i < ns_; ++i)
+            for (int bs = 0; bs < 2; ++bs) {
+                const Cx g = node_w * (bs ? xs : 1.0 - xs) * es_[i];
+                Cx* b = &B_[(i * 2 + bs) * nk_ * 2 * K];
+                for (std::size_t kk = 0; kk < nk_; ++kk)
+                    for (int k = 0; k < K; ++k) {
+                        const Cx m1 = m[kk][k][1];
+                        b[(kk * 2 + 0) * K + k] +=
+                            g * (m[kk][k][0] - m1);
+                        b[(kk * 2 + 1) * K + k] += g * m1;
+                    }
+            }
+        have_B_ = true;
+    }
+
+    void finish()
+    {
+        if (have_B_)
+            flush_group();
+        if (have_A_)
+            flush_energy();
+    }
+
+private:
+    // g: the grouping axis, s: the one the lines vary along
+    void roles(bool by_inner)
+    {
+        const Phases& ph = *ph_;
+        by_inner_ = by_inner;
+        g_axis_ = by_inner ? ph.inner : ph.outer;
+        s_axis_ = by_inner ? ph.outer : ph.inner;
+        g_values_ = by_inner ? &ph.inner_values : &ph.outer_values;
+        s_values_ = by_inner ? &ph.outer_values : &ph.inner_values;
+        g_of_ = by_inner ? &ph.inner_of : &ph.outer_of;
+        s_of_ = by_inner ? &ph.outer_of : &ph.inner_of;
+        ns_ = s_values_->size();
+        B_.assign(ns_ * 2 * nk_ * 2 * K, Cx(0.0));
+        eg_.resize(g_values_->size());
+        es_.resize(ns_);
+    }
+
+    void flush_group()
+    {
+        const Phases& ph = *ph_;
+        for (std::size_t i = 0; i < eg_.size(); ++i)
+            eg_[i] = std::polar(1.0, (*g_values_)[i] * xg_);
+        int bg[8], bs[8], ba[8];
+        for (int c = 0; c < 8; ++c) {
+            const int b[3] = {c >> 2, (c >> 1) & 1, c & 1};
+            bg[c] = b[g_axis_];
+            bs[c] = b[s_axis_];
+            ba[c] = b[ph.axis];
+        }
+        for (std::size_t r = 0; r < ph.theta.size(); ++r) {
+            const Cx e = eg_[(*g_of_)[r]];
+            const Cx h[2] = {(1.0 - xg_) * e, xg_ * e};
+            const std::size_t i = (*s_of_)[r], kk = ph.kappa_of[r];
+            Cx* a = &A_[r * 8 * K];
             for (int c = 0; c < 8; ++c) {
-                const int b[3] = {c >> 2, (c >> 1) & 1, c & 1};
-                const double t_o = b[outer] ? u : 1.0 - u;
-                const double t_i = b[inner] ? wv : 1.0 - wv;
-                const Cx f = node_w * t_o * t_i * tau * back[r][c];
-                for (int k = 0; k < K; ++k) {
-                    const Cx tk =
-                        b[axis] ? mk[k][1] : mk[k][0] - mk[k][1];
-                    out[((r * 8 + c) * K + k) * n_e + idx] += f * tk;
-                }
+                const Cx* b = &B_[((i * 2 + bs[c]) * nk_ + kk) * 2 * K +
+                                  ba[c] * K];
+                for (int k = 0; k < K; ++k)
+                    a[c * K + k] += h[bg[c]] * b[k];
             }
         }
+        std::fill(B_.begin(), B_.end(), Cx(0.0));
+        have_B_ = false;
+        have_A_ = true;
     }
+
+    void flush_energy()
+    {
+        const Phases& ph = *ph_;
+        std::vector<Cx>& out = *out_;
+        for (std::size_t r = 0; r < ph.theta.size(); ++r)
+            for (int c = 0; c < 8; ++c) {
+                const Cx back = ph.back[r][c];
+                const Cx* a = &A_[(r * 8 + c) * K];
+                Cx* o = &out[((r * 8 + c) * K) * n_e_ + w_];
+                for (int k = 0; k < K; ++k)
+                    o[k * n_e_] += back * a[k];
+            }
+        std::fill(A_.begin(), A_.end(), Cx(0.0));
+        have_A_ = false;
+    }
+
+    std::vector<Cx>* out_;
+    std::size_t n_e_;
+    const Phases* ph_ = nullptr;
+    bool by_inner_ = false;
+    int g_axis_ = 0, s_axis_ = 0;
+    const std::vector<double>*g_values_ = nullptr, *s_values_ = nullptr;
+    const std::vector<int>*g_of_ = nullptr, *s_of_ = nullptr;
+    std::size_t nk_ = 0, ns_ = 0;
+    std::vector<Cx>
+        B_; // [((s-value i 2 + bs) nk + kappa) 2 + ba] K + k
+    std::vector<Cx> A_; // [(r 8 + c) K + k]
+    std::vector<Cx> eg_, es_;
+    std::size_t w_ = 0;
+    double xg_ = 0.0;
+    bool have_B_ = false, have_A_ = false;
 };
 
 // The line moments of K numerators n_k(t) (complex coefficients, degree

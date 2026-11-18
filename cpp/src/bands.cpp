@@ -334,6 +334,7 @@ void band_cube_phase_corners(
         for (int a = 0; a < 3; ++a)
             theta[r][a] = 2.0 * M_PI * lattice_vectors[r][a] /
                           static_cast<double>(shape[a]);
+    const box::PhaseTables tables(theta);
     std::vector<std::vector<Index>> by_colour = colour_classes(shape);
     if (subset) {
         std::vector<std::uint8_t> in(shape.n_cubes(), 0);
@@ -382,7 +383,7 @@ void band_cube_phase_corners(
                 std::fill(pv.begin(), pv.end(), Cx(0.0));
                 std::fill(delta.begin(), delta.end(), Cx(0.0));
                 cube_phase_corners(c.data(), options.max_depth, e,
-                                   theta, pv, delta, want_re_g);
+                                   tables, pv, delta, want_re_g);
                 add(band, cube, pv, delta);
                 if (progress)
                     progress->advance();

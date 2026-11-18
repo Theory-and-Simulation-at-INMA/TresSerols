@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "bernstein_bridge.hpp"
+#include "box_rule.hpp"
 
 namespace tres_serols
 {
@@ -118,6 +119,14 @@ void cube_scan_phase_corners(
 void cube_phase_corners(const double coeffs[64], int max_depth,
                         const std::vector<double>& W_query,
                         const std::vector<std::array<double, 3>>& theta,
+                        std::vector<std::complex<double>>& pv,
+                        std::vector<std::complex<double>>& delta,
+                        bool want_re_g = true);
+// The same with the scan's phase tables built once (box::PhaseTables of
+// theta), for callers scanning many cubes.
+void cube_phase_corners(const double coeffs[64], int max_depth,
+                        const std::vector<double>& W_query,
+                        const box::PhaseTables& tables,
                         std::vector<std::complex<double>>& pv,
                         std::vector<std::complex<double>>& delta,
                         bool want_re_g = true);

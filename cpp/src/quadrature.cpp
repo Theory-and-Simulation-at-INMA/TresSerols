@@ -2,6 +2,7 @@
 
 #include "box_rule.hpp"
 #include "cardano.hpp"
+#include "corner_weights.hpp"
 #include "cubic_line.hpp"
 #include "line_tools.hpp"
 #include "phase_line.hpp"
@@ -592,14 +593,38 @@ struct PhaseCornerSink
     std::vector<PhaseLine> lines;      // per kappa
     const std::vector<std::array<C, 8>>& back; // e^{-i theta.b_c} per R
     const PhaseTables& tables;
-    // per line: the moments per kappa; the transverse phase per distinct
-    // theta[oa] and theta[ob], and per R (buffers reused by the lines)
-    std::vector<C> m0, m1, m2, m3, ea, eb, tau;
+    // the lines' moments onto the R and corners (begun on the leaf's
+    // corner::Phases by the caller)
+    corner::Spread<1>& spread_pv;
+    corner::Spread<1>& spread_delta;
+    // per line: the moments per kappa (buffers reused by the lines)
+    std::vector<C> m0, m1, m2, m3;
+    corner::Moments<1> mm;
+
+    // the leaf's lines come grouped by their coordinate along `axis`
+    void group_by(int axis_global)
+    {
+        spread_pv.group_by(axis_global);
+        spread_delta.group_by(axis_global);
+    }
+
+    // the moments (p0, p1) per kappa through `to`
+    void add(corner::Spread<1>& to, std::size_t w, double node_w,
+             double va, double vb, const std::vector<C>& p0,
+             const std::vector<C>& p1)
+    {
+        mm.resize(p0.size());
+        for (std::size_t k = 0; k < p0.size(); ++k)
+            mm[k][0] = {p0[k], p1[k]};
+        to.add(w, node_w, va, vb, mm);
+    }
 
     PhaseCornerSink(int axis_, int oa_, int ob_, std::size_t n_e_,
                     const PhaseTables& tables_, std::vector<C>& pv_,
                     std::vector<C>& delta_, bool want_re_g_,
-                    double lo_k, double hi_k)
+                    double lo_k, double hi_k,
+                    corner::Spread<1>& spread_pv_,
+                    corner::Spread<1>& spread_delta_)
         : axis(axis_),
           oa(oa_),
           ob(ob_),
@@ -611,53 +636,15 @@ struct PhaseCornerSink
           kappas(tables_.values[axis_ < 0 ? 0 : axis_]),
           kappa_of(tables_.index[axis_ < 0 ? 0 : axis_]),
           back(tables_.back),
-          tables(tables_)
+          tables(tables_),
+          spread_pv(spread_pv_),
+          spread_delta(spread_delta_)
     {
         if (axis >= 0)
             for (double kappa : kappas)
                 lines.emplace_back(lo_k, hi_k, kappa);
     }
 
-    // tau[r] = e^{i (theta_r[oa] va + theta_r[ob] vb)}, as the product of
-    // the two axes' factors (one sincos per distinct theta, not per R)
-    void phases(double va, double vb)
-    {
-        const std::vector<double>& A = tables.values[oa];
-        const std::vector<double>& B = tables.values[ob];
-        ea.resize(A.size());
-        eb.resize(B.size());
-        for (std::size_t k = 0; k < A.size(); ++k)
-            ea[k] = std::polar(1.0, A[k] * va);
-        for (std::size_t k = 0; k < B.size(); ++k)
-            eb[k] = std::polar(1.0, B[k] * vb);
-        const std::vector<int>& ia = tables.index[oa];
-        const std::vector<int>& ib = tables.index[ob];
-        tau.resize(theta.size());
-        for (std::size_t r = 0; r < theta.size(); ++r)
-            tau[r] = ea[ia[r]] * eb[ib[r]];
-    }
-    // out[(r 8 + c) n_e + w] += node_w phi_c tau[r] back[r][c] with the
-    // axis moments p0, p1 per kappa (after phases(va, vb))
-    void spread(std::vector<C>& out, std::size_t w, double node_w,
-                double va, double vb, const std::vector<C>& p0,
-                const std::vector<C>& p1) const
-    {
-        double g[8];
-        int high[8];
-        for (int c = 0; c < 8; ++c) {
-            const int b[3] = {c >> 2, (c >> 1) & 1, c & 1};
-            g[c] = node_w * (b[oa] ? va : 1.0 - va) *
-                   (b[ob] ? vb : 1.0 - vb);
-            high[c] = b[axis];
-        }
-        for (std::size_t r = 0; r < theta.size(); ++r) {
-            const int k = kappa_of[r];
-            const C tk[2] = {(p0[k] - p1[k]) * tau[r], p1[k] * tau[r]};
-            C* o = &out[r * 8 * n_e + w];
-            for (int c = 0; c < 8; ++c)
-                o[c * n_e] += g[c] * back[r][c] * tk[high[c]];
-        }
-    }
     void skip(std::size_t, bool, double)
     {
     }
@@ -681,8 +668,7 @@ struct PhaseCornerSink
             m0[k] = span * s0;
             m1[k] = span * (lo_k * s0 + span * s1);
         }
-        phases(va, vb);
-        spread(pv, w, node_w, va, vb, m0, m1);
+        add(spread_pv, w, node_w, va, vb, m0, m1);
         return true;
     }
     void line(std::size_t w, const double A[4], double node_w,
@@ -726,11 +712,10 @@ struct PhaseCornerSink
         }
         if (n_cr == 0 && !want_re_g)
             return;
-        phases(va, vb);
         if (n_cr > 0)
-            spread(delta, w, node_w, va, vb, m0, m1);
+            add(spread_delta, w, node_w, va, vb, m0, m1);
         if (want_re_g)
-            spread(pv, w, node_w, va, vb, m2, m3);
+            add(spread_pv, w, node_w, va, vb, m2, m3);
     }
 };
 
@@ -1148,6 +1133,18 @@ std::vector<Breakpoint> outer_breakpoints(
     return bp;
 }
 
+// sink.group_by(axis), for the sinks that take it: the leaf's lines come
+// grouped by their coordinate along that axis
+template<class Sink>
+auto lines_grouped_by(Sink& sink, int axis, int)
+    -> decltype(sink.group_by(axis), void())
+{
+    sink.group_by(axis);
+}
+template<class Sink> void lines_grouped_by(Sink&, int, long)
+{
+}
+
 template<class Sink>
 void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                              int axis, int oa, int ob, double lo_k,
@@ -1156,6 +1153,7 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
                              Sink& sink, bool want_re_g, bool far_rule)
 {
     const LeafFrame f(leaf, axis, oa, ob);
+    lines_grouped_by(sink, f.outer_global(), 0);
     PlainLines plain_lines(c, f, lo_k, hi_k, span, far_rule);
 
     // The band's range on the leaf (rigorous Bernstein bounds). Energies
@@ -1877,6 +1875,7 @@ void scan_phase_leaves(const double coeffs[64], const Poly3& poly,
     std::vector<std::size_t> near;
     std::vector<std::pair<std::size_t, int>> far;
     double lo = 0.0, hi = 0.0;
+    corner::Spread<1> spread_pv(pv, n_e), spread_delta(delta, n_e);
     for (const Leaf& leaf : leaves) {
         int oa = 1, ob = 2;
         double lo_k = 0.0, hi_k = 1.0;
@@ -1886,10 +1885,18 @@ void scan_phase_leaves(const double coeffs[64], const Poly3& poly,
             hi_k = leaf.hi[leaf.axis];
         }
         PhaseCornerSink sink(leaf.axis, oa, ob, n_e, tables, pv, delta,
-                             want_re_g, lo_k, hi_k);
+                             want_re_g, lo_k, hi_k, spread_pv,
+                             spread_delta);
         if (leaf.axis >= 0) {
+            const corner::Phases ph(leaf.axis, oa, ob, lo_k,
+                                    hi_k - lo_k, tables.theta,
+                                    tables.back);
+            spread_pv.begin(ph);
+            spread_delta.begin(ph);
             leaf_contribution(coeffs, leaf, W_query, sink, want_re_g,
                               far_rule);
+            spread_pv.finish();
+            spread_delta.finish();
             continue;
         }
         split_fallback_energies(poly, leaf, W_query, want_re_g,
@@ -2052,7 +2059,17 @@ void cube_phase_corners(const double coeffs[64], int max_depth,
                         std::vector<std::complex<double>>& delta,
                         bool want_re_g)
 {
-    const PhaseTables tables(theta);
+    cube_phase_corners(coeffs, max_depth, W_query, PhaseTables(theta),
+                       pv, delta, want_re_g);
+}
+
+void cube_phase_corners(const double coeffs[64], int max_depth,
+                        const std::vector<double>& W_query,
+                        const PhaseTables& tables,
+                        std::vector<std::complex<double>>& pv,
+                        std::vector<std::complex<double>>& delta,
+                        bool want_re_g)
+{
     const Poly3 poly = Poly3::from_tricubic(coeffs);
     const std::vector<Leaf> leaves =
         build_leaf_decomposition(coeffs, max_depth);
@@ -2074,7 +2091,7 @@ void cube_phase_corners(const double coeffs[64], int max_depth,
                          ? 36.0
                          : double(FALLBACK_SAMPLES) * FALLBACK_SAMPLES *
                                FALLBACK_SAMPLES;
-    leaf_cost *= 8.0 * double(theta.size());
+    leaf_cost *= 8.0 * double(tables.theta.size());
     std::vector<std::pair<std::size_t, int>> far;
     std::vector<std::size_t> near;
     for (std::size_t w = 0; w < n_e; ++w) {

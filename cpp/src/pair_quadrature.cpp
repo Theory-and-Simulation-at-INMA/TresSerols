@@ -421,8 +421,8 @@ struct PairCornerSink
 {
     corner::Phases ph;
     std::size_t n_e;
-    std::vector<corner::Cx>& pv;
-    std::vector<corner::Cx>& delta;
+    corner::Spread<4>& pv;
+    corner::Spread<4>& delta;
     bool want_re_g;
     corner::Moments<4> md, mp;
 
@@ -448,7 +448,7 @@ struct PairCornerSink
             num[i] = {0.5 * q, at.v[0][i], at.v[1][i], at.v[2][i]};
         }
         corner::far_moments<4>(g.x, g.w, inv_P, num, span, ph, mp);
-        ph.spread<4>(pv, n_e, w, node_w, u, wv, mp);
+        pv.add(w, node_w, u, wv, mp);
         return true;
     }
 
@@ -473,9 +473,9 @@ struct PairCornerSink
                               -L.s[3]};
         corner::line_moments<6, 3, 3, 4>(P, n, cache.z, PW, num, span,
                                          ph, want_re_g, md, mp);
-        ph.spread<4>(delta, n_e, w, node_w, u, wv, md);
+        delta.add(w, node_w, u, wv, md);
         if (want_re_g)
-            ph.spread<4>(pv, n_e, w, node_w, u, wv, mp);
+            pv.add(w, node_w, u, wv, mp);
     }
 };
 
@@ -893,21 +893,27 @@ void pair_cube_scan_phase_corners(
     std::vector<std::complex<double>>& delta, bool want_re_g,
     bool far_rule)
 {
+    const auto backs = corner::corner_backs(theta);
+    corner::Spread<4> sp(pv, W_query.size()), sd(delta, W_query.size());
     for (const PairLeaf& leaf : leaves) {
         int outer, inner;
         other_axes(leaf.axis, outer, inner);
         PairCornerSink sink{
             corner::Phases(leaf.axis, outer, inner, leaf.lo[leaf.axis],
                            leaf.hi[leaf.axis] - leaf.lo[leaf.axis],
-                           theta),
+                           theta, backs),
             W_query.size(),
-            pv,
-            delta,
+            sp,
+            sd,
             want_re_g,
             {},
             {}};
+        sp.begin(sink.ph);
+        sd.begin(sink.ph);
         leaf_contribution(patch, leaf, W_query, sink, nullptr,
                           want_re_g, far_rule);
+        sp.finish();
+        sd.finish();
     }
 }
 
