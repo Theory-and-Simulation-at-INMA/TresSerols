@@ -682,6 +682,32 @@ inline void double_pole(Cx q0, Cx q1, Cx N, Cx dN, Cx& a, Cx& b)
     b = dN / q0 - N * q1 / (q0 * q0);
 }
 
+// J1 at the simple poles on a line: on a PhaseLine from the poles'
+// kappa-independent parts, prepared on the first call (the classes below
+// evaluate them on lines of one [lo, hi] at many kappa).
+template<int D> class PreparedPoles
+{
+public:
+    template<class Line>
+    Cx J1(const Line& line, const Poles<D>& p, int s) const
+    {
+        if constexpr (std::is_same_v<Line, PhaseLine>) {
+            if (pole_.empty()) {
+                pole_.reserve(p.n_simple);
+                for (int i = 0; i < p.n_simple; ++i)
+                    pole_.push_back(line.prepare(p.simple[i]));
+            }
+            return line.J1(pole_[s]);
+        }
+        else
+            return line.J1(p.simple[s]);
+    }
+
+private:
+    // (allocated on the first PhaseLine: lines without a phase pay nothing)
+    mutable std::vector<PhasePole> pole_;
+};
+
 // PV int N_k e^{i kappa x} / P dx with every root a pole (Form::
 // partial_fractions). Num: polynomial numerators, num.count(), num.degree()
 // (the largest), num.coeff(k, e) (complex, ascending). n = num.count()
@@ -784,7 +810,7 @@ public:
                     continue;
                 }
             }
-            const Cx J = line.J1(p_.simple[s]);
+            const Cx J = prepared_.J1(line, p_, s);
             for (int k = 0; k < n_; ++k)
                 out[k] += r[k] * J;
         }
@@ -828,6 +854,7 @@ private:
     Table<K, 32> quot_; // row e: the quotients' coefficients of x^e
     Table<K, 16> rest_;
     double w_[16];
+    PreparedPoles<D> prepared_;
 };
 
 // No values at the nodes from the caller (NearPoles' default).
@@ -923,7 +950,7 @@ public:
         for (int k = 0; k < n_; ++k)
             out[k] = 0.0;
         for (int s = 0; s < p_.n_simple; ++s) {
-            const Cx J = line.J1(p_.simple[s]);
+            const Cx J = prepared_.J1(line, p_, s);
             const Cx* r = res_.row(s);
             for (int k = 0; k < n_; ++k)
                 out[k] += r[k] * J;
@@ -949,6 +976,7 @@ private:
     Table<K, 16> rest_;
     Table<K, 1> v_, dv_;
     double w_[16];
+    PreparedPoles<D> prepared_;
 };
 
 // The delta part: sum over the crossings x of N_k(x) s(x) e^{i kappa x}

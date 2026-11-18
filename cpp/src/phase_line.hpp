@@ -6,6 +6,7 @@
 
 #include "line_tools.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 
@@ -34,6 +35,20 @@ inline std::complex<double> phi2(std::complex<double> w)
     }
     return (expm1c(w) - w) / (w * w);
 }
+
+// What J1 needs of a pole z on a line [lo, hi] that does not depend on
+// kappa (PhaseLine::prepare): J1 at many kappa then costs one exponential
+// and a 16-term sum per kappa instead of 16 divisions.
+struct PhasePole
+{
+    std::complex<double> z;
+    bool far = false;
+    std::complex<double> log1 = 0.0;
+    std::complex<double> inv_d[16]; // 1 / (x_j - z)
+    // sum_j w_j (x_j - z)^m, m = 0 .. 13 (the series of (e^w - 1) / w)
+    std::complex<double> moment[14];
+    double d_max = 0.0; // max_j |x_j - z|
+};
 
 // int_lo^hi e^{i kappa x} / (x - z)^k dx for k = 1, 2. A pole near the
 // line is split off exactly,
@@ -129,6 +144,70 @@ public:
             rest += w_[j] * ik * q;
         }
         return (1.0 / back) * (log1(z) + rest);
+    }
+
+    // z's kappa-independent part on this line's [lo, hi]
+    PhasePole prepare(C z) const
+    {
+        PhasePole p;
+        p.z = z;
+        p.far = far(z);
+        if (!p.far)
+            p.log1 = log1(z);
+        for (int m = 0; m < 14; ++m)
+            p.moment[m] = 0.0;
+        for (int j = 0; j < 16; ++j) {
+            const C d = x_[j] - z;
+            p.inv_d[j] = 1.0 / d;
+            p.d_max = std::max(p.d_max, std::abs(d));
+            C dm = w_[j];
+            for (int m = 0; m < 14; ++m) {
+                p.moment[m] += dm;
+                dm *= d;
+            }
+        }
+        return p;
+    }
+
+    // J1(p.z), p prepared on a line with this one's [lo, hi]: the same
+    // terms as J1(z), the series per node when all of them take it summed
+    // over the nodes first
+    C J1(const PhasePole& p) const
+    {
+        if (p.far) {
+            C s = 0.0;
+            for (int j = 0; j < 16; ++j)
+                s += w_[j] * ex_[j] * p.inv_d[j];
+            return s;
+        }
+        if (kappa_ == 0.0)
+            return p.log1;
+        const C ik(0.0, kappa_);
+        const C phase = std::exp(ik * p.z);
+        C rest = 0.0;
+        if (std::abs(kappa_) * p.d_max < 0.5) {
+            // sum_m (i kappa)^(m + 1) / (m + 1)! moment[m]
+            C f = ik;
+            for (int m = 0; m < 14; ++m) {
+                rest += f * p.moment[m];
+                f *= ik / double(m + 2);
+            }
+        }
+        else {
+            const C back = 1.0 / phase;
+            for (int j = 0; j < 16; ++j) {
+                const C d = x_[j] - p.z, w = ik * d;
+                if (std::norm(w) < 0.25) {
+                    C q = 1.0;
+                    for (int k = 14; k >= 2; --k)
+                        q = 1.0 + q * w / double(k);
+                    rest += w_[j] * ik * q;
+                }
+                else // (e^w - 1) / d
+                    rest += w_[j] * (ex_[j] * back - 1.0) * p.inv_d[j];
+            }
+        }
+        return phase * (p.log1 + rest);
     }
 
     C J2(C z) const
