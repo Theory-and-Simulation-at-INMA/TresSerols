@@ -1,35 +1,9 @@
 # libtres_serols: the C++ core (and its C API), independent of Python.
-add_library(tres_serols
-    src/acoustic_2d.cpp
-    src/band_patches.cpp
-    src/bands.cpp
-    src/bands_1d.cpp
-    src/bands_2d.cpp
-    src/bernstein_bridge.cpp
-    src/block_patches.cpp
-    src/block3_quadrature.cpp
-    src/blocks.cpp
-    src/c_api.cpp
-    src/degeneracy.cpp
-    src/cardano.cpp
-    src/gamma.cpp
-    src/gamma_quadrature.cpp
-    src/gauge.cpp
-    src/grid.cpp
-    src/hermite.cpp
-    src/pair_quadrature.cpp
-    src/pairs_2d.cpp
-    src/phonons.cpp
-    src/phonons_1d.cpp
-    src/phonons_2d.cpp
-    src/poly_roots.cpp
-    src/projected.cpp
-    src/quadrature.cpp
-    src/sectors_2d.cpp
-    src/subperiodic.cpp
-    src/three_phonon.cpp
-    src/three_phonon_2d.cpp
-)
+
+file(GLOB tres_serols_sources CONFIGURE_DEPENDS
+     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
+add_library(tres_serols ${tres_serols_sources})
+
 add_library(tres_serols::tres_serols ALIAS tres_serols)
 set_target_properties(tres_serols PROPERTIES
     POSITION_INDEPENDENT_CODE ON
