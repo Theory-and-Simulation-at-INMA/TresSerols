@@ -139,4 +139,4 @@ __all__ = [
     "IntegrationError",
 ]
 
-__version__ = "1.0.0b7"
+__version__ = "1.0.0b8"
