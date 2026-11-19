@@ -179,7 +179,10 @@ dimensions, the channels' rows are partial and add up to the totals):
 - **With the eigenvectors** (`PhononGrid(W, dW, eigenvectors=U)`, best
   with `velocity_matrices` too): their block $H(\mathbf x)$, in a frame
   aligned with the acoustic subspace at $\Gamma$, as a matrix polynomial
-  fitted to its values and gradients. Along each ray $\det(W - H)$ is a
+  fitted to its values and gradients (by the Frobenius norm of the misfit,
+  which does not depend on the frame, so that the model does not depend on
+  the basis of the degenerate acoustic subspace the eigensolver returned
+  at $\Gamma$). Along each ray $\det(W - H)$ is a
   polynomial, integrated exactly from its roots, and the projected
   quantities follow from $\mathrm{adj}(W - H)$: the polarizations'
   direction-dependent limit at $\Gamma$ comes from the model, not from the

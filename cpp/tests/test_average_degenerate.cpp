@@ -144,10 +144,8 @@ TEST(AverageDegenerate, MakesTheResultsIndependentOfTheBasis)
 
 // The same in two dimensions (the single bands' weights apart from the
 // pairs' in the shared diagonal). Here only Gamma is degenerate (W = 0,
-// three bands). Without the model at Gamma only: with it, the in-plane
-// pair is a joint block whose subspace at Gamma is two of the three
-// degenerate eigenvectors, so a turn that mixes the flexural one in
-// changes it (by about 3e-5 here), which the option does not address.
+// three bands); without the model at Gamma, which takes those bands as a
+// block (next test).
 TEST(AverageDegenerate, MakesTheResultsIndependentOfTheBasis2D)
 {
     const SquareLayer l(8);
@@ -178,6 +176,41 @@ TEST(AverageDegenerate, MakesTheResultsIndependentOfTheBasis2D)
         EXPECT_LT(largest_change(on_a.pv, on_b.pv), 1e-12)
             << "gamma " << gamma;
         expect_same_traces(on_a.delta, off_a.delta);
+    }
+}
+
+// The two-dimensional model at Gamma fits the acoustic block in frames
+// taken from Gamma's eigenvectors, a basis of the degenerate acoustic
+// subspace; with a misfit independent of the frame (the Frobenius norm),
+// the delta part does not depend on that basis, with or without
+// average_degenerate (with each off-diagonal pair counted once instead, a
+// turn moved it by 3e-5 here). The PV part also has the bands' own terms
+// at the Gamma node (its value and share of the radial terms), single-band
+// weights at a degenerate node: independent of the basis with the option
+// only (without, a turn moves it by about 8e-4 here). The remainder is the
+// least squares' rounding.
+TEST(AverageDegenerate, GammaBlockFitIndependentOfTheBasis2D)
+{
+    const SquareLayer l(8);
+    SquareLayer t = l;
+    turn(l.W, l.N * l.N, 2, t.U, t.V);
+    const double top = *std::max_element(l.W.begin(), l.W.end());
+    const Eigen::VectorXd W = Eigen::VectorXd::LinSpaced(5, 0.1, top);
+    for (bool average : {false, true}) {
+        PhononOptions o;
+        o.max_depth = 3;
+        o.gamma_acoustic_radius = 2;
+        o.n_flexural = 1;
+        o.average_degenerate = average;
+        const PhononGreensMatrix2D a =
+            phonon_greens_matrix(l.grid(), W, {1, 1}, o);
+        const PhononGreensMatrix2D b =
+            phonon_greens_matrix(t.grid(), W, {1, 1}, o);
+        EXPECT_LT(largest_change(a.delta, b.delta), 1e-10) << average;
+        if (average)
+            EXPECT_LT(largest_change(a.pv, b.pv), 1e-10);
+        else
+            EXPECT_GT(largest_change(a.pv, b.pv), 1e-6);
     }
 }
 

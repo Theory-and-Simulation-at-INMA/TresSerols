@@ -72,7 +72,11 @@ struct Model
 
 // Fits. `flexural`: the bands whose q^2 term vanishes (the invariants'
 // lowest degrees rise; the block's degree-2 coefficients annihilate the
-// flexural polarizations at Gamma).
+// flexural polarizations at Gamma). The block's frames are the nodes'
+// eigenvectors closest to Gamma's, and its misfit is the Frobenius norm
+// of the entries' (each off-diagonal entry counted twice), so that the
+// model turns with Gamma's eigenvectors, any basis of the degenerate
+// acoustic subspace there.
 Model fit_invariants(const BandGrid2D& bands,
                      const std::vector<Index>& acoustic, Index g0,
                      Index g1, Index radius,

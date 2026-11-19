@@ -748,17 +748,22 @@ Model fit_block(const PhononGrid2D& grid,
             rows.push_back(row);
             rhs.push_back(weight * target(a, a).real());
         }
+        // entries (a, b) and (b, a) both, as the Frobenius norm counts
+        // them: a misfit independent of the frame, so that the fit turns
+        // with Gamma's eigenvectors (any basis of the degenerate acoustic
+        // subspace there)
+        const double w_off = std::sqrt(2.0) * weight;
         for (std::size_t p = 0; p < pairs.size(); ++p) {
             const auto [a, b] = pairs[p];
             for (int part = 0; part < 2; ++part) {
                 Eigen::RowVectorXd row = Eigen::RowVectorXd::Zero(np);
                 for (Index k = 0; k < nt; ++k)
                     row[pidx(k, K + 2 * Index(p) + part)] =
-                        weight * basis[k];
+                        w_off * basis[k];
                 rows.push_back(row);
-                rhs.push_back(weight * (part == 0
-                                            ? target(a, b).real()
-                                            : target(a, b).imag()));
+                rhs.push_back(w_off * (part == 0
+                                           ? target(a, b).real()
+                                           : target(a, b).imag()));
             }
         }
     };
