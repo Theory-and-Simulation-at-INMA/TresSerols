@@ -109,7 +109,8 @@ describes it (reference to be added on publication).
 
 TresSerols is licensed under the Apache License, Version 2.0. Third-party
 components keep their own licenses (Eigen: MPL-2.0; fmt: MIT; OpenBLAS:
-BSD 3-Clause; phonopy's silicon example dataset: BSD 3-Clause).
+BSD 3-Clause; algoim, from which the Bernstein subdivision is adapted:
+BSD-style, LBNL; phonopy's silicon example dataset: BSD 3-Clause).
 
 ## Reference
 

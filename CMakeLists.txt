@@ -85,4 +85,7 @@ if(BUILD_SHARED_LIBS AND NOT TRES_SEROLS_BUILD_PYTHON)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/tres_serolsConfig.cmake
         ${CMAKE_CURRENT_BINARY_DIR}/tres_serolsConfigVersion.cmake
         DESTINATION ${_tsrls_cmake_dir})
+    # the licenses of the library and of what it compiles in (NOTICE)
+    install(FILES LICENSE NOTICE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+    install(DIRECTORY licenses DESTINATION ${CMAKE_INSTALL_DOCDIR})
 endif()

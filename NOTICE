@@ -22,6 +22,15 @@ It includes third-party components under their own licenses:
   present, Victor Zverovich and {fmt} contributors. Distributed under the
   MIT license with an optional exception, reproduced in licenses/fmt-LICENSE.
 
+- algoim (https://github.com/algoim/algoim): the de Casteljau subdivision
+  and the Bernstein-coefficient derivative in cpp/src/bernstein.hpp are
+  adapted from algoim's algoim/bernstein.hpp, and compiled into
+  libtres_serols and the tres_serols._core extension. Algoim Copyright (c)
+  2022, The Regents of the University of California, through Lawrence
+  Berkeley National Laboratory (subject to receipt of any required
+  approvals from the U.S. Dept. of Energy). All rights reserved.
+  Distributed under the license reproduced in licenses/algoim-LICENSE.
+
 - data/silicon/: the silicon example dataset of phonopy
   (https://github.com/phonopy/phonopy, example/Si). Copyright (c) 2014-2024,
   Phonopy. Distributed under the BSD 3-Clause license reproduced in

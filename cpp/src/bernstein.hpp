@@ -3,6 +3,13 @@
 // de Casteljau algorithm and the Bernstein coefficients of a partial
 // derivative. The operations and their order follow algoim's
 // (github.com/algoim/algoim, bernstein.hpp), so results are identical.
+//
+// de_casteljau_left, de_casteljau_right, restrict_line and the derivative
+// coefficients in derivative_range are adapted from algoim: Algoim Copyright (c) 2022, The Regents of the
+// University of California, through Lawrence Berkeley National Laboratory
+// (subject to receipt of any required approvals from the U.S. Dept. of
+// Energy). All rights reserved. Used under algoim's license, reproduced in
+// licenses/algoim-LICENSE (see NOTICE).
 #pragma once
 
 #include <algorithm>
