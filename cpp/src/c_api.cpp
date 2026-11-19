@@ -730,6 +730,8 @@ void tsrls_phonon_options_default(tsrls_phonon_options* options)
     options->progress = nullptr;
     options->progress_data = nullptr;
     options->progress_interval = d.progress_interval;
+    options->average_degenerate = d.average_degenerate ? 1 : 0;
+    options->degenerate_tolerance = d.degenerate_tolerance;
 }
 
 namespace
@@ -821,6 +823,14 @@ static void set_progress(const tsrls_phonon_options& o,
     po.progress_interval = o.progress_interval;
 }
 
+// The degenerate groups' averaging of the C options, into po.
+static void set_degenerate(const tsrls_phonon_options& o,
+                           tres_serols::PhononOptions& po)
+{
+    po.average_degenerate = o.average_degenerate != 0;
+    po.degenerate_tolerance = o.degenerate_tolerance;
+}
+
 // The C description of the phonon grid as views (the caller's arrays).
 static tres_serols::PhononGrid phonon_grid(
     const tsrls_phonon_grid& grid)
@@ -887,6 +897,7 @@ static tsrls_status phonon_path(const tsrls_phonon_grid* grid,
         po.flexural_bands = flexural_bands(o);
         po.n_flexural = o.n_flexural;
         set_progress(o, po);
+        set_degenerate(o, po);
 
         const Eigen::Map<const Eigen::VectorXd> points(energies,
                                                        n_energies);
@@ -968,6 +979,7 @@ static tsrls_status phonon_path_1d(const tsrls_phonon_grid_1d* grid,
         po.n_flexural = o.n_flexural;
         po.projected_memory_mb = o.projected_memory_mb;
         set_progress(o, po);
+        set_degenerate(o, po);
         const Eigen::Map<const Eigen::VectorXd> p(points, n);
         auto result = std::make_unique<tsrls_phonon_result>();
         auto keep = [&](auto& slot, auto&& value) {
@@ -1074,6 +1086,7 @@ static tsrls_status phonon_path_2d(const tsrls_phonon_grid_2d* grid,
         po.fd_order = o.fd_order;
         po.allowed_pairs = allowed_pairs(o);
         set_progress(o, po);
+        set_degenerate(o, po);
         const Eigen::Map<const Eigen::VectorXd> p(points, n);
         auto result = std::make_unique<tsrls_phonon_result>();
         auto keep = [&](auto& slot, auto&& value) {

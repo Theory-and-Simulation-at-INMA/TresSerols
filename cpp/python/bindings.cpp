@@ -1609,6 +1609,7 @@ py::dict py_phonon_path(
     std::optional<int> gamma_acoustic_radius,
     const std::array<int, 3>& supercell, double projected_memory_mb,
     const py::object& progress, double progress_interval,
+    bool average_degenerate, double degenerate_tolerance,
     PhononPath path)
 {
     using namespace tres_serols;
@@ -1637,6 +1638,8 @@ py::dict py_phonon_path(
                                 allowed_pairs->end());
     o.gamma_acoustic_radius = gamma_acoustic_radius;
     o.projected_memory_mb = projected_memory_mb;
+    o.average_degenerate = average_degenerate;
+    o.degenerate_tolerance = degenerate_tolerance;
     PyProgress py_progress(progress, progress_interval);
     py_progress.install(o);
 
@@ -2011,7 +2014,9 @@ py::dict py_phonon_path_1d(const py::array_t<double>& values,
                            int n_flexural, int supercell,
                            double projected_memory_mb,
                            const py::object& progress,
-                           double progress_interval, PhononPath path)
+                           double progress_interval,
+                           bool average_degenerate,
+                           double degenerate_tolerance, PhononPath path)
 {
     using namespace tres_serols;
     PhononGrid1D grid{BandGrid1D(view_of<2>(values, "values"),
@@ -2026,6 +2031,8 @@ py::dict py_phonon_path_1d(const py::array_t<double>& values,
     o.flexural_bands = flexural;
     o.n_flexural = n_flexural;
     o.projected_memory_mb = projected_memory_mb;
+    o.average_degenerate = average_degenerate;
+    o.degenerate_tolerance = degenerate_tolerance;
     PyProgress py_progress(progress, progress_interval);
     py_progress.install(o);
     return low_dim_path(grid, points, o, path, supercell, py_progress);
@@ -2047,6 +2054,7 @@ py::dict py_phonon_path_2d(
         allowed_pairs,
     const std::optional<py::array_t<double>>& mirror,
     const py::object& progress, double progress_interval,
+    bool average_degenerate, double degenerate_tolerance,
     PhononPath path)
 {
     using namespace tres_serols;
@@ -2067,6 +2075,8 @@ py::dict py_phonon_path_2d(
     o.flexural_bands = flexural;
     o.n_flexural = n_flexural;
     o.projected_memory_mb = projected_memory_mb;
+    o.average_degenerate = average_degenerate;
+    o.degenerate_tolerance = degenerate_tolerance;
     o.alpha = alpha;
     o.min_overlap = min_overlap;
     o.fd_order = fd_order;
@@ -2395,7 +2405,8 @@ PYBIND11_MODULE(_core, m)
                 std::optional<int> gamma_acoustic_radius,
                 const std::array<int, 3>& supercell,
                 double projected_memory_mb, const py::object& progress,
-                double progress_interval) {
+                double progress_interval, bool average_degenerate,
+                double degenerate_tolerance) {
                 return py_phonon_path(
                     values, gradients, eigenvectors, velocities, offset,
                     points, max_depth, pair_max_depth,
@@ -2404,7 +2415,7 @@ PYBIND11_MODULE(_core, m)
                     num_threads, fd_order, allowed_pairs,
                     gamma_acoustic_radius, supercell,
                     projected_memory_mb, progress, progress_interval,
-                    path);
+                    average_degenerate, degenerate_tolerance, path);
             },
             py::arg("values"), py::arg("gradients"),
             py::arg("eigenvectors"), py::arg("velocity_matrices"),
@@ -2421,7 +2432,9 @@ PYBIND11_MODULE(_core, m)
             py::arg("supercell") = std::array<int, 3>{1, 1, 1},
             py::arg("projected_memory_mb") = 512.0,
             py::arg("progress") = py::none(),
-            py::arg("progress_interval") = 10.0, paths[k].second);
+            py::arg("progress_interval") = 10.0,
+            py::arg("average_degenerate") = false,
+            py::arg("degenerate_tolerance") = 1e-8, paths[k].second);
     }
     const std::pair<PhononPath, const char*> low_dim_paths[] = {
         {PhononPath::dos, "dos"},
@@ -2443,13 +2456,15 @@ PYBIND11_MODULE(_core, m)
                 const std::set<tres_serols::Index>& flexural_bands,
                 int n_flexural, int supercell,
                 double projected_memory_mb, const py::object& progress,
-                double progress_interval) {
+                double progress_interval, bool average_degenerate,
+                double degenerate_tolerance) {
                 return py_phonon_path_1d(
                     values, gradients, eigenvectors, offset, points,
                     volume_prefactor, num_threads,
                     gamma_acoustic_radius, flexural_bands, n_flexural,
                     supercell, projected_memory_mb, progress,
-                    progress_interval, path);
+                    progress_interval, average_degenerate,
+                    degenerate_tolerance, path);
             },
             py::arg("values"), py::arg("gradients"), py::arg("offset"),
             py::arg("points"), py::arg("eigenvectors") = py::none(),
@@ -2461,6 +2476,8 @@ PYBIND11_MODULE(_core, m)
             py::arg("projected_memory_mb") = 512.0,
             py::arg("progress") = py::none(),
             py::arg("progress_interval") = 10.0,
+            py::arg("average_degenerate") = false,
+            py::arg("degenerate_tolerance") = 1e-8,
             "A one-dimensional phonon path (see phonons_1d.hpp).");
         m.def(
             fmt::format("phonon_{}_2d", name).c_str(),
@@ -2479,14 +2496,16 @@ PYBIND11_MODULE(_core, m)
                 const std::optional<std::vector<
                     std::array<tres_serols::Index, 2>>>& allowed_pairs,
                 const std::optional<py::array_t<double>>& mirror,
-                const py::object& progress, double progress_interval) {
+                const py::object& progress, double progress_interval,
+                bool average_degenerate, double degenerate_tolerance) {
                 return py_phonon_path_2d(
                     values, gradients, eigenvectors, velocity_matrices,
                     offset, points, volume_prefactor, max_depth,
                     num_threads, gamma_acoustic_radius, flexural_bands,
                     n_flexural, supercell, projected_memory_mb, alpha,
                     min_overlap, fd_order, allowed_pairs, mirror,
-                    progress, progress_interval, path);
+                    progress, progress_interval, average_degenerate,
+                    degenerate_tolerance, path);
             },
             py::arg("values"), py::arg("gradients"), py::arg("offset"),
             py::arg("points"), py::arg("eigenvectors") = py::none(),
@@ -2504,6 +2523,8 @@ PYBIND11_MODULE(_core, m)
             py::arg("mirror") = py::none(),
             py::arg("progress") = py::none(),
             py::arg("progress_interval") = 10.0,
+            py::arg("average_degenerate") = false,
+            py::arg("degenerate_tolerance") = 1e-8,
             "A two-dimensional phonon path (see phonons_2d.hpp).");
     }
     // the subperiodic helpers (subperiodic.hpp), on flattened arrays

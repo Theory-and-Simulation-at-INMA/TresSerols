@@ -192,6 +192,55 @@ transition rates from a state to each mode of the grid in elastic
 scattering. They are nonzero only at the corners of the cubes that the
 isosurface crosses.
 
+### Degenerate nodes
+
+At a node where several bands have the same $W$ (at $\Gamma$, at the
+zone's high-symmetry points, along symmetry lines), their eigenvectors are
+not unique: any orthonormal basis of the degenerate subspace is an equally
+valid output of an eigensolver. A band integrated on its own gives the node
+a weight $w_n$ of its own, so the node's contribution
+$\sum_n w_n\,|e_n\rangle\langle e_n|$ depends on the basis the eigensolver
+happened to return, unless the $w_n$ of the group agree. The projected
+results (the projected DOS, the supercell Green's matrix, the delta
+weights) inherit that dependence; the traces, and so the DOS, do not. On
+the simple-cubic test crystal of the library's tests, with every band on
+its own, a random choice of basis at the degenerate nodes moves the
+one-cell Green's matrix by up to 4.5 % of its largest entry.
+
+With `average_degenerate=True` each such weight is replaced by its mean
+over the band's degenerate group at the node. The node's contribution is
+then the mean times the projector onto the degenerate subspace, the same in
+every basis, and the group's total weight, hence the DOS, is unchanged.
+Bands integrated jointly (a touching pair, the acoustic block, the acoustic
+model at $\Gamma$) already turn with the basis and keep their weights. A
+group is a run of consecutive bands whose $W$ differ by at most
+`degenerate_tolerance` (default $10^{-8}$) times the largest $|W|$ on the
+grid; degeneracies required by symmetry come out of an eigensolver split
+only by rounding, far inside it.
+
+```python
+m = phonon_greens_matrix(grid, W_query, (2, 2, 2), average_degenerate=True)
+```
+
+The option is off by default, and off it changes nothing. On, the single
+bands' weights are held apart until their means are taken, which takes
+about a third more memory for the node weights in three dimensions and
+twice as much in one and two (within `projected_memory_mb`).
+
+What the averaging cannot reach is a degenerate group that straddles two
+jointly treated pairs. In silicon, bands 3 and 4 (LO and TO) are
+degenerate at some nodes while the plan treats the pairs (2, 3) and
+(4, 5) jointly: a change of basis within {3, 4} mixes a band of one pair
+with a band of the other, and both pairs' frames change with it. On
+silicon's 6³ grid (pairs on, no model at $\Gamma$) a random basis at the
+degenerate nodes moves the one-cell Green's matrix by about 1 % ($\Gamma^\delta$)
+and 3 % ($\Gamma^{PV}$) of its largest entry without the option, and by
+$1.5 \times 10^{-5}$ and $8.5 \times 10^{-5}$ with it, all of it from those
+12 nodes. The acoustic model at $\Gamma$ keeps a smaller dependence of its
+principal-value part on a large change of basis of the acoustic bands, of
+the order of $10^{-10}$ of the largest entry on the simple-cubic test
+crystal.
+
 ## Velocity-weighted DOS
 
 For thermal transport,

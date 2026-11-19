@@ -227,6 +227,14 @@ module tres_serols
         !> (see tsrls_phonon_progress in the module tres_serols_c)
         type(c_funptr) :: progress_callback = c_null_funptr
         type(c_ptr) :: progress_data = c_null_ptr
+        !> projected paths (1D, 2D, 3D): at a node where bands are
+        !> degenerate, the weights of the bands integrated one by one
+        !> replaced by their mean over the band's group, so that the results
+        !> do not depend on the eigensolver's basis there. A group:
+        !> consecutive bands whose W differ by at most degenerate_tolerance
+        !> times the largest |W| on the grid
+        logical :: average_degenerate = .false.
+        real(c_double) :: degenerate_tolerance = 1e-8_c_double
     end type phonon_options_t
 
     !> The bands integrated together: one band, a touching pair, or the
@@ -2102,6 +2110,9 @@ contains
                 c%progress = c_funloc(tsrls_progress_stderr)
             end if
             c%progress_interval = o%progress_interval
+            c%average_degenerate = merge(1_c_int, 0_c_int, &
+                                         o%average_degenerate)
+            c%degenerate_tolerance = o%degenerate_tolerance
         end subroutine convert
 
     end subroutine phonon_options_c

@@ -169,6 +169,8 @@ module tres_serols_c
         type(c_funptr) :: progress
         type(c_ptr) :: progress_data
         real(c_double) :: progress_interval
+        integer(c_int) :: average_degenerate
+        real(c_double) :: degenerate_tolerance
     end type tsrls_phonon_options
 
     !> The progress of a projected path, passed to the

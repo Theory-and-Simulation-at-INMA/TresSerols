@@ -299,6 +299,15 @@ typedef struct
     tsrls_progress_callback progress;
     void* progress_data;
     double progress_interval;
+    /** projected paths (one, two and three dimensions): nonzero: at a node
+     * where bands are degenerate, the weights of the bands integrated one
+     * by one are replaced by their mean over the band's group, which
+     * makes the results independent of the eigensolver's basis there;
+     * default 0 (off). A group: consecutive bands whose W differ by at
+     * most degenerate_tolerance (default 1e-8) times the largest |W| on
+     * the grid */
+    int average_degenerate;
+    double degenerate_tolerance;
 } tsrls_phonon_options;
 
 void tsrls_phonon_options_default(tsrls_phonon_options* options);

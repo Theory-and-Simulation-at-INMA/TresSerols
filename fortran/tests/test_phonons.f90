@@ -81,6 +81,10 @@ program test_phonons
                c_options%gamma_acoustic_radius .and. &
                options%projected_memory_mb == c_options%projected_memory_mb &
                .and. options%progress_interval == c_options%progress_interval &
+               .and. (options%average_degenerate .eqv. &
+                      (c_options%average_degenerate /= 0)) .and. &
+               options%degenerate_tolerance == &
+               c_options%degenerate_tolerance &
                .and. .not. options%progress .and. &
                .not. c_associated(c_options%progress), &
                "default options")

@@ -461,6 +461,8 @@ def _run_low(
     allowed_pairs,
     progress,
     progress_interval,
+    average_degenerate=False,
+    degenerate_tolerance=1e-8,
 ):
     """The one- and two-dimensional paths (phonons_1d.hpp,
     phonons_2d.hpp): the core's dict and the shared parts of the result."""
@@ -474,6 +476,8 @@ def _run_low(
         projected_memory_mb=projected_memory_mb,
         progress=_progress_callback(progress),
         progress_interval=float(progress_interval),
+        average_degenerate=bool(average_degenerate),
+        degenerate_tolerance=float(degenerate_tolerance),
     )
     if grid.dim == 1:
         r = getattr(_core, f"phonon_{path}_1d")(
@@ -554,6 +558,8 @@ def _run(
     progress_interval=10.0,
     flexural_bands=(),
     n_flexural=0,
+    average_degenerate=False,
+    degenerate_tolerance=1e-8,
     gamma_acoustic_radius,
     volume_prefactor,
     max_depth,
@@ -590,6 +596,8 @@ def _run(
             allowed_pairs,
             progress,
             progress_interval,
+            average_degenerate,
+            degenerate_tolerance,
         )
         for w in r["warnings"]:
             warnings.warn(w, stacklevel=3)
@@ -626,6 +634,8 @@ def _run(
         projected_memory_mb=projected_memory_mb,
         progress=_progress_callback(progress),
         progress_interval=float(progress_interval),
+        average_degenerate=bool(average_degenerate),
+        degenerate_tolerance=float(degenerate_tolerance),
     )
     for w in r["warnings"]:
         warnings.warn(w, stacklevel=3)
@@ -875,6 +885,8 @@ def phonon_pdos(
     projected_memory_mb: float = 512.0,
     progress=None,
     progress_interval: float = 10.0,
+    average_degenerate: bool = False,
+    degenerate_tolerance: float = 1e-8,
 ) -> PhononPdos:
     r"""The projected DOS path: per mode :math:`a` (a row of the
     eigenvectors: an atom's Cartesian component), the density of states
@@ -893,6 +905,8 @@ def phonon_pdos(
         projected_memory_mb=projected_memory_mb,
         progress=progress,
         progress_interval=progress_interval,
+        average_degenerate=average_degenerate,
+        degenerate_tolerance=degenerate_tolerance,
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
@@ -920,6 +934,8 @@ def phonon_greens_matrix(
     projected_memory_mb: float = 512.0,
     progress=None,
     progress_interval: float = 10.0,
+    average_degenerate: bool = False,
+    degenerate_tolerance: float = 1e-8,
 ) -> PhononGreensMatrix:
     r"""The supercell Green's matrix path: :math:`G = (W - D)^{-1}` of the
     mass-weighted dynamical matrix between the modes of a supercell of
@@ -947,6 +963,8 @@ def phonon_greens_matrix(
         projected_memory_mb=projected_memory_mb,
         progress=progress,
         progress_interval=progress_interval,
+        average_degenerate=average_degenerate,
+        degenerate_tolerance=degenerate_tolerance,
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
@@ -973,6 +991,8 @@ def phonon_delta_weights(
     projected_memory_mb: float = 512.0,
     progress=None,
     progress_interval: float = 10.0,
+    average_degenerate: bool = False,
+    degenerate_tolerance: float = 1e-8,
 ) -> PhononDeltaWeights:
     r"""The delta-function weights path at the values ``W`` (1-D) of
     :math:`\omega^2`: the one-cell :math:`\Gamma^{PV}` and
@@ -992,6 +1012,8 @@ def phonon_delta_weights(
         projected_memory_mb=projected_memory_mb,
         progress=progress,
         progress_interval=progress_interval,
+        average_degenerate=average_degenerate,
+        degenerate_tolerance=degenerate_tolerance,
         gamma_acoustic_radius=gamma_acoustic_radius,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
@@ -1018,7 +1040,37 @@ _FLEXURAL_DOC = r"""    flexural_bands : sequence of int
 """
 _append_doc(phonon_dos, _OPTIONS_DOC, _FLEXURAL_DOC)
 _append_doc(phonon_greens, _OPTIONS_DOC, _FLEXURAL_DOC)
-_append_doc(phonon_pdos, _OPTIONS_DOC, _FLEXURAL_DOC, _PROGRESS_DOC)
-_append_doc(phonon_greens_matrix, _OPTIONS_DOC, _FLEXURAL_DOC, _PROGRESS_DOC)
-_append_doc(phonon_delta_weights, _OPTIONS_DOC, _FLEXURAL_DOC, _PROGRESS_DOC)
+_DEGENERATE_DOC = r"""    average_degenerate : bool
+        At a node where bands are degenerate their eigenvectors are any
+        basis of the degenerate subspace, and the weights of the bands
+        integrated one by one depend on that basis; True replaces each by
+        its mean over the band's degenerate group, so that the results do
+        not depend on the eigensolver's choice (default False). Bands
+        integrated jointly (pairs, the acoustic block) are independent of
+        it already. See docs/guide/phonons.md.
+    degenerate_tolerance : float
+        A degenerate group: consecutive bands whose :math:`W` differ by at
+        most this times the largest :math:`|W|` on the grid (default 1e-8).
+"""
+_append_doc(
+    phonon_pdos,
+    _OPTIONS_DOC,
+    _FLEXURAL_DOC,
+    _PROGRESS_DOC,
+    _DEGENERATE_DOC,
+)
+_append_doc(
+    phonon_greens_matrix,
+    _OPTIONS_DOC,
+    _FLEXURAL_DOC,
+    _PROGRESS_DOC,
+    _DEGENERATE_DOC,
+)
+_append_doc(
+    phonon_delta_weights,
+    _OPTIONS_DOC,
+    _FLEXURAL_DOC,
+    _PROGRESS_DOC,
+    _DEGENERATE_DOC,
+)
 _append_doc(phonon_velocity_dos, _OPTIONS_DOC, _FLEXURAL_DOC)
