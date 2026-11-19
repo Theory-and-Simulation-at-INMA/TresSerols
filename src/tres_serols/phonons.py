@@ -37,6 +37,7 @@ from . import _core
 from ._degeneracy import ChannelPlan, DegeneracyReport
 from .exceptions import InvalidInput
 from .grid import PhononGrid
+from .spectra import _append_doc
 
 
 @dataclass(frozen=True)
@@ -1015,9 +1016,9 @@ _FLEXURAL_DOC = r"""    flexural_bands : sequence of int
         for a branch like :math:`q^2` and 4 for one like :math:`q^4`): 1 for
         a layer, 2 for a nanowire or nanotube.
 """
-phonon_dos.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
-phonon_greens.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
-phonon_pdos.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC + _PROGRESS_DOC
-phonon_greens_matrix.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC + _PROGRESS_DOC
-phonon_delta_weights.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC + _PROGRESS_DOC
-phonon_velocity_dos.__doc__ += _OPTIONS_DOC + _FLEXURAL_DOC
+_append_doc(phonon_dos, _OPTIONS_DOC, _FLEXURAL_DOC)
+_append_doc(phonon_greens, _OPTIONS_DOC, _FLEXURAL_DOC)
+_append_doc(phonon_pdos, _OPTIONS_DOC, _FLEXURAL_DOC, _PROGRESS_DOC)
+_append_doc(phonon_greens_matrix, _OPTIONS_DOC, _FLEXURAL_DOC, _PROGRESS_DOC)
+_append_doc(phonon_delta_weights, _OPTIONS_DOC, _FLEXURAL_DOC, _PROGRESS_DOC)
+_append_doc(phonon_velocity_dos, _OPTIONS_DOC, _FLEXURAL_DOC)

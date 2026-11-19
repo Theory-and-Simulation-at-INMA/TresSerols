@@ -18,6 +18,8 @@ done by the C++ core (``tres_serols/bands.hpp``, ``tres_serols/bands_2d.hpp``,
 
 from __future__ import annotations
 
+import inspect
+import textwrap
 from dataclasses import dataclass
 
 import numpy as np
@@ -341,10 +343,19 @@ def band_velocity_dos(
     )
 
 
-band_dos.__doc__ += _OPTIONS_DOC
-band_greens.__doc__ += _OPTIONS_DOC
-band_delta_weights.__doc__ += _OPTIONS_DOC
-band_velocity_dos.__doc__ += _OPTIONS_DOC
+def _append_doc(f, *parts):
+    """Append the shared sections `parts` (indented by four spaces) to the
+    docstring of `f`, both without their indentation: Python 3.13 and later
+    strip it from `f.__doc__` when compiling, earlier versions do not."""
+    f.__doc__ = (
+        inspect.cleandoc(f.__doc__) + "\n" + textwrap.dedent("".join(parts))
+    )
+
+
+_append_doc(band_dos, _OPTIONS_DOC)
+_append_doc(band_greens, _OPTIONS_DOC)
+_append_doc(band_delta_weights, _OPTIONS_DOC)
+_append_doc(band_velocity_dos, _OPTIONS_DOC)
 
 
 def band_patches(grid: BandGrid, which=None) -> np.ndarray:

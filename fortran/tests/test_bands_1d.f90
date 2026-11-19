@@ -1,7 +1,8 @@
 ! The one-dimensional band paths through the generic band_dos and
-! band_greens: two chains E(u) = 2 - 2 cos(2 pi u) + b in natural Fortran
-! order, values(N, n_bands), against the C interface and the exact N; the
-! mask and an error.
+! band_greens: two chains E(u) = 2 - 2 cos(2 pi u) + (b - 1) / 2 in
+! natural Fortran order, values(N, n_bands), against the C interface and
+! the exact N; the mask and an error. No energy is on a band edge, where
+! g diverges and its value is rounding.
 program test_bands_1d
     use, intrinsic :: iso_c_binding, only: c_double, c_int64_t, c_loc
     use tres_serols
@@ -24,7 +25,7 @@ program test_bands_1d
     do b = 1, n_bands
         do i = 1, n_nodes
             u = real(i - 1, c_double) / n_nodes
-            values(i, b) = 2 - 2 * cos(2 * pi * u) + (b - 1)
+            values(i, b) = 2 - 2 * cos(2 * pi * u) + 0.5_c_double * (b - 1)
             gradients(i, b) = 4 * pi * sin(2 * pi * u)
         end do
     end do
