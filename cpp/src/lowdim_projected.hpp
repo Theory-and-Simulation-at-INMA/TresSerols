@@ -9,6 +9,7 @@
 // The dimension-specific part (the weights) is a callback.
 #pragma once
 
+#include "degenerate_groups.hpp"
 #include "progress.hpp"
 #include "tres_serols/errors.hpp"
 #include "tres_serols/phonons.hpp"
@@ -21,6 +22,7 @@
 #include <complex>
 #include <functional>
 #include <map>
+#include <memory>
 #include <vector>
 
 #ifdef _OPENMP
@@ -74,6 +76,35 @@ struct NodeWeights
     Cx* at(int p, Index e, Index r)
     {
         return part[p].data() + (e * n_R + r) * n_nodes * n_bands;
+    }
+    // The bands integrated one by one write through band_at: into `part`,
+    // or, with the degenerate groups' averaging, into `single`, laid out
+    // alike, until fold_single adds their group means to `part`.
+    std::vector<Cx> single[2];
+    void keep_single_apart()
+    {
+        for (int p = 0; p < 2; ++p)
+            if (has(p))
+                single[p].assign(part[p].size(), 0.0);
+    }
+    Cx* band_at(int p, Index e, Index r)
+    {
+        std::vector<Cx>& d = single[0].empty() ? part[p] : single[p];
+        return d.data() + (e * n_R + r) * n_nodes * n_bands;
+    }
+    void fold_single(const detail::DegenerateGroups& groups)
+    {
+        for (int p = 0; p < 2; ++p) {
+            if (single[p].empty())
+                continue;
+            for (Index er = 0; er < n_e * n_R; ++er)
+                for (Index m = 0; m < n_nodes; ++m) {
+                    const Index o = (er * n_nodes + m) * n_bands;
+                    groups.add_means(m, single[p].data() + o,
+                                     part[p].data() + o, 1, 1);
+                }
+            std::vector<Cx>().swap(single[p]);
+        }
     }
     const Cx* at(int p, Index e, Index r) const
     {
@@ -135,6 +166,34 @@ using Fill = std::function<void(const Eigen::VectorXd&,
 
 // The eigenvectors stacked: column m n + b is band b's at node m.
 using Stacked = Eigen::MatrixXcd;
+
+// fill with the degenerate groups' averaging (PhononOptions::
+// average_degenerate; groups null: fill unchanged): the bands integrated
+// one by one kept apart, then their means over each group added.
+template<int D>
+Fill<D> averaging_degenerate(
+    Fill<D> fill,
+    std::shared_ptr<const detail::DegenerateGroups> groups)
+{
+    if (!groups)
+        return fill;
+    return [fill = std::move(fill), groups = std::move(groups)](
+               const Eigen::VectorXd& W,
+               const std::vector<std::array<int, D>>& Rs,
+               NodeWeights& nw) {
+        nw.keep_single_apart();
+        fill(W, Rs, nw);
+        nw.fold_single(*groups);
+    };
+}
+
+// The memory for the weights of a chunk: with the degenerate groups'
+// averaging the single bands' weights are held twice.
+inline double weights_memory_mb(const PhononOptions& options)
+{
+    return options.projected_memory_mb /
+           (options.average_degenerate ? 2.0 : 1.0);
+}
 
 // Calls fill on chunks of energies within about `memory_mb` of weights
 // (the progress: stages "weights" and "contraction" per chunk, the work
@@ -380,7 +439,7 @@ Eigen::MatrixXd pdos(const Stacked& U, Index n_nodes,
     const std::vector<std::array<int, D>> R0(1, std::array<int, D>{});
     Eigen::MatrixXd out(n, W.size());
     chunks<D>(
-        W, R0, n_nodes, n, false, options.projected_memory_mb, fill,
+        W, R0, n_nodes, n, false, weights_memory_mb(options), fill,
         [&](const NodeWeights& nw, Index w0) {
             contract_diagonal(U, nw, w0, out,
                               thread_count(options.num_threads));
@@ -408,7 +467,7 @@ void greens_per_R(
     for (auto& p : per_R)
         p.assign(Rs.size(), std::vector<Eigen::MatrixXcd>(n_e));
     chunks<D>(
-        W, Rs, n_nodes, n, true, options.projected_memory_mb, fill,
+        W, Rs, n_nodes, n, true, weights_memory_mb(options), fill,
         [&](const NodeWeights& nw, Index w0) {
             const int threads = thread_count(options.num_threads);
             for (Index r = 0; r < nw.n_R; ++r)

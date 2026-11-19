@@ -56,6 +56,10 @@ void check_inputs(const PhononGrid& grid, const PhononOptions& o)
         throw InvalidInput("the subdivision depths must be >= 0");
     if (o.fd_order != 2 && o.fd_order != 4)
         throw InvalidInput("fd_order must be 2 or 4");
+    if (!(o.degenerate_tolerance >= 0.0) ||
+        !std::isfinite(o.degenerate_tolerance))
+        throw InvalidInput(
+            "degenerate_tolerance must be finite and >= 0");
     const GridShape& s = grid.bands.shape();
     const Index n = grid.bands.n_bands();
     if (grid.eigenvectors) {

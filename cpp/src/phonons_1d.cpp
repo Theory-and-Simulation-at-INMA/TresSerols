@@ -17,6 +17,7 @@
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <memory>
 #include <set>
 #include <vector>
 
@@ -544,7 +545,7 @@ void add_segment(const double* A, int degree, double W,
         const Index nb = nw.n_bands;
         for (int part = 0; part < (want_re_g ? 2 : 1); ++part) {
             const phase_moments::Values& m = part ? v : d;
-            C* w = nw.at(part, e, Index(r));
+            C* w = nw.band_at(part, e, Index(r));
             const C f = h * phase_i0[r];
             w[i0 * nb + b] += f * (m[0] - m[1]);
             w[i1 * nb + b] += f * m[1];
@@ -723,8 +724,9 @@ lowdim::Fill<1> weights_1d(const PhononGrid1D& grid, const Plan1D& p,
                         if (want_re_g)
                             for (std::size_t r = 0; r < Rs.size(); ++r)
                                 for (Index m : {i, j})
-                                    nw.at(1, e,
-                                          Index(r))[m * nb + mo.band] =
+                                    nw.band_at(
+                                        1, e,
+                                        Index(r))[m * nb + mo.band] =
                                         std::numeric_limits<
                                             double>::quiet_NaN();
                         continue;
@@ -745,7 +747,7 @@ lowdim::Fill<1> weights_1d(const PhononGrid1D& grid, const Plan1D& p,
             };
             for (int part = 0; part < (want_re_g ? 2 : 1); ++part)
                 for (std::size_t r = 0; r < Rs.size(); ++r) {
-                    C* w = nw.at(part, e, Index(r));
+                    C* w = nw.band_at(part, e, Index(r));
                     for (Index b : p.acoustic) {
                         const C w0 = w[p.gamma * nb + b];
                         w[p.gamma * nb + b] = 0.0;
@@ -778,6 +780,26 @@ lowdim::Stacked stacked_eigenvectors(const PhononGrid1D& grid)
             for (Index a = 0; a < n; ++a)
                 out(a, m * n + b) = U(m, a, b);
     return out;
+}
+
+// The bands' weights, averaged over the degenerate groups with
+// PhononOptions::average_degenerate.
+lowdim::Fill<1> projected_weights(const PhononGrid1D& grid,
+                                  const Plan1D& p,
+                                  const PhononOptions& options)
+{
+    std::shared_ptr<const detail::DegenerateGroups> groups;
+    if (options.average_degenerate) {
+        const BandGrid1D& bands = grid.bands;
+        groups = std::make_shared<const detail::DegenerateGroups>(
+            bands.n_nodes(), bands.n_bands(),
+            options.degenerate_tolerance,
+            [&](Index m, Index b) { return bands.value(b, m); });
+        if (!groups->any())
+            groups = nullptr;
+    }
+    return lowdim::averaging_degenerate<1>(weights_1d(grid, p, options),
+                                           std::move(groups));
 }
 
 } // namespace
@@ -886,8 +908,9 @@ PhononPdos1D phonon_pdos(const PhononGrid1D& grid,
     anchor_1d(grid, p);
     PhononPdos1D out;
     out.omega = omega;
-    out.pdos = lowdim::pdos<1>(U, grid.bands.n_nodes(), omega, options,
-                               weights_1d(grid, p, options), progress);
+    out.pdos =
+        lowdim::pdos<1>(U, grid.bands.n_nodes(), omega, options,
+                        projected_weights(grid, p, options), progress);
     fill_run(out, p, grid.bands.n_bands());
     return out;
 }
@@ -908,7 +931,7 @@ PhononGreensMatrix1D phonon_greens_matrix(
     const auto Rs = lowdim::half_differences<1>({supercell});
     std::vector<std::vector<Eigen::MatrixXcd>> per_R[2];
     lowdim::greens_per_R<1>(U, grid.bands.n_nodes(), W, Rs, options,
-                            weights_1d(grid, p, options), per_R,
+                            projected_weights(grid, p, options), per_R,
                             progress);
     PhononGreensMatrix1D out;
     out.W = W;
@@ -933,7 +956,7 @@ PhononDeltaWeights1D phonon_delta_weights(
     anchor_1d(grid, p);
     PhononDeltaWeights1D out;
     lowdim::delta_weights<1>(U, grid.bands.n_nodes(), W, options,
-                             weights_1d(grid, p, options), out,
+                             projected_weights(grid, p, options), out,
                              progress);
     fill_run(out, p, grid.bands.n_bands());
     return out;

@@ -1,5 +1,6 @@
 include(GoogleTest)
 add_executable(tres_serols_tests
+    test_average_degenerate.cpp
     test_bands.cpp
     test_bands_1d.cpp
     test_bands_2d.cpp

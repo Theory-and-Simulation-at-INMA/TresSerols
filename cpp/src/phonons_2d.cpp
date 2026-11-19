@@ -1112,7 +1112,7 @@ void add_square(const SquarePatch& sq, Index i, Index j, Index b,
                     for (int part = 0; part < (want_re_g ? 2 : 1);
                          ++part) {
                         const phase_moments::Values& m = part ? v : d;
-                        C* w = nw.at(part, e, Index(r));
+                        C* w = nw.band_at(part, e, Index(r));
                         for (int ca = 0; ca < 2; ++ca)
                             for (int ct = 0; ct < 2; ++ct) {
                                 const Index ni =
@@ -1255,7 +1255,7 @@ void add_model(const AcousticModel2D& mo, bool anchored, Index g0,
                 for (Index di = -m; di <= m; ++di)
                     for (Index dj = -m; dj <= m; ++dj)
                         if (anchored || di != 0 || dj != 0)
-                            nw.at(1, e, Index(r))[node(di, dj)] =
+                            nw.band_at(1, e, Index(r))[node(di, dj)] =
                                 std::numeric_limits<
                                     double>::quiet_NaN();
         return;
@@ -1325,7 +1325,7 @@ void add_model(const AcousticModel2D& mo, bool anchored, Index g0,
                             // dsigma ...
                             const phase_moments::Values& mu =
                                 part ? vv : dd;
-                            C* w = nw.at(part, e, Index(r));
+                            C* w = nw.band_at(part, e, Index(r));
                             // anchored: Gamma's value, and its share of
                             // the radial terms (fitted to f_n - f_G)
                             C gamma = anchored ? f * mu[1] : C(0.0);
@@ -1613,6 +1613,28 @@ lowdim::Stacked stacked_eigenvectors(const PhononGrid2D& grid)
     return out;
 }
 
+// The bands' weights, averaged over the degenerate groups with
+// PhononOptions::average_degenerate (node m = i n_b + j).
+lowdim::Fill<2> projected_weights(const PhononGrid2D& grid,
+                                  const Plan2D& p,
+                                  const PhononOptions& options)
+{
+    std::shared_ptr<const detail::DegenerateGroups> groups;
+    if (options.average_degenerate) {
+        const BandGrid2D& bands = grid.bands;
+        const Index nbb = bands.n_b();
+        groups = std::make_shared<const detail::DegenerateGroups>(
+            bands.n_a() * nbb, bands.n_bands(),
+            options.degenerate_tolerance, [&](Index m, Index b) {
+                return bands.value(b, m / nbb, m % nbb);
+            });
+        if (!groups->any())
+            groups = nullptr;
+    }
+    return lowdim::averaging_degenerate<2>(weights_2d(grid, p, options),
+                                           std::move(groups));
+}
+
 } // namespace phonons2d
 
 using namespace phonons2d;
@@ -1766,9 +1788,9 @@ PhononPdos2D phonon_pdos(const PhononGrid2D& input,
     Plan2D p = plan(grid, options, true);
     PhononPdos2D out;
     out.omega = omega;
-    out.pdos = lowdim::pdos<2>(U, grid.bands.n_a() * grid.bands.n_b(),
-                               omega, options,
-                               weights_2d(grid, p, options), progress);
+    out.pdos = lowdim::pdos<2>(
+        U, grid.bands.n_a() * grid.bands.n_b(), omega, options,
+        projected_weights(grid, p, options), progress);
     fill_run(out, p, w);
     return out;
 }
@@ -1788,9 +1810,9 @@ PhononGreensMatrix2D phonon_greens_matrix(
         supercell, {grid.bands.n_a(), grid.bands.n_b()}, p.warnings);
     const auto Rs = lowdim::half_differences<2>(supercell);
     std::vector<std::vector<Eigen::MatrixXcd>> per_R[2];
-    lowdim::greens_per_R<2>(U, grid.bands.n_a() * grid.bands.n_b(), W,
-                            Rs, options, weights_2d(grid, p, options),
-                            per_R, progress);
+    lowdim::greens_per_R<2>(
+        U, grid.bands.n_a() * grid.bands.n_b(), W, Rs, options,
+        projected_weights(grid, p, options), per_R, progress);
     PhononGreensMatrix2D out;
     out.W = W;
     out.supercell = supercell;
@@ -1813,9 +1835,9 @@ PhononDeltaWeights2D phonon_delta_weights(
     const lowdim::Stacked U = stacked_eigenvectors(grid);
     Plan2D p = plan(grid, options, true);
     PhononDeltaWeights2D out;
-    lowdim::delta_weights<2>(U, grid.bands.n_a() * grid.bands.n_b(), W,
-                             options, weights_2d(grid, p, options), out,
-                             progress);
+    lowdim::delta_weights<2>(
+        U, grid.bands.n_a() * grid.bands.n_b(), W, options,
+        projected_weights(grid, p, options), out, progress);
     fill_run(out, p, w);
     return out;
 }

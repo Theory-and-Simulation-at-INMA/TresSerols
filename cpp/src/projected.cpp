@@ -10,6 +10,7 @@
 #include "band_patches.hpp"
 #include "block3_quadrature.hpp"
 #include "blocks.hpp"
+#include "degenerate_groups.hpp"
 #include "gamma.hpp"
 #include "pair_quadrature.hpp"
 #include "phonon_setup.hpp"
@@ -77,6 +78,18 @@ public:
     {
     }
 
+    // with the degenerate groups' averaging: the single bands' weights
+    // kept apart (per node and band, laid out as the diagonal slots),
+    // until fold_single adds their group means to the diagonal
+    void keep_single_apart()
+    {
+        single_.resize(planes_.size());
+    }
+    bool single_apart() const
+    {
+        return !single_.empty();
+    }
+
     // the plane's weights, zero (if not yet allocated)
     void allocate(Index p)
     {
@@ -85,13 +98,42 @@ public:
             return;
         const std::size_t size = n_R_ * plane_ * slots() * n_e_;
         for (int part = 0; part < 2; ++part)
-            if (has(part))
+            if (has(part)) {
                 d[part].assign(size, 0.0);
+                if (single_apart())
+                    single_[p][part].assign(n_R_ * plane_ * n_b_ * n_e_,
+                                            0.0);
+            }
     }
     void release(Index p)
     {
         for (std::vector<Cx>& d : planes_[p])
             std::vector<Cx>().swap(d);
+        if (single_apart())
+            for (std::vector<Cx>& d : single_[p])
+                std::vector<Cx>().swap(d);
+    }
+
+    // a single band's weights at a node, as `at` for its diagonal slot
+    Cx* single_at(int part, Index r, Index node, Index band)
+    {
+        return single_[node / plane_][part].data() +
+               (((node % plane_) * n_b_ + band) * n_R_ + r) * n_e_;
+    }
+    // plane p's single-band weights into its diagonal slots, each band's
+    // replaced by the mean over its degenerate group at the node
+    void fold_single(Index p, const detail::DegenerateGroups& groups)
+    {
+        const Index len = n_R_ * n_e_;
+        for (int part = 0; part < 2; ++part) {
+            if (!has(part))
+                continue;
+            const Cx* src = single_[p][part].data();
+            Cx* dst = planes_[p][part].data();
+            for (Index l = 0; l < plane_; ++l)
+                groups.add_means(p * plane_ + l, src + l * n_b_ * len,
+                                 dst + l * slots() * len, len, len);
+        }
     }
 
     Index slots() const
@@ -174,7 +216,7 @@ public:
 private:
     Index n_R_, plane_, n_b_, n_e_;
     bool want_re_g_;
-    std::vector<std::array<std::vector<Cx>, 2>> planes_;
+    std::vector<std::array<std::vector<Cx>, 2>> planes_, single_;
 };
 
 std::vector<std::array<double, 3>> phases_of(
@@ -215,6 +257,25 @@ struct LeafCache
     std::vector<std::optional<std::vector<Block3Leaf>>> acoustic;
 };
 
+// The bands' degenerate groups at the nodes, with
+// PhononOptions::average_degenerate and some group of two bands or more;
+// null otherwise.
+std::shared_ptr<const detail::DegenerateGroups> degenerate_groups(
+    const PhononGrid& grid, const PhononOptions& options)
+{
+    if (!options.average_degenerate)
+        return nullptr;
+    const BandGrid& bands = grid.bands;
+    const GridShape& shape = bands.shape();
+    auto groups = std::make_shared<const detail::DegenerateGroups>(
+        shape.n_nodes(), bands.n_bands(), options.degenerate_tolerance,
+        [&](Index m, Index b) {
+            const auto [i, j, k] = shape.unflat(m);
+            return bands.value(b, i, j, k);
+        });
+    return groups->any() ? groups : nullptr;
+}
+
 struct Context
 {
     const detail::PhononSetup& setup;
@@ -225,6 +286,8 @@ struct Context
     bool want_re_g;
     detail::ProgressTracker& progress;
     std::shared_ptr<LeafCache> leaves = std::make_shared<LeafCache>();
+    std::shared_ptr<const detail::DegenerateGroups> groups =
+        degenerate_groups(grid, options);
 };
 
 // --- the channels' weights ----------------------------------------------
@@ -260,7 +323,10 @@ void add_single_bands(const Context& ctx, const BandPatches& patches,
                     if (!nw.has(part))
                         continue;
                     const Cx* src = (part ? pv : delta).data();
-                    Cx* dst = nw.at(part, 0, node, band);
+                    // apart, for the degenerate groups' means
+                    Cx* dst = nw.single_apart()
+                                  ? nw.single_at(part, 0, node, band)
+                                  : nw.at(part, 0, node, band);
                     for (Index r = 0; r < n_R; ++r)
                         for (Index w = 0; w < n_e; ++w)
                             dst[r * n_e + w] +=
@@ -766,11 +832,13 @@ void projected(const Context& ctx, const Eigen::VectorXd& energies,
     const Index n_R = ctx.Rs.size(), n_e = energies.size();
     const Index n_planes = shape[0], plane = shape[1] * shape[2];
     const int parts = ctx.want_re_g ? 2 : 1;
-    // per energy: three planes of node weights, and the model's box
+    // per energy: three planes of node weights (and of the single bands'
+    // apart, with the degenerate groups), and the model's box
     const double box = std::pow(2.0 * gamma::BOX + 1.0, 3);
-    const double per_energy = 16.0 * parts * n_R *
-                              (3.0 * plane * 3 * n_bands +
-                               (ctx.setup.gamma_node ? 9 * box : 0));
+    const double slots = ctx.groups ? 4 * n_bands : 3 * n_bands;
+    const double per_energy =
+        16.0 * parts * n_R *
+        (3.0 * plane * slots + (ctx.setup.gamma_node ? 9 * box : 0));
     const Index chunk = std::clamp<Index>(
         Index(ctx.options.projected_memory_mb * (1 << 20) / per_energy),
         1, std::max<Index>(n_e, 1));
@@ -782,6 +850,8 @@ void projected(const Context& ctx, const Eigen::VectorXd& energies,
         const Index nc = std::min(chunk, n_e - w0);
         const Eigen::VectorXd E = energies.segment(w0, nc);
         NodeWeights nw(n_R, shape, n_bands, nc, ctx.want_re_g);
+        if (ctx.groups)
+            nw.keep_single_apart();
         auto stage = [&](const char* name) {
             ctx.progress.stage(name, c, n_chunks, w0);
         };
@@ -791,6 +861,8 @@ void projected(const Context& ctx, const Eigen::VectorXd& energies,
             model = gamma_model_weights(ctx, E);
         }
         auto finish = [&](Index p) {
+            if (ctx.groups)
+                nw.fold_single(p, *ctx.groups);
             if (ctx.setup.gamma_node)
                 add_gamma_model(ctx, model, p, nw);
             contract(nw, w0, p);

@@ -115,6 +115,20 @@ struct PhononOptions
     /// to it: 2 for a branch like \f$q^2\f$, 4 for one like \f$q^4\f$); 1 for
     /// a layer, 2 for a nanowire or nanotube
     int n_flexural = 0;
+    /// projected quantities (phonon_pdos, phonon_greens_matrix,
+    /// phonon_delta_weights, in one, two or three dimensions): at a node
+    /// where bands are degenerate, their eigenvectors are any basis of the
+    /// degenerate subspace, and the bands integrated one by one give the
+    /// node weights that depend on that basis; with this option each such
+    /// weight is replaced by its mean over the band's degenerate group,
+    /// which makes the results independent of the basis. Bands integrated
+    /// jointly (pairs, the acoustic block, the model at \f$\Gamma\f$ in
+    /// three dimensions) are independent of it already, and keep their
+    /// weights. A group: consecutive bands whose \f$W\f$ differ by at most
+    /// `degenerate_tolerance` times the largest \f$|W|\f$ on the grid.
+    /// Ignored by the other paths.
+    bool average_degenerate = false;
+    double degenerate_tolerance = 1e-8;
     /// projected quantities (phonon_pdos, phonon_greens_matrix): the
     /// per-node weights are computed for as many energies at a time as fit
     /// in about this much memory

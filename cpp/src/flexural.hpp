@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 #include <set>
 #include <vector>
@@ -34,6 +35,12 @@ inline void check_options(const PhononOptions& options, Index n_bands)
         !options.gamma_acoustic_radius)
         throw InvalidInput("flexural bands need gamma_acoustic_radius "
                            "(the bands' model at Gamma)");
+    // (not about the flexural bands, but checked with them in one and two
+    // dimensions)
+    if (!(options.degenerate_tolerance >= 0.0) ||
+        !std::isfinite(options.degenerate_tolerance))
+        throw InvalidInput(
+            "degenerate_tolerance must be finite and >= 0");
 }
 
 // The flexural bands: the named ones (each one of the acoustic ones, W = 0
