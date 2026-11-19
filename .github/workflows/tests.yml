@@ -8,16 +8,96 @@ on:
 
 jobs:
   tests:
+    name: tests (${{ matrix.toolchain }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - toolchain: gnu
+            cc: gcc
+            cxx: g++
+            fc: gfortran
+          - toolchain: llvm
+            cc: clang-22
+            cxx: clang++-22
+            fc: flang-22
+          # AMD's LLVM (amdclang + amdflang, AFAR drop), CPU-only: disabled,
+          # - toolchain: amdllvm
+          #   cc: amdclang
+          #   cxx: amdclang++
+          #   fc: amdflang
+          - toolchain: intel
+            cc: icx
+            cxx: icpx
+            fc: ifx
     env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      FC: ${{ matrix.fc }}
       # the dependencies' archives (cmake/Dependencies.cmake), kept between
       # runs: a run downloads them only when that file changes
       TRES_SEROLS_DOWNLOAD_DIR: ${{ github.workspace }}/.deps
     steps:
       - uses: actions/checkout@v4
 
-      - name: Compilers and build tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build gfortran
+      - name: Build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Compilers (GNU)
+        if: matrix.toolchain == 'gnu'
+        run: sudo apt-get install -y gfortran
+
+      # LLVM 22 clang + flang.
+      - name: Compilers (LLVM clang + flang)
+        if: matrix.toolchain == 'llvm'
+        run: |
+          if ! sudo apt-get install -y clang-22 flang-22; then
+            wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+              | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+            echo "deb http://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-22 main" \
+              | sudo tee /etc/apt/sources.list.d/llvm22.list
+            sudo apt-get update
+            sudo apt-get install -y clang-22 flang-22
+          fi
+          clang-22 --version
+          flang-22 --version
+
+      # Note(mrm): this should work for sure but I think the file is too
+      #            big. It is the AMD preproduction the new Flang,
+      #            which includes modern Fortran and OpenMP support (including offload)
+      # - name: Compilers (AMD LLVM amdclang + amdflang)
+      #   if: matrix.toolchain == 'amdllvm'
+      #   env:
+      #     AFAR: therock-afar-24.4.0-multiarch-10.3.0-a71da8f
+      #     AFAR_MD5: 619aea5400b3a1d26995d492c5e9ede5
+      #   run: |
+      #     sudo apt-get install -y lbzip2
+      #     mkdir -p "$HOME/amd"
+      #     rm -f /tmp/amd.md5
+      #     curl -fsSL "https://repo.radeon.com/rocm/misc/flang/${AFAR}.tar.bz2" \
+      #       | tee >(md5sum > /tmp/amd.md5) \
+      #       | lbzip2 -dc | tar -x -C "$HOME/amd"
+      #     until [ -s /tmp/amd.md5 ]; do sleep 1; done
+      #     echo "${AFAR_MD5}  -" | diff - /tmp/amd.md5
+      #     bindir=$(dirname "$(find "$HOME/amd" -name amdflang -type f | head -1)")
+      #     echo "$bindir" >> "$GITHUB_PATH"
+      #     echo "LD_LIBRARY_PATH=$(dirname "$bindir")/lib:${LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+      #     "$bindir/amdflang" --version
+      #     ls "$bindir" | grep -E '^amd(clang|flang)'
+
+      - name: Compilers (Intel oneAPI icx + ifx)
+        if: matrix.toolchain == 'intel'
+        run: |
+          wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
+            | sudo gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
+            | sudo tee /etc/apt/sources.list.d/oneAPI.list
+          sudo apt-get update
+          sudo apt-get install -y intel-oneapi-compiler-dpcpp-cpp intel-oneapi-compiler-fortran
+          # export the oneAPI environment (PATH, libraries) to the later steps
+          source /opt/intel/oneapi/setvars.sh
+          printenv >> "$GITHUB_ENV"
 
       - uses: actions/cache@v4
         with:
@@ -26,10 +106,14 @@ jobs:
 
       - uses: astral-sh/setup-uv@v6
 
+      #  We check that different compilers agree
       - name: Python package and tests
         # the reference data hold to rounding level only on the machine that
         # generated them (tests/test_reference.py)
         env:
+          # TODO(mrm): why this was chosen as the tolerance. Is it justified
+          # by the numerical methods that we used? Is smaller (hopefully) than
+          # compiler and arch diferences?
           TRES_SEROLS_REFERENCE_RTOL: "1e-2"
         run: |
           uv sync --all-groups
@@ -38,7 +122,10 @@ jobs:
       # the C++ suite runs here too: the Fortran build has every C++ test
       - name: C++ library, Fortran interface and their tests
         run: |
-          cmake -S . -B build/fortran -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build/fortran-${{ matrix.toolchain }} -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=$CC -DCMAKE_CXX_COMPILER=$CXX \
+            -DCMAKE_Fortran_COMPILER=$FC \
             -DTRES_SEROLS_BUILD_FORTRAN=ON
-          cmake --build build/fortran
-          ctest --test-dir build/fortran --output-on-failure
+          cmake --build build/fortran-${{ matrix.toolchain }}
+          ctest --test-dir build/fortran-${{ matrix.toolchain }} --output-on-failure
