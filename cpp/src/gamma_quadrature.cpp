@@ -2588,30 +2588,6 @@ struct MomentRay
     }
 };
 
-// A ray's radial moments m [(r (A + 1) + p) 9 + e] times its weight and
-// d^beta, into out[((r n_mon + b) 9 + e) n_W + w].
-void spread_ray(const Ray& ray,
-                const std::vector<std::array<int, 3>>& mons, int A,
-                std::size_t n_R, const std::vector<C>& m,
-                std::size_t n_W, std::size_t w, C* out)
-{
-    const std::size_t n_mon = mons.size();
-    for (std::size_t b = 0; b < n_mon; ++b) {
-        const auto& e = mons[b];
-        double db = ray.weight;
-        for (int ax = 0; ax < 3; ++ax)
-            for (int k = 0; k < e[ax]; ++k)
-                db *= ray.dir[ax];
-        const int p = e[0] + e[1] + e[2];
-        for (std::size_t r = 0; r < n_R; ++r) {
-            const C* src = m.data() + (r * (A + 1) + p) * 9;
-            C* dst = out + ((r * n_mon + b) * 9) * n_W + w;
-            for (int k = 0; k < 9; ++k)
-                dst[k * n_W] += db * src[k];
-        }
-    }
-}
-
 } // namespace
 
 std::vector<std::array<int, 3>> gamma_moment_monomials(int degree)
@@ -2668,12 +2644,78 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
     std::vector<GammaScanStats> t_stats(nthreads);
     long long rays = 0;
 
-    // per-thread outputs (both steps)
-    std::vector<std::vector<C>> t_pv(nthreads), t_delta(nthreads);
-    auto outputs = [&](int tid) {
-        if (t_pv[tid].empty()) {
-            t_pv[tid].assign(size, 0.0);
-            t_delta[tid].assign(size, 0.0);
+    // The rays' moments are computed in parallel, a batch of jobs at a
+    // time, and added to the outputs in a fixed order (the jobs', then the
+    // rays' within a job), in parallel over the outputs' (R, monomial)
+    // pairs: the sums do not depend on the threads. A job is a chunk of a
+    // pyramid's rays at one energy (step 1) or a fixed ray at a block of
+    // energies (step 2).
+    // A job's rays' moments: record i at energy w[i] of ray ray_of[i], its
+    // moments at md and mp + i n_R K, [(r (A + 1) + p) 9 + e]; per ray, its
+    // weight times d^beta (db[ray n_mon + b]).
+    const std::size_t per_record = n_R * std::size_t(K);
+    struct JobMoments
+    {
+        std::vector<std::size_t> w, ray_of;
+        std::vector<double> db;
+        std::vector<C> md, mp;
+    };
+    auto add_ray = [&](const Ray& ray, JobMoments& out) {
+        for (std::size_t b = 0; b < n_mon; ++b) {
+            double db = ray.weight;
+            for (int ax = 0; ax < 3; ++ax)
+                for (int k = 0; k < mons[b][ax]; ++k)
+                    db *= ray.dir[ax];
+            out.db.push_back(db);
+        }
+        return out.db.size() / n_mon - 1;
+    };
+    std::vector<int> mon_degree(n_mon);
+    for (std::size_t b = 0; b < n_mon; ++b)
+        mon_degree[b] = mons[b][0] + mons[b][1] + mons[b][2];
+    // Each thread takes a contiguous range of the (R, monomial) pairs
+    // u = r n_mon + b and goes through the batch's records once, in their
+    // order, adding each into its range: every output entry sees the
+    // records in the same order, whatever the threads.
+    auto add_in_order = [&](const std::vector<JobMoments>& batch) {
+        const std::size_t n_units = n_R * n_mon;
+#ifdef _OPENMP
+#pragma omp parallel num_threads(nthreads)
+#endif
+        {
+#ifdef _OPENMP
+            const std::size_t t = std::size_t(omp_get_thread_num()),
+                              nt = std::size_t(omp_get_num_threads());
+#else
+            const std::size_t t = 0, nt = 1;
+#endif
+            const std::size_t u0 = n_units * t / nt,
+                              u1 = n_units * (t + 1) / nt;
+            for (const JobMoments& job : batch)
+                for (std::size_t i = 0; i < job.w.size(); ++i) {
+                    const std::size_t w = job.w[i];
+                    const double* db =
+                        job.db.data() + job.ray_of[i] * n_mon;
+                    const C* md = job.md.data() + i * per_record;
+                    const C* mp = want_re_g
+                                      ? job.mp.data() + i * per_record
+                                      : nullptr;
+                    for (std::size_t u = u0; u < u1; ++u) {
+                        const std::size_t r = u / n_mon, b = u % n_mon;
+                        const std::size_t src0 =
+                            (r * (degree + 1) + mon_degree[b]) * 9;
+                        C* d_out = delta.data() + u * 9 * nW + w;
+                        const C* sd = md + src0;
+                        for (int k = 0; k < 9; ++k)
+                            d_out[k * nW] += db[b] * sd[k];
+                        if (!mp)
+                            continue;
+                        C* p_out = pv.data() + u * 9 * nW + w;
+                        const C* sp = mp + src0;
+                        for (int k = 0; k < 9; ++k)
+                            p_out[k * nW] += db[b] * sp[k];
+                    }
+                }
         }
     };
 
@@ -2693,79 +2735,118 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
                          turning[p], folds[p].get(), W_query[w],
                          t_stats[thread()], true, lists[task]);
     }
-    // the panels' roots warm-started from the previous (neighbouring) ray
-    // of the pyramid within a chunk, as in scan_gamma_cubes
-    constexpr std::size_t RAY_CHUNK = 16;
-    std::vector<std::array<std::size_t, 3>> chunks; // task, first, end
+    // the jobs: step 1's chunks of RAY_CHUNK consecutive rays of a pyramid
+    // at one energy (the panels' roots warm-started from the previous,
+    // neighbouring ray, as in scan_gamma_cubes); step 2's fixed rays of a
+    // pyramid, each at a block of the energies where the pyramid is plain
+    // (one MomentRay for the block)
+    struct Job
+    {
+        bool fixed;             // step 2
+        std::size_t task;       // step 1: (w, p); step 2: (p, ray)
+        std::size_t first, end; // rays (step 1), energies (step 2)
+        std::size_t n_rays;
+    };
+    constexpr std::size_t RAY_CHUNK = 4;
+    const std::size_t per_ray =
+        n_R * std::size_t(K) * sizeof(C) * (want_re_g ? 2 : 1);
+    // energies per step-2 job: its moments within about 64 MB
+    const std::size_t energy_block = std::max<std::size_t>(
+        1, (std::size_t(64) << 20) / std::max<std::size_t>(per_ray, 1));
+    std::vector<Job> jobs;
     for (std::size_t task = 0; task < lists.size(); ++task)
-        for (std::size_t i = 0; i < lists[task].size(); i += RAY_CHUNK)
-            chunks.push_back(
-                {task, i, std::min(i + RAY_CHUNK, lists[task].size())});
-#ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
-    reduction(+ : rays)
-#endif
-    for (std::size_t ch = 0; ch < chunks.size(); ++ch) {
-        const auto [task, first, end] = chunks[ch];
-        const int w = int(task) / n_pyr;
-        const int tid = thread();
-        GammaScanStats& st = t_stats[tid];
-        outputs(tid);
-        std::vector<C> md(n_R * K), mp(n_R * K);
-        std::vector<RootCache> caches(edges.size());
-        for (std::size_t i = first; i < end; ++i) {
-            const Ray& r = lists[task][i];
-            MomentRay mr(model, r, edges, degree, theta, false);
-            std::fill(md.begin(), md.end(), C(0.0));
-            std::fill(mp.begin(), mp.end(), C(0.0));
-            std::swap(mr.caches, caches);
-            if (far_rule)
-                mr.add_runs(W_query[w], edges, want_re_g, st, md.data(),
-                            mp.data());
-            else
-                mr.add(W_query[w], want_re_g, st, md.data(), mp.data());
-            std::swap(mr.caches, caches);
-            spread_ray(r, mons, degree, n_R, md, nW, w,
-                       t_delta[tid].data());
-            spread_ray(r, mons, degree, n_R, mp, nW, w,
-                       t_pv[tid].data());
-            ++rays;
+        for (std::size_t i = 0; i < lists[task].size();
+             i += RAY_CHUNK) {
+            const std::size_t end =
+                std::min(i + RAY_CHUNK, lists[task].size());
+            jobs.push_back({false, task, i, end, end - i});
+        }
+    for (std::size_t task = 0; task < std::size_t(n_pyr) * 36; ++task) {
+        const std::size_t p = task / 36;
+        for (std::size_t w0 = 0; w0 < nW; w0 += energy_block) {
+            const std::size_t w1 = std::min(w0 + energy_block, nW);
+            std::size_t n = 0;
+            for (std::size_t w = w0; w < w1; ++w)
+                n += plain[w * n_pyr + p] ? 1 : 0;
+            if (n > 0)
+                jobs.push_back({true, task, w0, w1, n});
         }
     }
-
-    // 2. the plain energies ray by ray
-#ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
-    reduction(+ : rays)
-#endif
-    for (int task = 0; task < n_pyr * 36; ++task) {
-        const int p = task / 36;
-        const int tid = thread();
-        GammaScanStats& st = t_stats[tid];
-        outputs(tid);
-        const Ray r =
-            fixed_ray_dir(cube_signs + 3 * (p / 3), p % 3, task % 36);
+    auto run = [&](const Job& job, JobMoments& out) {
+        GammaScanStats& st = t_stats[thread()];
+        out.md.reserve(job.n_rays * per_record);
+        if (want_re_g)
+            out.mp.reserve(job.n_rays * per_record);
+        // without Re G, the PV moments go to scratch
+        thread_local std::vector<C> scratch;
+        auto record = [&](std::size_t w, std::size_t ray, C*& md,
+                          C*& mp) {
+            out.w.push_back(w);
+            out.ray_of.push_back(ray);
+            out.md.resize(out.md.size() + per_record, C(0.0));
+            md = out.md.data() + out.md.size() - per_record;
+            if (want_re_g) {
+                out.mp.resize(out.mp.size() + per_record, C(0.0));
+                mp = out.mp.data() + out.mp.size() - per_record;
+            }
+            else {
+                scratch.assign(per_record, C(0.0));
+                mp = scratch.data();
+            }
+        };
+        C *md = nullptr, *mp = nullptr;
+        if (!job.fixed) {
+            const int w = int(job.task) / n_pyr;
+            std::vector<RootCache> caches(edges.size());
+            for (std::size_t i = job.first; i < job.end; ++i) {
+                const Ray& r = lists[job.task][i];
+                MomentRay mr(model, r, edges, degree, theta, false);
+                record(std::size_t(w), add_ray(r, out), md, mp);
+                std::swap(mr.caches, caches);
+                if (far_rule)
+                    mr.add_runs(W_query[w], edges, want_re_g, st, md,
+                                mp);
+                else
+                    mr.add(W_query[w], want_re_g, st, md, mp);
+                std::swap(mr.caches, caches);
+            }
+            return;
+        }
+        const int p = int(job.task / 36);
+        const Ray r = fixed_ray_dir(cube_signs + 3 * (p / 3), p % 3,
+                                    int(job.task % 36));
         MomentRay mr(model, r, edges, degree, theta, far_rule);
-        std::vector<C> md(n_R * K), mp(n_R * K);
-        for (int w = 0; w < n_W; ++w) {
+        const std::size_t ray = add_ray(r, out);
+        for (std::size_t w = job.first; w < job.end; ++w) {
             if (!plain[w * n_pyr + p])
                 continue;
-            std::fill(md.begin(), md.end(), C(0.0));
-            std::fill(mp.begin(), mp.end(), C(0.0));
-            mr.add(W_query[w], want_re_g, st, md.data(), mp.data());
-            spread_ray(r, mons, degree, n_R, md, nW, w,
-                       t_delta[tid].data());
-            spread_ray(r, mons, degree, n_R, mp, nW, w,
-                       t_pv[tid].data());
-            ++rays;
+            record(w, ray, md, mp);
+            mr.add(W_query[w], want_re_g, st, md, mp);
         }
+    };
+    // batches of about 256 MB of moments, at least one job per thread (a
+    // step-1 job holds RAY_CHUNK rays' moments)
+    const std::size_t batch_rays = std::max<std::size_t>(
+        (std::size_t(256) << 20) / std::max<std::size_t>(per_ray, 1),
+        1);
+    for (std::size_t j0 = 0; j0 < jobs.size();) {
+        std::size_t j1 = j0, n = 0;
+        while (j1 < jobs.size() && (j1 - j0 < std::size_t(nthreads) ||
+                                    n + jobs[j1].n_rays <= batch_rays))
+            n += jobs[j1++].n_rays;
+        std::vector<JobMoments> batch(j1 - j0);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(nthreads)       \
+    reduction(+ : rays)
+#endif
+        for (std::ptrdiff_t j = 0; j < std::ptrdiff_t(j1 - j0); ++j) {
+            run(jobs[j0 + std::size_t(j)], batch[std::size_t(j)]);
+            rays +=
+                static_cast<long long>(batch[std::size_t(j)].w.size());
+        }
+        add_in_order(batch);
+        j0 = j1;
     }
-    for (int t = 0; t < nthreads; ++t)
-        if (!t_pv[t].empty())
-            for (std::size_t i = 0; i < size; ++i) {
-                pv[i] += t_pv[t][i];
-                delta[i] += t_delta[t][i];
-            }
     if (stats) {
         stats->n_rays += rays;
         for (const GammaScanStats& s : t_stats) {
