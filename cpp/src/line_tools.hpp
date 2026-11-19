@@ -106,71 +106,75 @@ inline std::array<double, 2> bernstein_range01(const double* a, int m)
 }
 
 // A root of f in [a, b], where fa = f(a) and fb = f(b) have opposite
-// signs, by Brent's method (inverse quadratic interpolation or the secant,
-// bisection whenever those would not shrink the bracket fast enough): to
-// xtol in the position, or where |f| <= ftol.
+// signs (either end may be the larger), by Chandrupatla's method
+// (T. R. Chandrupatla, Adv. Eng. Softw. 28, 145 (1997)): inverse
+// quadratic interpolation where it is safe, bisection elsewhere. To xtol
+// in the position (the bracket shrunk to xtol + 4 eps |x|), or where
+// |f| <= ftol; the end of the final bracket with the smaller |f|.
+//
+// The bracket is [x1, x2] (x1 the newest point, f1 and f2 of opposite
+// signs) and x3 the point it last dropped; each step tries
+// x = x1 + t (x2 - x1). In the scaled coordinates where x2, x3 -> 0, 1
+// and f2, f3 -> 0, 1, x1 is at xi = (x1 - x2) / (x3 - x2), in (0, 1),
+// and f1 at phi = (f1 - f2) / (f3 - f2). The inverse quadratic x(f)
+// through the three points has a linear derivative; it is positive at f2
+// and at f3, so that the quadratic is monotone and its zero inside the
+// bracket, if and only if phi^2 < xi and (1 - phi)^2 < 1 - xi. Then t is its zero
+// (from the Lagrange form, the weights of x2 and x3); otherwise t = 1/2.
+// t is kept at least the tolerance away from either end, so that every
+// step shrinks the bracket.
 template<class F>
 double bracketed_root(F f, double a, double b, double fa, double fb,
                       double ftol, double xtol = 1e-13)
 {
-    double c = a, fc = fa, d = b - a, e = d;
+    constexpr double EPS = std::numeric_limits<double>::epsilon();
+    if (std::abs(fa) < std::abs(fb)) {
+        std::swap(a, b);
+        std::swap(fa, fb);
+    }
+    // the better end may already do
+    if (fb == 0.0 || std::abs(fb) <= ftol)
+        return b;
+    double x1 = b, f1 = fb, x2 = a, f2 = fa, x3 = a, f3 = fa;
+    double t = 0.5;
     for (int it = 0; it < 100; ++it) {
-        if ((fb > 0.0) == (fc > 0.0)) {
-            c = a;
-            fc = fa;
-            d = e = b - a;
-        }
-        if (std::abs(fc) < std::abs(fb)) {
-            a = b;
-            b = c;
-            c = a;
-            fa = fb;
-            fb = fc;
-            fc = fa;
-        }
-        const double tol1 =
-            2.0 * std::numeric_limits<double>::epsilon() * std::abs(b) +
-            0.5 * xtol;
-        const double m = 0.5 * (c - b);
-        if (std::abs(m) <= tol1 || std::abs(fb) <= ftol)
-            return b;
-        if (std::abs(e) >= tol1 && std::abs(fa) > std::abs(fb)) {
-            // inverse quadratic interpolation, or the secant
-            const double s = fb / fa;
-            double p, q;
-            if (a == c) {
-                p = 2.0 * m * s;
-                q = 1.0 - s;
-            }
-            else {
-                const double qa = fa / fc, r = fb / fc;
-                p = s * (2.0 * m * qa * (qa - r) - (b - a) * (r - 1.0));
-                q = (qa - 1.0) * (r - 1.0) * (s - 1.0);
-            }
-            if (p > 0.0)
-                q = -q;
-            else
-                p = -p;
-            if (2.0 * p < std::min(3.0 * m * q - std::abs(tol1 * q),
-                                   std::abs(e * q))) {
-                e = d;
-                d = p / q;
-            }
-            else {
-                d = m;
-                e = m;
-            }
+        const double x = x1 + t * (x2 - x1);
+        const double fx = f(x);
+        if ((fx > 0.0) == (f1 > 0.0)) {
+            // the root is between x and x2: x1 dropped
+            x3 = x1;
+            f3 = f1;
         }
         else {
-            d = m;
-            e = m;
+            // between x and x1: x2 dropped
+            x3 = x2;
+            f3 = f2;
+            x2 = x1;
+            f2 = f1;
         }
-        a = b;
-        fa = fb;
-        b += std::abs(d) > tol1 ? d : (m > 0.0 ? tol1 : -tol1);
-        fb = f(b);
+        x1 = x;
+        f1 = fx;
+        const bool newest_better = std::abs(f1) <= std::abs(f2);
+        const double x_best = newest_better ? x1 : x2;
+        const double f_best = newest_better ? f1 : f2;
+        if (f_best == 0.0 || std::abs(f_best) <= ftol)
+            return x_best;
+        // the tolerance as a fraction of the bracket
+        const double tl = (2.0 * EPS * std::abs(x_best) + 0.5 * xtol) /
+                          std::abs(x2 - x1);
+        if (tl >= 0.5)
+            return x_best;
+        const double xi = (x1 - x2) / (x3 - x2);
+        const double phi = (f1 - f2) / (f3 - f2);
+        if (phi * phi < xi && (1.0 - phi) * (1.0 - phi) < 1.0 - xi)
+            t = f1 / (f2 - f1) * (f3 / (f2 - f3)) +
+                (x3 - x1) / (x2 - x1) * (f1 / (f3 - f1)) *
+                    (f2 / (f3 - f2));
+        else
+            t = 0.5;
+        t = std::min(std::max(t, tl), 1.0 - tl);
     }
-    return b;
+    return std::abs(f1) <= std::abs(f2) ? x1 : x2;
 }
 
 inline void gauss_legendre_interval(double lo, double hi, double x[6],
