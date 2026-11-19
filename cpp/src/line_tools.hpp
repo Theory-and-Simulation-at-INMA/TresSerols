@@ -35,8 +35,10 @@ constexpr double REAL_TOL = 1e-9;
 constexpr double INTERVAL_EPS = 1e-12;
 
 // Gauss-Legendre rules on [0, 1] with n = 4 ... 128 nodes
-// (nodes by Newton's method on P_n; weights 1 / ((1 - x^2) P_n'(x)^2) for
-// x in [-1, 1]), for the far-line rule.
+// (nodes by Newton's method on P_n from the classical asymptotic
+// approximation of its zeros, cos(pi (i + 3/4) / (n + 1/2)); weights
+// 1 / ((1 - x^2) P_n'(x)^2) for x in [-1, 1], half of Abramowitz and
+// Stegun's 25.4.29 for the interval of length 1), for the far-line rule.
 constexpr int N_GAUSS_RULES = 11;
 constexpr int GAUSS_RULE_SIZES[N_GAUSS_RULES] = {4,  6,  8,  12, 16, 24,
                                                  32, 48, 64, 96, 128};

@@ -16,7 +16,12 @@ namespace tres_serols::accurate
 
 using C = std::complex<double>;
 
-// double-double: hi + lo, |lo| <= ulp(hi) / 2
+// double-double: hi + lo, |lo| <= ulp(hi) / 2. The error-free sum is
+// Knuth's (The Art of Computer Programming, vol. 2, sec. 4.2.2) and the
+// error-free product Dekker's (Numer. Math. 18, 224 (1971)), here by a
+// fused multiply-add; the names two_sum and quick_two_sum, and the
+// double-double sum below, follow Hida, Li and Bailey's QD library
+// (Proc. 15th IEEE Symp. Computer Arithmetic, 155 (2001)).
 struct DD
 {
     double hi, lo;
