@@ -230,3 +230,85 @@ TEST(AverageDegenerate, OffByDefaultAndChecked)
         phonon_greens_matrix(l.grid(), c.energies(2), {1, 1}, o),
         InvalidInput);
 }
+
+namespace
+{
+
+// whether two series of matrices are identical, bit for bit
+bool identical(const std::vector<Eigen::MatrixXcd>& a,
+               const std::vector<Eigen::MatrixXcd>& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t w = 0; w < a.size(); ++w)
+        if (!(a[w].array() == b[w].array()).all())
+            return false;
+    return true;
+}
+
+} // namespace
+
+// The averaging runs after the threads are done with each node plane (3D)
+// or chunk (2D), in a fixed order: the results do not depend on the number
+// of threads, bit for bit, with the option as without it (3D with pairs,
+// 2D with the model at Gamma; a small memory bound for several chunks of
+// energies). The 3D model at Gamma sums its rays' moments per thread, in
+// an order that depends on the scheduling (making it fixed was tried and
+// set aside): there, agreement to rounding only.
+TEST(AverageDegenerate, ResultsDoNotDependOnTheThreads)
+{
+    const SimpleCubic c(6);
+    const Eigen::VectorXd W = c.energies(4);
+    for (bool average : {false, true})
+        for (bool gamma : {false, true}) {
+            if (gamma && !average)
+                continue; // (the scan at Gamma: the option's case only)
+            PhononOptions o;
+            o.max_depth = 2;
+            o.average_degenerate = average;
+            o.projected_memory_mb = 0.05;
+            if (gamma)
+                o.gamma_acoustic_radius = 1;
+            o.num_threads = 1;
+            const PhononGreensMatrix one =
+                phonon_greens_matrix(c.grid(), W, {2, 1, 1}, o);
+            o.num_threads = 5;
+            const PhononGreensMatrix many =
+                phonon_greens_matrix(c.grid(), W, {2, 1, 1}, o);
+            if (gamma) {
+                EXPECT_LT(largest_change(one.delta, many.delta), 1e-13)
+                    << "average " << average;
+                EXPECT_LT(largest_change(one.pv, many.pv), 1e-13)
+                    << "average " << average;
+            }
+            else {
+                EXPECT_TRUE(identical(one.delta, many.delta))
+                    << "average " << average;
+                EXPECT_TRUE(identical(one.pv, many.pv))
+                    << "average " << average;
+            }
+        }
+    const SquareLayer l(8);
+    const double top = *std::max_element(l.W.begin(), l.W.end());
+    const Eigen::VectorXd W2 = Eigen::VectorXd::LinSpaced(5, 0.1, top);
+    for (bool average : {false, true}) {
+        PhononOptions o;
+        o.max_depth = 3;
+        o.gamma_acoustic_radius = 2;
+        o.n_flexural = 1;
+        o.average_degenerate = average;
+        o.projected_memory_mb = 0.05;
+        o.num_threads = 1;
+        const PhononGreensMatrix2D one =
+            phonon_greens_matrix(l.grid(), W2, {2, 2}, o);
+        for (int threads : {5}) {
+            o.num_threads = threads;
+            const PhononGreensMatrix2D many =
+                phonon_greens_matrix(l.grid(), W2, {2, 2}, o);
+            EXPECT_TRUE(identical(one.delta, many.delta))
+                << "2D, average " << average << ", threads " << threads;
+            EXPECT_TRUE(identical(one.pv, many.pv))
+                << "2D, average " << average << ", threads " << threads;
+        }
+    }
+}
