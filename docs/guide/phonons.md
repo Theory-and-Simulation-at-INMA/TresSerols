@@ -233,10 +233,11 @@ degenerate at some nodes while the plan treats the pairs (2, 3) and
 (4, 5) jointly: a change of basis within {3, 4} mixes a band of one pair
 with a band of the other, and both pairs' frames change with it. On
 silicon's 6³ grid (pairs on, no model at $\Gamma$) a random basis at the
-degenerate nodes moves the one-cell Green's matrix by about 1 % ($\Gamma^\delta$)
-and 3 % ($\Gamma^{PV}$) of its largest entry without the option, and by
-$1.5 \times 10^{-5}$ and $8.5 \times 10^{-5}$ with it, all of it from those
-12 nodes. The acoustic model at $\Gamma$ keeps a smaller dependence of its
+degenerate nodes moves the one-cell Green's matrix by 1 % to 1.5 % ($\Gamma^\delta$)
+and 2 % to 3.5 % ($\Gamma^{PV}$) of its largest entry without the option,
+and by $10^{-5}$ to a few times $10^{-4}$ with it, depending on the
+basis, all of it from those 12 nodes; with the pairs off
+(`allowed_pairs=()`) the option leaves only rounding. The acoustic model at $\Gamma$ keeps a smaller dependence of its
 principal-value part on a large change of basis of the acoustic bands, of
 the order of $10^{-10}$ of the largest entry on the simple-cubic test
 crystal.
