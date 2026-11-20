@@ -436,7 +436,10 @@ ThreePhononWeights ThreePhononIntegrator::Impl::weights(
 #pragma omp for schedule(dynamic)
 #endif
         for (std::size_t t = 0; t < tasks.size(); ++t) {
-            const auto [j, k, cube] = tasks[t];
+            // plain variables, not a structured binding: the lambdas below
+            // capture j and k (a C++20 feature for bindings)
+            const Index j = tasks[t][0], k = tasks[t][1],
+                        cube = tasks[t][2];
             const auto c = shape.unflat(cube);
             // the third phonon's cube and the map of local coordinates
             std::array<Index, 3> c2;
