@@ -17,14 +17,16 @@ documentation, with the gallery's examples run, builds with
 `uv run --group docs sphinx-build -W docs docs/_build/html` (Doxygen and
 LaTeX with dvisvgm are needed).
 
-All three suites must pass before a change is merged. The CI runs them,
-and builds the documentation, when a release tag (`v*`) is pushed; to
-run it on a commit before tagging, start the workflows by hand ("Run
-workflow" on the repository's Actions page, or `gh workflow run
-tests.yml`). `tests.yml` builds with GCC (all three suites) and with clang
-and flang (C++ and Fortran). The C++ and Fortran suites with Intel's
-oneAPI compilers run only by hand (`gh workflow run intel.yml`), never on
-tags: the job installs the compilers each time.
+All three suites must pass before a change is merged. The CI runs only
+by hand ("Run workflow" on the repository's Actions page, or
+`gh workflow run <name>.yml`), on any commit, with four workflows:
+
+| Workflow | Toolchain | Runs |
+|---|---|---|
+| `gnu.yml` | GCC and gfortran | all three suites |
+| `llvm.yml` | clang, flang and LLVM's OpenMP (21) | C++ and Fortran |
+| `intel.yml` | Intel oneAPI (icx, icpx, ifx), installed on each run | C++ and Fortran |
+| `docs.yml` | — | the documentation, as a check |
 
 ## Reference data
 

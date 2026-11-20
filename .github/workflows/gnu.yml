@@ -1,0 +1,47 @@
+name: gnu
+
+# By hand only ("Run workflow", or `gh workflow run gnu.yml`): GCC and
+# gfortran, the Python package and every test.
+on:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: tests (gnu)
+    runs-on: ubuntu-latest
+    env:
+      # the dependencies' archives (cmake/Dependencies.cmake), kept between
+      # runs: a run downloads them only when that file changes
+      TRES_SEROLS_DOWNLOAD_DIR: ${{ github.workspace }}/.deps
+      CC: gcc
+      CXX: g++
+      FC: gfortran
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilers and build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build gfortran
+
+      - uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-tests-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Python package and tests
+        # the reference data hold to rounding level only on the machine that
+        # generated them (tests/test_reference.py)
+        env:
+          TRES_SEROLS_REFERENCE_RTOL: "1e-2"
+        run: |
+          uv sync --all-groups
+          uv run pytest -q -rP
+
+      # the C++ suite runs here too: the Fortran build has every C++ test
+      - name: C++ library, Fortran interface and their tests
+        run: |
+          cmake -S . -B build/fortran -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DTRES_SEROLS_BUILD_FORTRAN=ON
+          cmake --build build/fortran
+          ctest --test-dir build/fortran --output-on-failure

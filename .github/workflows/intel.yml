@@ -1,7 +1,7 @@
 name: intel
 
-# By hand only ("Run workflow", or `gh workflow run intel.yml`), never on
-# tags: the C++ and Fortran tests with Intel's oneAPI compilers (icx, icpx,
+# By hand only ("Run workflow", or `gh workflow run intel.yml`): the C++
+# and Fortran tests with Intel's oneAPI compilers (icx, icpx,
 # ifx), installed from Intel's apt repository on each run (a few minutes;
 # the build gives them -fp-model=precise, CMakeLists.txt).
 on:
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       # the dependencies' archives (cmake/Dependencies.cmake), shared with
-      # tests.yml
+      # the other workflows
       TRES_SEROLS_DOWNLOAD_DIR: ${{ github.workspace }}/.deps
     steps:
       - uses: actions/checkout@v4

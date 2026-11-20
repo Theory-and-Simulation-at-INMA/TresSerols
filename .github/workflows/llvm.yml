@@ -1,0 +1,45 @@
+name: llvm
+
+# By hand only ("Run workflow", or `gh workflow run llvm.yml`): clang,
+# flang, LLVM's OpenMP runtime and lld
+# 21 from apt.llvm.org (whose repositories follow the Ubuntu release, hence
+# the fixed image); the C++ and Fortran tests, which build the same C++
+# code as the Python package.
+on:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: tests (llvm)
+    runs-on: ubuntu-24.04
+    env:
+      # the dependencies' archives (cmake/Dependencies.cmake), shared with
+      # the other workflows
+      TRES_SEROLS_DOWNLOAD_DIR: ${{ github.workspace }}/.deps
+      CC: clang-21
+      CXX: clang++-21
+      FC: flang-21
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilers and build tools
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 21
+          sudo apt-get install -y ninja-build flang-21 libomp-21-dev lld-21
+          $CC --version
+          $FC --version
+
+      - uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-tests-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      # the C++ suite runs here too: the Fortran build has every C++ test
+      - name: C++ library, Fortran interface and their tests
+        run: |
+          cmake -S . -B build/fortran -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DTRES_SEROLS_BUILD_FORTRAN=ON -DCMAKE_LINKER_TYPE=LLD
+          cmake --build build/fortran
+          ctest --test-dir build/fortran --output-on-failure
