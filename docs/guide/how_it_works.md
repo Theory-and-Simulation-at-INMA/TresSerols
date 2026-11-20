@@ -56,7 +56,16 @@ its accuracy.
    inside the face or just past its end. This covers the energies just
    outside a leaf's range, where the band comes close to them: the plain
    rule resolves them poorly, and shrinking the leaves does not help, a
-   near miss being always next to the energy's level set.
+   near miss being always next to the energy's level set. The same holds
+   where the level set itself turns ($\partial W/\partial x = 0$ along the
+   safe axis) just beyond a face: the lines' $1/|\partial W/\partial x|$
+   then has a square-root singularity just past the ends of the
+   transverse segments. That point is estimated to second order and
+   refined by Newton's method on the tricubic; where it lies within reach
+   of a segment's end, the rule there takes a piece of half its distance
+   graded towards the end, then plain pieces doubling in length. The 2D
+   quadrature (contours instead of surfaces) does the same on its
+   transverse lines.
 
 4. **Scan and assembly** (`cpp/src/bands.cpp`). Steps 1–3 for every (band,
    cube) pair, parallelized with OpenMP, then the volume, prefactor and
