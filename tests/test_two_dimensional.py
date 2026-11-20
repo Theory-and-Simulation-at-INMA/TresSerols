@@ -20,6 +20,7 @@ from tres_serols import (
     InvalidInput,
     PhononGrid,
     ThreePhononIntegrator,
+    TresSerolsWarning,
     band_delta_weights,
     band_dos,
     band_greens,
@@ -184,8 +185,12 @@ def test_phonons_acoustic_model():
         d.dos.per_channel,
         rtol=1e-4,
     )
-    with pytest.warns(UserWarning, match="rotational invariance"):
-        phonon_dos(layer(16, eps=0.05), np.sqrt(W), gamma_acoustic_radius=2)
+    # the broken model also leaves the window's model non-monotonic
+    with pytest.warns(TresSerolsWarning, match="not monotonic"):
+        with pytest.warns(TresSerolsWarning, match="rotational invariance"):
+            phonon_dos(
+                layer(16, eps=0.05), np.sqrt(W), gamma_acoustic_radius=2
+            )
     with pytest.raises(InvalidInput, match="eigenvectors"):
         phonon_pdos(grid, np.sqrt(W))
 
@@ -366,7 +371,10 @@ def test_operators_without_translations_vanish_as_they_should():
         mirror=mirror,
     )
     W = 0.02 * 4.0 ** -np.arange(4)
-    m = phonon_greens_matrix(grid, W, (1, 1), gamma_acoustic_radius=2)
+    # no velocity matrices: finite differences where the sectors' bands
+    # are degenerate
+    with pytest.warns(TresSerolsWarning, match="finite differences"):
+        m = phonon_greens_matrix(grid, W, (1, 1), gamma_acoustic_radius=2)
     assert m.acoustic_joint is not None and m.acoustic_joint["block"]
     assert len(m.acoustic_models) == 1
     assert not any("anchored" in w for w in m.warnings)
@@ -394,16 +402,18 @@ def test_mirror_sectors():
     grid = layer_grid(dyn, 16, eigenvectors=True)
     W = np.array([1.0, 2.2, 3.4])
     plain = phonon_greens(grid, W)
-    sorted_ = phonon_greens(
-        PhononGrid(
-            grid.values,
-            grid.gradients,
-            eigenvectors=grid.eigenvectors,
-            velocity_matrices=grid.velocity_matrices,
-            mirror=M,
-        ),
-        W,
-    )
+    # the sectors' bands cross: finite differences there
+    with pytest.warns(TresSerolsWarning, match="finite differences"):
+        sorted_ = phonon_greens(
+            PhononGrid(
+                grid.values,
+                grid.gradients,
+                eigenvectors=grid.eigenvectors,
+                velocity_matrices=grid.velocity_matrices,
+                mirror=M,
+            ),
+            W,
+        )
     assert sorted_.sectors == (1,) and plain.sectors == ()
     assert sorted_.channel_labels == ("even-0", "odd-0")
     np.testing.assert_allclose(sorted_.im_g.total, plain.im_g.total, rtol=1e-3)
@@ -490,7 +500,9 @@ def test_graphene_projected():
         p.pdos[:3], p.pdos[3:], rtol=1e-3, atol=1e-12 * p.pdos.max()
     )
     np.testing.assert_allclose(p.pdos[0, :3], p.pdos[1, :3], rtol=1e-2)
-    plain = phonon_pdos(grid, omega[:2])
+    # without the model at Gamma (and warned so)
+    with pytest.warns(TresSerolsWarning, match="go negative"):
+        plain = phonon_pdos(grid, omega[:2])
     assert np.abs(plain.pdos[0] / plain.pdos[1] - 1).max() > 0.05
 
 
@@ -549,8 +561,10 @@ def test_mos2_rotational_invariance():
         pytest.skip("no MoS2 data")
     omega = np.array([0.1])
     raw = layer_grid(phonopy_layer(data, "FORCE_CONSTANTS.fixed", 7), 12)
-    with pytest.warns(UserWarning, match="rotational invariance"):
-        phonon_dos(raw, omega, gamma_acoustic_radius=2)
+    # the broken model also leaves the window's model non-monotonic
+    with pytest.warns(TresSerolsWarning, match="not monotonic"):
+        with pytest.warns(TresSerolsWarning, match="rotational invariance"):
+            phonon_dos(raw, omega, gamma_acoustic_radius=2)
     fixed = layer_grid(
         phonopy_layer(data, "FORCE_CONSTANTS.rotational", 7), 12
     )

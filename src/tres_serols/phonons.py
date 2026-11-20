@@ -35,7 +35,7 @@ import numpy as np
 
 from . import _core
 from ._degeneracy import ChannelPlan, DegeneracyReport
-from .exceptions import InvalidInput
+from .exceptions import InvalidInput, TresSerolsWarning
 from .grid import PhononGrid
 from .spectra import _append_doc
 
@@ -600,7 +600,7 @@ def _run(
             degenerate_tolerance,
         )
         for w in r["warnings"]:
-            warnings.warn(w, stacklevel=3)
+            warnings.warn(w, TresSerolsWarning, stacklevel=3)
         return _result(path, r, shared, points, grid.shape, supercell)
     if len(flexural_bands) > 0 or n_flexural != 0:
         raise InvalidInput(
@@ -638,7 +638,7 @@ def _run(
         degenerate_tolerance=float(degenerate_tolerance),
     )
     for w in r["warnings"]:
-        warnings.warn(w, stacklevel=3)
+        warnings.warn(w, TresSerolsWarning, stacklevel=3)
     channels = tuple(tuple(int(b) for b in c) for c in r["channels"])
     labels = grid.labels or tuple(f"band-{b}" for b in range(grid.n_bands))
     stats = {p: dict(s) for p, s in r["pair_stats"].items()}

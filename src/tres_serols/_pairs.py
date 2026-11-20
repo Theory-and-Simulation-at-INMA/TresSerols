@@ -374,12 +374,15 @@ def warn_if_not_periodic(gauge) -> None:
     :math:`q_i = 0` planes are special.)"""
     import warnings
 
+    from .exceptions import TresSerolsWarning
+
     across, inside = gauge
     if np.isfinite(across) and across < inside - 0.2:
         warnings.warn(
             f"the eigenvectors do not look periodic in reduced coordinates "
             f"(median subspace overlap {across:.2f} across the cell edge vs "
-            f"{inside:.2f} inside); see PairGridData / remove_position_phases"
+            f"{inside:.2f} inside); see PairGridData / remove_position_phases",
+            TresSerolsWarning,
         )
 
 

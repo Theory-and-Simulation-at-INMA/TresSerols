@@ -66,6 +66,12 @@ integrated alone), a pair (in its block's cubes) or the acoustic bands (in
 the $\Gamma$ treatment's cubes). The rows are partial and add up to the
 totals; `channels` and `channel_labels` say which is which.
 
+What a run finds questionable but survives (a model that cannot follow a
+band, a fallback taken) it reports in the result's `warnings` and, in
+Python, as a `TresSerolsWarning`, a `UserWarning` of its own:
+`warnings.simplefilter("error", TresSerolsWarning)` makes every one an
+error, without touching other packages' warnings.
+
 ## Projected quantities
 
 Two more paths weight the integrals by the eigenvectors $U(\mathbf q)$ (of

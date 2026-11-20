@@ -16,6 +16,7 @@ from tres_serols import (
     BandGrid,
     InvalidInput,
     PhononGrid,
+    TresSerolsWarning,
     band_dos,
     band_greens,
     phonon_delta_weights,
@@ -131,8 +132,10 @@ def test_phonons_acoustic_model():
         d.dos.per_channel,
         rtol=1e-10,
     )
-    with pytest.warns(UserWarning, match="rotational invariance"):
-        phonon_dos(wire(48, eps=0.05), np.sqrt(W), gamma_acoustic_radius=2)
+    # the broken model also leaves the window's model non-monotonic
+    with pytest.warns(TresSerolsWarning, match="not monotonic"):
+        with pytest.warns(TresSerolsWarning, match="rotational invariance"):
+            phonon_dos(wire(48, eps=0.05), np.sqrt(W), gamma_acoustic_radius=2)
     with pytest.raises(InvalidInput, match="eigenvectors"):
         phonon_pdos(grid, np.sqrt(W))
 

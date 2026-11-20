@@ -1,5 +1,6 @@
-"""Exceptions of tres_serols. Errors raised in the C++ core arrive as these
-classes too."""
+"""Exceptions and warnings of tres_serols. Errors raised in the C++ core
+arrive as these classes too, and its warnings as
+:class:`TresSerolsWarning`."""
 
 from __future__ import annotations
 
@@ -22,6 +23,14 @@ class GammaIsolationError(InvalidInput):
 
 class IntegrationError(TresSerolsError, RuntimeError):
     """The integration itself failed."""
+
+
+class TresSerolsWarning(UserWarning):
+    """A warning about the input or the result (a model that cannot follow
+    a band, a fallback taken, a suspicious gauge): the computation goes on.
+    A :class:`UserWarning`, so filters for those catch it too; to turn only
+    these into errors: ``warnings.simplefilter("error",
+    TresSerolsWarning)``."""
 
 
 # the phonon layer's historical name for shape errors

@@ -65,3 +65,8 @@ line_length = 79
 
 [tool.black]
 line_length = 79
+
+[tool.pytest.ini_options]
+# a warning of the library's own that no test expects (pytest.warns) fails
+# the test; other packages' warnings are only reported
+filterwarnings = ["error::tres_serols.TresSerolsWarning"]

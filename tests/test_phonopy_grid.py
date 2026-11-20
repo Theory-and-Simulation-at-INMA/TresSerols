@@ -42,6 +42,8 @@ def unstable():
     return ph
 
 
+# phonopy's own warning about the toy crystal of the fixture
+@pytest.mark.filterwarnings("ignore:.*Point group symmetries")
 @pytest.mark.parametrize("modes", [False, True])
 @pytest.mark.parametrize("chunk", [1, 3, 4096])
 def test_unstable_modes_keep_their_sign(unstable, modes, chunk):

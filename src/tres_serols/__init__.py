@@ -39,6 +39,7 @@ from .exceptions import (
     IntegrationError,
     InvalidInput,
     TresSerolsError,
+    TresSerolsWarning,
 )
 from .grid import BandGrid, PhononGrid
 from .phonons import (
@@ -134,6 +135,7 @@ __all__ = [
     "section_vectors",
     "GammaIsolationError",
     "TresSerolsError",
+    "TresSerolsWarning",
     "InvalidInput",
     "GridShapeError",
     "IntegrationError",
