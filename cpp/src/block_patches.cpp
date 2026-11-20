@@ -97,7 +97,10 @@ PairPatches pair_patches(const BlockInput& in,
     out.gauge = gauge_check(edges, s);
     out.overlap = stencil_overlap(block, edges);
 
-    const auto [lo, hi] = patch_window(options);
+    // plain variables: clang cannot capture structured bindings in OpenMP
+    // regions
+    const std::array<int, 2> window = patch_window(options);
+    const int lo = window[0], hi = window[1];
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
     num_threads(threads(num_threads))
@@ -128,7 +131,10 @@ Block3Patches block3_patches(
     out.gauge = gauge_check(edges, s);
     out.coeffs.resize(cubes.size());
     out.overlap.resize(cubes.size());
-    const auto [lo, hi] = patch_window(options);
+    // plain variables: clang cannot capture structured bindings in OpenMP
+    // regions
+    const std::array<int, 2> window = patch_window(options);
+    const int lo = window[0], hi = window[1];
     const Index m = static_cast<Index>(cubes.size());
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
