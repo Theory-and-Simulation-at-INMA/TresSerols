@@ -36,6 +36,17 @@ if(TRES_SEROLS_BUILD_PYTHON)
     set(TRES_SEROLS_BUILD_FORTRAN OFF)
 endif()
 
+# Intel's compilers (icx, icpx, ifx) default to fast floating point
+# (reassociation, no NaN or infinity, denormals flushed to zero), under
+# which the root finders and quadratures miss their tolerances (by up to
+# 5e-7 in the tests); their precise model rounds as GCC and clang do. Every
+# target here, and OpenBLAS (cmake/Dependencies.cmake).
+set(TRES_SEROLS_INTEL_PRECISE "-fp-model=precise")
+add_compile_options(
+    "$<$<COMPILE_LANG_AND_ID:C,IntelLLVM>:${TRES_SEROLS_INTEL_PRECISE}>"
+    "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>:${TRES_SEROLS_INTEL_PRECISE}>"
+    "$<$<COMPILE_LANG_AND_ID:Fortran,IntelLLVM>:${TRES_SEROLS_INTEL_PRECISE}>")
+
 find_package(OpenMP COMPONENTS C CXX)
 include(GNUInstallDirs)
 
