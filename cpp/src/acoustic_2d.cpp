@@ -378,15 +378,17 @@ Sums sum(const Sums& a, const Sums& b)
     return s;
 }
 
-Sums across(const Model& mo, int side, double t0, double t1, double W,
-            bool want_re_g, bool want_velocity = false)
+// the rays across the interval by patch_2d::transverse_rule (graded towards
+// a turning point of the isocontour just beyond an end)
+Sums across(const Model& mo, int side, const patch_2d::Interval& iv,
+            double W, bool want_re_g, bool want_velocity = false)
 {
     Sums s;
-    const double h = t1 - t0;
-    for (int i = 0; i < 6; ++i) {
-        const double t = 0.5 * (line::GL6_X[i] + 1.0);
-        const double x = t0 + h * t * t * (3.0 - 2.0 * t);
-        const double w = 0.5 * line::GL6_W[i] * h * 6.0 * t * (1.0 - t);
+    double xs[patch_2d::MAX_TRANSVERSE_NODES],
+        ws[patch_2d::MAX_TRANSVERSE_NODES];
+    const int nq = patch_2d::transverse_rule(iv, xs, ws);
+    for (int i = 0; i < nq; ++i) {
+        const double x = xs[i], w = ws[i];
         for (double eps : {1.0, -1.0}) {
             const Sums r = side == 0 ? ray(mo, eps, eps * x, W,
                                            want_re_g, want_velocity)
@@ -403,18 +405,19 @@ Sums across(const Model& mo, int side, double t0, double t1, double W,
 }
 
 // The final intervals are appended to `intervals` if given. (Refined by
-// N, g and Re G only: the velocity tensor rides on the points of g.)
-Sums across_adaptive(const Model& mo, int side, double t0, double t1,
-                     double W, bool want_re_g, const Sums& whole,
-                     int depth,
-                     std::vector<std::array<double, 2>>* intervals,
+// N, g and Re G only: the velocity tensor rides on the points of g. The
+// halves keep the interval's turning points at its own ends.)
+Sums across_adaptive(const Model& mo, int side,
+                     const patch_2d::Interval& iv, double W,
+                     bool want_re_g, const Sums& whole, int depth,
+                     std::vector<patch_2d::Interval>* intervals,
                      bool want_velocity = false)
 {
-    const double tm = 0.5 * (t0 + t1);
-    const Sums l = across(mo, side, t0, tm, W, want_re_g,
-                          want_velocity),
-               r = across(mo, side, tm, t1, W, want_re_g,
-                          want_velocity);
+    const double tm = 0.5 * (iv.t0 + iv.t1);
+    const patch_2d::Interval lo{iv.t0, tm, iv.below},
+        hi{tm, iv.t1, patch_2d::Interval{}.below, iv.above};
+    const Sums l = across(mo, side, lo, W, want_re_g, want_velocity),
+               r = across(mo, side, hi, W, want_re_g, want_velocity);
     const Sums s = sum(l, r);
     auto close = [](double a, double b) {
         return std::abs(a - b) <=
@@ -423,21 +426,38 @@ Sums across_adaptive(const Model& mo, int side, double t0, double t1,
     if (depth <= 0 || (close(s.n, whole.n) && close(s.g, whole.g) &&
                        (!want_re_g || close(s.re, whole.re)))) {
         if (intervals) {
-            intervals->push_back({t0, tm});
-            intervals->push_back({tm, t1});
+            intervals->push_back(lo);
+            intervals->push_back(hi);
         }
         return s;
     }
-    const Sums a = across_adaptive(mo, side, t0, tm, W, want_re_g, l,
+    const Sums a = across_adaptive(mo, side, lo, W, want_re_g, l,
                                    depth - 1, intervals, want_velocity),
-               b = across_adaptive(mo, side, tm, t1, W, want_re_g, r,
+               b = across_adaptive(mo, side, hi, W, want_re_g, r,
                                    depth - 1, intervals, want_velocity);
     return sum(a, b);
 }
 
-// The window's integrals on one side, and its final intervals in t.
+// P(sigma) = det(W - H) along the side's ray at t (x = sigma (1, t) or
+// sigma (t, 1)), padded with zeros to n coefficients
+std::vector<double> side_ray(const Model& mo, int side, double t,
+                             double W, std::size_t n)
+{
+    std::vector<double> P = side == 0
+                                ? ray_polys(mo, 1.0, t, W, false).P
+                                : ray_polys(mo, t, 1.0, W, false).P;
+    P.resize(std::max(n, P.size()), 0.0);
+    return P;
+}
+
+// The window's integrals on one side, and its final intervals in t: cut
+// at the window's corners and where the isocontour meets the side, each
+// with how far beyond its ends the isocontour turns, i.e. reaches dP/dsigma
+// = 0 along the rays (patch_2d::ray_turning_point, the coefficients'
+// t-derivatives by central differences): at a side crossing the ray's
+// root is its end, sigma = 1; at a corner, its roots in [0, 1].
 Sums side_integrals(const Model& mo, int side, double W, bool want_re_g,
-                    std::vector<std::array<double, 2>>* intervals,
+                    std::vector<patch_2d::Interval>* intervals,
                     bool want_velocity = false)
 {
     std::vector<double> cuts{-1.0, 1.0};
@@ -452,14 +472,47 @@ Sums side_integrals(const Model& mo, int side, double W, bool want_re_g,
                 cuts.push_back(z[k].real());
     }
     std::sort(cuts.begin(), cuts.end());
+    const double inf = std::numeric_limits<double>::infinity(),
+                 dt = 1e-5;
+    std::vector<double> below(cuts.size(), inf),
+        above(cuts.size(), inf);
+    for (std::size_t k = 0; k < cuts.size(); ++k) {
+        const double t = cuts[k];
+        std::vector<double> P = side_ray(mo, side, t, W, 0);
+        const std::vector<double> Pp = side_ray(mo, side, t + dt, W,
+                                                P.size()),
+                                  Pm = side_ray(mo, side, t - dt, W,
+                                                P.size());
+        P.resize(Pp.size(), 0.0);
+        std::vector<double> dP(P.size());
+        for (std::size_t j = 0; j < P.size(); ++j)
+            dP[j] = (Pp[j] - Pm[j]) / (2.0 * dt);
+        const int n = int(P.size());
+        if (std::abs(t) < 1.0) {
+            patch_2d::ray_turning_point(P.data(), dP.data(), n, 1.0,
+                                        below[k], above[k]);
+            continue;
+        }
+        if (n < 2)
+            continue;
+        std::vector<Cx> z(P.size());
+        const int nz = poly_roots(P.data(), n - 1, z.data());
+        for (int r = 0; r < nz; ++r)
+            if (std::abs(z[r].imag()) < 1e-9 && z[r].real() >= 0.0 &&
+                z[r].real() <= 1.0)
+                patch_2d::ray_turning_point(P.data(), dP.data(), n,
+                                            z[r].real(), below[k],
+                                            above[k]);
+    }
     Sums out;
     for (std::size_t k = 0; k + 1 < cuts.size(); ++k) {
-        const double t0 = cuts[k], t1 = cuts[k + 1];
-        if (t1 - t0 <= 1e-14)
+        const patch_2d::Interval iv{cuts[k], cuts[k + 1], below[k],
+                                    above[k + 1]};
+        if (iv.t1 - iv.t0 <= 1e-14)
             continue;
         const Sums s = across_adaptive(
-            mo, side, t0, t1, W, want_re_g,
-            across(mo, side, t0, t1, W, want_re_g, want_velocity),
+            mo, side, iv, W, want_re_g,
+            across(mo, side, iv, W, want_re_g, want_velocity),
             MAX_REFINE, intervals, want_velocity);
         out = sum(out, s);
     }
@@ -468,10 +521,10 @@ Sums side_integrals(const Model& mo, int side, double W, bool want_re_g,
 
 } // namespace
 
-std::vector<std::array<double, 2>> intervals(const Model& mo, int side,
-                                             double W, bool want_re_g)
+std::vector<patch_2d::Interval> intervals(const Model& mo, int side,
+                                          double W, bool want_re_g)
 {
-    std::vector<std::array<double, 2>> out;
+    std::vector<patch_2d::Interval> out;
     side_integrals(mo, side, W, want_re_g, &out);
     return out;
 }

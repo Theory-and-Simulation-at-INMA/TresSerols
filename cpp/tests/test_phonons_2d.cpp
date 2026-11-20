@@ -5,14 +5,18 @@
 // flexural branch next to Gamma (they go negative), the model can; a
 // negative q^2 term (broken rotational invariance) is diagnosed. The exact
 // N of every branch is that of the square lattice, E = s - 4.
+#include "phonons_2d_plan.hpp"
+#include "line_tools.hpp"
 #include "tres_serols/errors.hpp"
 #include "tres_serols/phonons.hpp"
 #include "tres_serols/tres_serols.h"
 
 #include <Eigen/Dense>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -373,4 +377,124 @@ TEST(Phonons2D, InPlaneAcousticBandsJointlyUnlessNotIsolated)
     EXPECT_EQ(d.channels.size(), 3u);
     EXPECT_TRUE(has_warning(d, "modelled one by one")) << d.summary();
     EXPECT_EQ(d.acoustic.size(), 2u);
+}
+
+namespace
+{
+
+// int over x1 in [-1, 1] of the measure of the x2 in [-1, 1] where F(x1,
+// x2) = W, for F = a x1^2 - g x2^2 - k x1^4: with q(x1) = (a x1^2 - k x1^4
+// - W) / g = x2^2, the roots +-sqrt(q) where 0 < q < 1 contribute 1 / (|g|
+// sqrt(q)); graded Gauss towards the breakpoints where q = 0 or 1
+
+double model_reference(double a, double g, double k, double W)
+{
+    std::vector<double> bp{0.0, 1.0};
+    for (double level : {0.0, 1.0}) {
+        // k y^2 - a y + (W + g level) = 0, y = x1^2
+        const double d = a * a - 4.0 * k * (W + g * level);
+        if (d < 0.0)
+            continue;
+        for (double sg : {-1.0, 1.0}) {
+            const double y = (a + sg * std::sqrt(d)) / (2.0 * k);
+            if (y > 0.0 && y < 1.0)
+                bp.push_back(std::sqrt(y));
+        }
+    }
+    std::sort(bp.begin(), bp.end());
+    const line::GaussRule01& r = line::gauss_rule01(5);
+    double s = 0.0;
+    for (std::size_t i = 0; i + 1 < bp.size(); ++i) {
+        const double p = bp[i], q = bp[i + 1], m = 0.5 * (p + q);
+        for (int side = 0; side < 2; ++side)
+            for (int lev = 0; lev < 60; ++lev) {
+                // [m, end] cut geometrically towards `end`
+                const double end = side ? q : p, h = m - end;
+                const double u0 = std::ldexp(1.0, -lev),
+                             u1 = lev == 59 ? 0.0
+                                            : std::ldexp(1.0, -lev - 1);
+                for (std::size_t j = 0; j < r.x.size(); ++j) {
+                    const double u = u1 + (u0 - u1) * r.x[j];
+                    const double x = end + h * u;
+                    const double qq =
+                        (a * x * x - k * x * x * x * x - W) / g;
+                    if (qq > 0.0 && qq < 1.0)
+                        s += std::abs(h) * (u0 - u1) * r.w[j] /
+                             (std::abs(g) * std::sqrt(qq));
+                }
+            }
+    }
+    return 2.0 * s; // x1 < 0 by symmetry
+}
+
+} // namespace
+
+TEST(AcousticModel2D, DeltaMeasureNearAnExteriorTurningPoint)
+{
+    // the per-band model's rays: along side 0's rays x = sigma (1, t), s =
+    // sigma^2, F = a x1^2 + c x2^2 - kappa x1^4 is (a + c t^2) s - kappa
+    // s^2, with its radial maximum at s* = (a + c t^2) / (2 kappa). With a
+    // = 2 kappa (1 + eps) - c t_c^2 and W = F(1, t_c), the isocontour meets
+    // the side at t_c, the rays from t_c to the corner cross it inside the
+    // window (s* >= 1 + eps: monotone there) and those below t_c beyond it;
+    // it turns (s = s*) ~ eps below t_c, where the rays' integrand 1 /
+    // |dF/ds| has a square-root singularity just beyond the cut, which the
+    // bisection of the rays' rule alone left at 2e-4 (eps = 1e-4)
+    AcousticModel2D mo;
+    mo.degree = 4;
+    mo.u_max = {1.0, 1.0};
+    // terms: x1^2, x1 x2, x2^2, x1^4, x1^3 x2, x1^2 x2^2, x1 x2^3, x2^4
+    mo.c.assign(8, 0.0);
+    {
+        // a circle inside the window: g = pi / a exactly
+        mo.c[0] = mo.c[2] = 2.0;
+        const std::array<double, 3> r =
+            phonons2d::model_window_integrals(mo, 0.5, false);
+        EXPECT_NEAR(r[1], M_PI / 2.0, 1e-9 * M_PI);
+    }
+    constexpr double kappa = 1.0, c = 0.5, tc = 0.6;
+    double worst = 0.0;
+    for (double eps : {0.5, 0.2, 0.05, 1e-2, 1e-3, 1e-4, 1e-6}) {
+        const double a = 2.0 * kappa * (1.0 + eps) - c * tc * tc;
+        mo.c = {a, 0.0, c, -kappa, 0.0, 0.0, 0.0, 0.0};
+        const double W = a + c * tc * tc - kappa;
+        const double ref = model_reference(a, -c, kappa, W);
+        const double g =
+            phonons2d::model_window_integrals(mo, W, false)[1];
+        const double err = std::abs(g / ref - 1.0);
+        EXPECT_LT(err, 1e-6) << fmt::format("eps {:g}", eps);
+        worst = std::max(worst, err);
+    }
+    fmt::print("largest relative error of the model's g: {:.2e}\n",
+               worst);
+}
+
+TEST(AcousticJoint2D, DeltaMeasureNearAnExteriorTurningPoint)
+{
+    // AcousticModel2D's test through the joint model as a 1 x 1 block, H =
+    // F: along a ray det(W - H) = W - F is a polynomial in sigma, and the
+    // block's rule finds its turning points from it
+    constexpr double kappa = 1.0, c = 0.5, tc = 0.6;
+    acoustic2d::Model mo;
+    mo.kind = acoustic2d::Model::Kind::block;
+    mo.bands = {0};
+    mo.u_max = {1.0, 1.0};
+    mo.degree = 4;
+    mo.h_terms = {{2, 0}, {0, 2}, {4, 0}};
+    double worst = 0.0;
+    for (double eps : {0.5, 0.2, 0.05, 1e-2, 1e-3, 1e-4, 1e-6}) {
+        const double a = 2.0 * kappa * (1.0 + eps) - c * tc * tc;
+        mo.h_coef.clear();
+        for (double v : {a, c, -kappa})
+            mo.h_coef.push_back(Eigen::MatrixXcd::Constant(1, 1, v));
+        const double W = a + c * tc * tc - kappa;
+        const double ref = model_reference(a, -c, kappa, W);
+        const double g = acoustic2d::integrals(mo, W, false).g;
+        const double err = std::abs(g / ref - 1.0);
+        EXPECT_LT(err, 1e-6) << fmt::format("eps {:g}", eps);
+        worst = std::max(worst, err);
+    }
+    fmt::print(
+        "largest relative error of the joint model's g: {:.2e}\n",
+        worst);
 }

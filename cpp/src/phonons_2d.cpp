@@ -257,15 +257,18 @@ Sums ray(const AcousticModel2D& mo, int side, double t, double W,
     return s;
 }
 
-Sums across(const AcousticModel2D& mo, int side, double t0, double t1,
-            double W, bool want_re_g, bool want_velocity = false)
+// the rays across the interval by patch_2d::transverse_rule (graded towards
+// a turning point of the isocontour just beyond an end)
+Sums across(const AcousticModel2D& mo, int side,
+            const patch_2d::Interval& iv, double W, bool want_re_g,
+            bool want_velocity = false)
 {
     Sums s;
-    const double h = t1 - t0;
-    for (int i = 0; i < 6; ++i) {
-        const double t = 0.5 * (line::GL6_X[i] + 1.0);
-        const double x = t0 + h * t * t * (3.0 - 2.0 * t);
-        const double w = 0.5 * line::GL6_W[i] * h * 6.0 * t * (1.0 - t);
+    double xs[patch_2d::MAX_TRANSVERSE_NODES],
+        ws[patch_2d::MAX_TRANSVERSE_NODES];
+    const int nq = patch_2d::transverse_rule(iv, xs, ws);
+    for (int i = 0; i < nq; ++i) {
+        const double x = xs[i], w = ws[i];
         const Sums r = ray(mo, side, x, W, want_re_g, want_velocity);
         s.n += w * r.n;
         s.g += w * r.g;
@@ -282,20 +285,21 @@ Sums across(const AcousticModel2D& mo, int side, double t0, double t1,
 // over the window by the anisotropy of the band and (Re G)
 // logarithmically where the isocontour meets the window's edge.
 // The final intervals are appended to `intervals` if given (the projected
-// paths integrate their weights on the same ones).
+// paths integrate their weights on the same ones); the halves keep the
+// interval's turning points at its own ends.
 Sums across_adaptive(
-    const AcousticModel2D& mo, int side, double t0, double t1, double W,
-    bool want_re_g, const Sums& whole, double tol, int depth,
-    std::vector<std::array<double, 2>>* intervals = nullptr,
+    const AcousticModel2D& mo, int side, const patch_2d::Interval& iv,
+    double W, bool want_re_g, const Sums& whole, double tol, int depth,
+    std::vector<patch_2d::Interval>* intervals = nullptr,
     bool want_velocity = false)
 {
     // (refined by N, g and Re G only: the velocity tensor rides on the
     // points of g)
-    const double tm = 0.5 * (t0 + t1);
-    const Sums l = across(mo, side, t0, tm, W, want_re_g,
-                          want_velocity),
-               r = across(mo, side, tm, t1, W, want_re_g,
-                          want_velocity);
+    const double tm = 0.5 * (iv.t0 + iv.t1);
+    const patch_2d::Interval lo{iv.t0, tm, iv.below},
+        hi{tm, iv.t1, patch_2d::Interval{}.below, iv.above};
+    const Sums l = across(mo, side, lo, W, want_re_g, want_velocity),
+               r = across(mo, side, hi, W, want_re_g, want_velocity);
     const Sums s = sum(l, r);
     auto close = [tol](double a, double b) {
         return std::abs(a - b) <=
@@ -304,17 +308,15 @@ Sums across_adaptive(
     if (depth <= 0 || (close(s.n, whole.n) && close(s.g, whole.g) &&
                        (!want_re_g || close(s.re, whole.re)))) {
         if (intervals) {
-            intervals->push_back({t0, tm});
-            intervals->push_back({tm, t1});
+            intervals->push_back(lo);
+            intervals->push_back(hi);
         }
         return s;
     }
-    const Sums a = across_adaptive(mo, side, t0, tm, W, want_re_g, l,
-                                   tol, depth - 1, intervals,
-                                   want_velocity),
-               b = across_adaptive(mo, side, tm, t1, W, want_re_g, r,
-                                   tol, depth - 1, intervals,
-                                   want_velocity);
+    const Sums a = across_adaptive(mo, side, lo, W, want_re_g, l, tol,
+                                   depth - 1, intervals, want_velocity),
+               b = across_adaptive(mo, side, hi, W, want_re_g, r, tol,
+                                   depth - 1, intervals, want_velocity);
     return sum(a, b);
 }
 
@@ -336,6 +338,55 @@ std::vector<double> side_crossings(const AcousticModel2D& mo, int side,
     return out;
 }
 
+// The model's intervals in t on a side at W: between the window's corners
+// (t = -1, 1) and where the model equals W on the side, each with how far
+// beyond its ends the isocontour turns, i.e. reaches dW/ds = 0 along the
+// rays (patch_2d::ray_turning_point; the coefficients' t-derivatives by
+// central differences). At a side crossing the ray's root is its end, s =
+// 1; at a corner, the ray's crossings.
+std::vector<patch_2d::Interval> model_cuts(const AcousticModel2D& mo,
+                                           int side, double W)
+{
+    std::vector<double> cuts = side_crossings(mo, side, W);
+    cuts.push_back(-1.0);
+    cuts.push_back(1.0);
+    std::sort(cuts.begin(), cuts.end());
+    const int n = mo.degree / 2 + 1;
+    const double inf = std::numeric_limits<double>::infinity(),
+                 dt = 1e-5;
+    std::vector<double> below(cuts.size(), inf),
+        above(cuts.size(), inf);
+    for (std::size_t k = 0; k < cuts.size(); ++k) {
+        const double t = cuts[k];
+        double H[poly_interval::MAX_DEGREE +
+                 1] = {},
+                 Hp[poly_interval::MAX_DEGREE + 1] = {},
+                 Hm[poly_interval::MAX_DEGREE + 1] = {},
+                 dH[poly_interval::MAX_DEGREE + 1] = {};
+        side_coefficients(mo, side, t, H);
+        side_coefficients(mo, side, t + dt, Hp);
+        side_coefficients(mo, side, t - dt, Hm);
+        for (int j = 0; j < n; ++j)
+            dH[j] = (Hp[j] - Hm[j]) / (2.0 * dt);
+        if (std::abs(t) < 1.0) {
+            patch_2d::ray_turning_point(H, dH, n, 1.0, below[k],
+                                        above[k]);
+            continue;
+        }
+        std::vector<double> xs, wts;
+        poly_interval::crossings(H, n - 1, 1.0, W, xs, wts);
+        for (double s : xs)
+            patch_2d::ray_turning_point(H, dH, n, s, below[k],
+                                        above[k]);
+    }
+    std::vector<patch_2d::Interval> out;
+    for (std::size_t k = 0; k + 1 < cuts.size(); ++k)
+        if (cuts[k + 1] - cuts[k] > 1e-14)
+            out.push_back(
+                {cuts[k], cuts[k + 1], below[k], above[k + 1]});
+    return out;
+}
+
 // The model's N, g and PV int d^2u / (W - model) over its window.
 Sums model_integrals(const AcousticModel2D& mo, double W,
                      bool want_re_g, bool want_velocity = false)
@@ -348,23 +399,14 @@ Sums model_integrals(const AcousticModel2D& mo, double W,
             out.re = -std::numeric_limits<double>::infinity();
         return out;
     }
-    for (int side = 0; side < 2; ++side) {
-        // the cuts: where the model equals W on the side
-        std::vector<double> cuts = side_crossings(mo, side, W);
-        cuts.push_back(-1.0);
-        cuts.push_back(1.0);
-        std::sort(cuts.begin(), cuts.end());
-        for (std::size_t k = 0; k + 1 < cuts.size(); ++k) {
-            const double t0 = cuts[k], t1 = cuts[k + 1];
-            if (t1 - t0 <= 1e-14)
-                continue;
+    for (int side = 0; side < 2; ++side)
+        for (const patch_2d::Interval& iv : model_cuts(mo, side, W)) {
             const Sums s = across_adaptive(
-                mo, side, t0, t1, W, want_re_g,
-                across(mo, side, t0, t1, W, want_re_g, want_velocity),
+                mo, side, iv, W, want_re_g,
+                across(mo, side, iv, W, want_re_g, want_velocity),
                 MODEL_TOL, MODEL_MAX_REFINE, nullptr, want_velocity);
             out = sum(out, s);
         }
-    }
     // the two sides' rays cover half the window, d^2x = ds dt / 2, and the
     // other half is the same by evenness (W and so v_a v_b are even);
     // d^2u = u_max,1 u_max,2 d^2x
@@ -373,6 +415,13 @@ Sums model_integrals(const AcousticModel2D& mo, double W,
     for (int k = 0; k < 3; ++k)
         scaled.t[k] = area * out.t[k];
     return scaled;
+}
+
+std::array<double, 3> model_window_integrals(const AcousticModel2D& mo,
+                                             double W, bool want_re_g)
+{
+    const Sums s = model_integrals(mo, W, want_re_g);
+    return {s.n, s.g, s.re};
 }
 
 // --- the plan ------------------------------------------------------------
@@ -1282,24 +1331,18 @@ void add_model(const AcousticModel2D& mo, bool anchored, Index g0,
     const PolarFit fit(m, anchored);
     const Index J = fit.orders(), j0 = fit.first;
     for (int side = 0; side < 2; ++side) {
-        // the cuts: the isocontour on the side
-        std::vector<double> cuts = side_crossings(mo, side, W);
-        cuts.push_back(-1.0);
-        cuts.push_back(1.0);
-        std::sort(cuts.begin(), cuts.end());
-        std::vector<std::array<double, 2>> intervals;
-        for (std::size_t k = 0; k + 1 < cuts.size(); ++k) {
-            const double t0 = cuts[k], t1 = cuts[k + 1];
-            if (t1 - t0 <= 1e-14)
-                continue;
-            across_adaptive(mo, side, t0, t1, W, want_re_g,
-                            across(mo, side, t0, t1, W, want_re_g),
+        // the intervals of model_integrals' rule (cut where the isocontour
+        // meets the side, graded towards turning points beyond the cuts)
+        std::vector<patch_2d::Interval> intervals;
+        for (const patch_2d::Interval& iv : model_cuts(mo, side, W))
+            across_adaptive(mo, side, iv, W, want_re_g,
+                            across(mo, side, iv, W, want_re_g),
                             MODEL_TOL, MODEL_MAX_REFINE, &intervals);
-        }
-        for (const auto& iv : intervals) {
-            double ts[6], ws[6];
-            patch_2d::smoothstep6(iv[0], iv[1], ts, ws);
-            for (int q = 0; q < 6; ++q) {
+        for (const patch_2d::Interval& iv : intervals) {
+            double ts[patch_2d::MAX_TRANSVERSE_NODES],
+                ws[patch_2d::MAX_TRANSVERSE_NODES];
+            const int nq = patch_2d::transverse_rule(iv, ts, ws);
+            for (int q = 0; q < nq; ++q) {
                 const double t = ts[q];
                 const double d[2] = {side == 0 ? 1.0 : t,
                                      side == 0 ? t : 1.0};
@@ -1446,9 +1489,12 @@ void add_block(const acoustic2d::Model& mo, const BlockWindow& bw,
     for (int side = 0; side < 2; ++side)
         for (const auto& iv :
              acoustic2d::intervals(mo, side, W, want_re_g)) {
-            double ts[6], ws[6];
-            patch_2d::smoothstep6(iv[0], iv[1], ts, ws);
-            for (int q = 0; q < 6; ++q) {
+            // the rule of acoustic2d::integrals on its intervals, so that
+            // the weights add up to its g
+            double ts[patch_2d::MAX_TRANSVERSE_NODES],
+                ws[patch_2d::MAX_TRANSVERSE_NODES];
+            const int nq = patch_2d::transverse_rule(iv, ts, ws);
+            for (int q = 0; q < nq; ++q) {
                 const double t = ts[q];
                 for (double eps : {1.0, -1.0}) {
                     const double d1 = eps * (side == 0 ? 1.0 : t),

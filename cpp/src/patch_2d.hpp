@@ -376,6 +376,32 @@ inline void turning_point(const Coeffs& c, int axis, double along,
         below = std::min(below, -shift);
 }
 
+// The same for rays (the Gamma models): the isocontour F(r, t) = 0, F =
+// sum_j p_j(t) r^j along a ray labelled by t, through its root (r, t), with
+// dp the coefficients' derivatives in t (n coefficients each).
+inline void ray_turning_point(const double* p, const double* dp, int n,
+                              double r, double& below, double& above)
+{
+    // r^j, r^(j - 1), r^(j - 2) as j runs
+    double fr = 0.0, frr = 0.0, ft = 0.0, r0 = 1.0, r1 = 0.0, r2 = 0.0;
+    for (int j = 0; j < n; ++j) {
+        ft += dp[j] * r0;
+        fr += j * p[j] * r1;
+        frr += j * (j - 1) * p[j] * r2;
+        r2 = j == 0 ? 0.0 : (j == 1 ? 1.0 : r2 * r);
+        r1 = j == 0 ? 1.0 : r1 * r;
+        r0 *= r;
+    }
+    const double den = 2.0 * frr * ft;
+    if (!(den != 0.0))
+        return;
+    const double shift = fr * fr / den;
+    if (shift >= 0.0)
+        above = std::min(above, shift);
+    if (shift <= 0.0)
+        below = std::min(below, -shift);
+}
+
 // A transverse interval [t0, t1] of a leaf's lines, with how far below t0
 // and above t1 the isocontour turns (turning_point; infinity: not near).
 struct Interval

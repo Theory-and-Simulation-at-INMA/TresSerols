@@ -2,6 +2,7 @@
 // E(u, v) = -2 (cos 2 pi u + cos 2 pi v), whose g and Re G are complete
 // elliptic integrals and whose N is a one-dimensional integral; patches
 // that reproduce a bicubic exactly; options, mask and errors.
+#include "pairs_2d.hpp"
 #include "patch_2d.hpp"
 #include "tres_serols/bands.hpp"
 #include "tres_serols/errors.hpp"
@@ -576,36 +577,51 @@ TEST(Patch2D, CertifiedLeafAgainstClosedForms)
     EXPECT_LT(eg2, 2e-4 * gs2);
 }
 
+// E = alpha ((b + L u)^2 + v^2), L = 1 - b, on the unit square is
+// monotone along u (certified at once, whatever the depth), and its
+// isocontour W = alpha R^2 is a circle whose turning point (where dE/du =
+// 0) lies b / L outside the face u = 0. g = acos(b / R) / (2 alpha L)
+// exactly; the transverse integrand 1 / |dE/du| has a square-root
+// singularity just beyond the interval's end, at a distance ~ b^2 / (2 R).
+// With `axis` = 1 the roles of u and v swap; with `high` the turning point
+// lies beyond the other face (u -> 1 - u).
+namespace
+{
+
+struct NearMiss
+{
+    static constexpr double alpha = 1.3, R = 0.2;
+    patch_2d::Coeffs c{};
+    double W = alpha * R * R, exact;
+    NearMiss(double ratio, int axis, bool high)
+    {
+        const double b = ratio * R, L = 1.0 - b;
+        // along u: alpha (b + L u)^2, or alpha (1 - L u)^2 mirrored
+        double a[3] = {alpha * b * b, 2.0 * alpha * b * L,
+                       alpha * L * L};
+        if (high) {
+            a[0] = alpha;
+            a[1] = -2.0 * alpha * L;
+        }
+        for (int k = 0; k < 3; ++k)
+            (axis == 0 ? c[k][0] : c[0][k]) = a[k];
+        (axis == 0 ? c[0][2] : c[2][0]) = alpha;
+        exact = std::acos(ratio) / (2.0 * alpha * L);
+    }
+};
+
+} // namespace
+
 TEST(Patch2D, DeltaMeasureNearAnExteriorTurningPoint)
 {
-    // E = alpha ((b + L u)^2 + v^2), L = 1 - b, on the unit square is
-    // monotone along u (certified at once, whatever the depth), and its
-    // isocontour W = alpha R^2 is a circle whose turning point (where
-    // dE/du = 0) lies b / L outside the face u = 0. g = acos(b / R) / (2
-    // alpha L) exactly; the transverse integrand 1 / |dE/du| has a
-    // square-root singularity just beyond the interval's end, at a distance
-    // ~ b^2 / (2 R). Both line axes, and the turning point beyond either
-    // face (u -> 1 - u); points and integrals alike.
-    constexpr double alpha = 1.3, R = 0.2;
+    // (NearMiss) both line axes and faces; points and integrals alike
     double worst = 0.0;
     for (double ratio : {0.5, 0.2, 0.05, 0.01, 1e-3, 1e-4, 1e-6})
         for (int axis : {0, 1})
             for (bool high : {false, true}) {
-                const double b = ratio * R, L = 1.0 - b;
-                // along u: alpha (b + L u)^2, or alpha (1 - L u)^2 mirrored
-                double a[3] = {alpha * b * b, 2.0 * alpha * b * L,
-                               alpha * L * L};
-                if (high) {
-                    a[0] = alpha;
-                    a[1] = -2.0 * alpha * L;
-                }
-                patch_2d::Coeffs c{};
-                for (int k = 0; k < 3; ++k)
-                    (axis == 0 ? c[k][0] : c[0][k]) = a[k];
-                (axis == 0 ? c[0][2] : c[2][0]) = alpha;
-                const double W = alpha * R * R;
-                const double exact =
-                    std::acos(ratio) / (2.0 * alpha * L);
+                const NearMiss nm(ratio, axis, high);
+                const patch_2d::Coeffs& c = nm.c;
+                const double W = nm.W, exact = nm.exact;
                 std::vector<patch_2d::Leaf> leaves;
                 patch_2d::decompose(c, 0.0, 1.0, 0.0, 1.0, 0, 10,
                                     leaves);
@@ -628,4 +644,35 @@ TEST(Patch2D, DeltaMeasureNearAnExteriorTurningPoint)
                 worst = std::max(worst, err);
             }
     fmt::print("largest relative error of g: {:.2e}\n", worst);
+}
+
+TEST(Pairs2D, DeltaMeasureNearAnExteriorTurningPoint)
+{
+    // the same isocontour through a pair's block: H = S/2 + v.sigma/2 with
+    // S = E + E2, v = (0, 0, E2 - E) and E2 = 5 above E everywhere, so the
+    // pair's lower band is NearMiss's E and its g the same; the pair's
+    // bisection alone left 2e-4 at b/R = 1e-3
+    double worst = 0.0;
+    for (double ratio : {0.5, 0.2, 0.05, 0.01, 1e-3, 1e-4, 1e-6})
+        for (int axis : {0, 1})
+            for (bool high : {false, true}) {
+                const NearMiss nm(ratio, axis, high);
+                pairs2d::Patch p{};
+                p.S = nm.c;
+                for (int i = 0; i < 4; ++i)
+                    for (int j = 0; j < 4; ++j)
+                        p.v[2][i][j] = -nm.c[i][j];
+                p.S[0][0] += 5.0;
+                p.v[2][0][0] += 5.0;
+                const double err = std::abs(
+                    pairs2d::square_integrals(p, nm.W, false).g /
+                        nm.exact -
+                    1.0);
+                EXPECT_LT(err, 1e-6)
+                    << fmt::format("b/R {:g}, axis {}, {} face", ratio,
+                                   axis, high ? "high" : "low");
+                worst = std::max(worst, err);
+            }
+    fmt::print("largest relative error of the pair's g: {:.2e}\n",
+               worst);
 }
