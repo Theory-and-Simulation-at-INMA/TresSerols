@@ -21,7 +21,10 @@ All three suites must pass before a change is merged. The CI runs them,
 and builds the documentation, when a release tag (`v*`) is pushed; to
 run it on a commit before tagging, start the workflows by hand ("Run
 workflow" on the repository's Actions page, or `gh workflow run
-tests.yml`).
+tests.yml`). `tests.yml` builds with GCC (all three suites) and with clang
+and flang (C++ and Fortran). The C++ and Fortran suites with Intel's
+oneAPI compilers run only by hand (`gh workflow run intel.yml`), never on
+tags: the job installs the compilers each time.
 
 ## Reference data
 
