@@ -134,7 +134,9 @@ A callable instead receives a `PhononProgress`. In C++ the callback is
 `PhononOptions::progress`. In C it is `tsrls_phonon_options.progress` with
 `progress_data`, and `tsrls_progress_stderr` is the printer above. In
 Fortran, `phonon_options_t` has `progress = .true.` or a `progress_callback`
-of your own. Reports are always made on the calling thread, so the callback
+of your own (`c_funloc` of a `bind(c)` module procedure: some compilers,
+flang among them, cannot call an internal procedure through its C
+address). Reports are always made on the calling thread, so the callback
 needs no locking. Raising an exception from it (C++, Python) or returning
 nonzero (C, Fortran: status `tsrls_stopped`) stops the computation. In
 Python, Ctrl-C stops it at the same moments, whether or not `progress` is
