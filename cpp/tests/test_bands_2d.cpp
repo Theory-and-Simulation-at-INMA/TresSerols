@@ -7,7 +7,7 @@
 #include "tres_serols/errors.hpp"
 #include "tres_serols/tres_serols.h"
 
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -574,4 +574,58 @@ TEST(Patch2D, CertifiedLeafAgainstClosedForms)
     ASSERT_EQ(leaves.size(), 1u);
     EXPECT_LT(en2, 1e-4);
     EXPECT_LT(eg2, 2e-4 * gs2);
+}
+
+TEST(Patch2D, DeltaMeasureNearAnExteriorTurningPoint)
+{
+    // E = alpha ((b + L u)^2 + v^2), L = 1 - b, on the unit square is
+    // monotone along u (certified at once, whatever the depth), and its
+    // isocontour W = alpha R^2 is a circle whose turning point (where
+    // dE/du = 0) lies b / L outside the face u = 0. g = acos(b / R) / (2
+    // alpha L) exactly; the transverse integrand 1 / |dE/du| has a
+    // square-root singularity just beyond the interval's end, at a distance
+    // ~ b^2 / (2 R). Both line axes, and the turning point beyond either
+    // face (u -> 1 - u); points and integrals alike.
+    constexpr double alpha = 1.3, R = 0.2;
+    double worst = 0.0;
+    for (double ratio : {0.5, 0.2, 0.05, 0.01, 1e-3, 1e-4, 1e-6})
+        for (int axis : {0, 1})
+            for (bool high : {false, true}) {
+                const double b = ratio * R, L = 1.0 - b;
+                // along u: alpha (b + L u)^2, or alpha (1 - L u)^2 mirrored
+                double a[3] = {alpha * b * b, 2.0 * alpha * b * L,
+                               alpha * L * L};
+                if (high) {
+                    a[0] = alpha;
+                    a[1] = -2.0 * alpha * L;
+                }
+                patch_2d::Coeffs c{};
+                for (int k = 0; k < 3; ++k)
+                    (axis == 0 ? c[k][0] : c[0][k]) = a[k];
+                (axis == 0 ? c[0][2] : c[2][0]) = alpha;
+                const double W = alpha * R * R;
+                const double exact =
+                    std::acos(ratio) / (2.0 * alpha * L);
+                std::vector<patch_2d::Leaf> leaves;
+                patch_2d::decompose(c, 0.0, 1.0, 0.0, 1.0, 0, 10,
+                                    leaves);
+                double g = 0.0, points = 0.0;
+                for (const patch_2d::Leaf& l : leaves) {
+                    double n, lg, re;
+                    patch_2d::leaf_integrals(c, l, W, false, n, lg, re);
+                    g += lg;
+                    patch_2d::leaf_points(
+                        c, l, W, [&](double, double, double weight) {
+                            EXPECT_GT(weight, 0.0);
+                            points += weight;
+                        });
+                }
+                EXPECT_NEAR(points, g, 1e-12 * exact);
+                const double err = std::abs(g / exact - 1.0);
+                EXPECT_LT(err, 1e-6)
+                    << fmt::format("b/R {:g}, axis {}, {} face", ratio,
+                                   axis, high ? "high" : "low");
+                worst = std::max(worst, err);
+            }
+    fmt::print("largest relative error of g: {:.2e}\n", worst);
 }

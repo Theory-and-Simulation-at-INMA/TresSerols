@@ -1066,7 +1066,9 @@ void add_square(const SquarePatch& sq, Index i, Index j, Index b,
         // no crossing: g = 0, Re G along whole lines
         if (!want_re_g)
             return;
-        whole.push_back({0.0, 1.0, 0.0, 1.0, 0, true});
+        // (no isocontour: no turning point to grade towards)
+        whole.push_back({0.0, 1.0, 0.0, 1.0, 0, true,
+                         std::numeric_limits<double>::infinity()});
         leaves = &whole;
     }
     const std::size_t n_R = Rs.size();
@@ -1097,9 +1099,12 @@ void add_square(const SquarePatch& sq, Index i, Index j, Index b,
             lines.emplace_back(ll.lo_a, ll.lo_a + ll.L_a, kappa[r][a]);
         for (const auto& iv :
              patch_2d::leaf_intervals(sq.c, ll, W, want_re_g)) {
-            double xs[6], ws[6];
-            patch_2d::smoothstep6(iv[0], iv[1], xs, ws);
-            for (int q = 0; q < 6; ++q) {
+            // the rule of patch_2d::leaf_integrals and leaf_points, so
+            // that the weights add up to the DOS
+            double xs[patch_2d::MAX_TRANSVERSE_NODES],
+                ws[patch_2d::MAX_TRANSVERSE_NODES];
+            const int nq = patch_2d::transverse_rule(iv, xs, ws);
+            for (int q = 0; q < nq; ++q) {
                 double A[4];
                 patch_2d::line_cubic(sq.c, a, xs[q], 0.0, 1.0, A);
                 const phase_moments::Roots roots(A, 3, W);

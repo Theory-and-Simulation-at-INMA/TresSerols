@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <tuple>
 #include <vector>
 
@@ -110,8 +111,10 @@ void scan(const BandGrid2D& bands, const Eigen::VectorXd& energies,
                     if (want_re_g) {
                         double n, g;
                         patch_2d::leaf_integrals(
-                            c, {0.0, 1.0, 0.0, 1.0, 0, true}, W, true,
-                            n, g, sr);
+                            c,
+                            {0.0, 1.0, 0.0, 1.0, 0, true,
+                             std::numeric_limits<double>::infinity()},
+                            W, true, n, g, sr);
                     }
                 }
                 else
