@@ -120,7 +120,7 @@ a_1 u^2 + a_2 u^4 + a_3 u^6 + a_4 u^8$ through the data (exactly with $m =
 2$: values and derivatives at two nodes), integrated exactly from its
 roots. Four terms are needed: with three, the $u^2$ term of a flexural
 branch absorbs the higher orders and dominates at small $u$. The models
-are in `d.acoustic_models` and the summary.
+are in `d.lowdim.acoustic_models` and the summary.
 
 On a WS₂ (6,6) nanotube (36 atoms, 64 points along the axis), $N(f)$
 below 0.2 THz agrees with a dense count to $1.4 \times 10^{-4}$ with the
@@ -200,7 +200,7 @@ dimensions, the channels' rows are partial and add up to the totals):
 On the anisotropic square lattice (24 × 24 nodes) the low-frequency DOS
 is then right to $10^{-6}$ (the block) or $10^{-8}$ (the characteristic
 polynomial), against 4 % per band, and the projected DOS to $2 \times
-10^{-6}$, against 10 %. `acoustic_joint` in the result describes the
+10^{-6}$, against 10 %. `d.lowdim.acoustic_joint` describes the
 joint model; the run falls back to per-band models (with a warning) when
 another band touches the acoustic ones within the window, or, for the
 block, when their subspace turns too far there for an aligned frame.
@@ -241,8 +241,8 @@ part of the zone.
 grid = PhononGrid(W, dW, eigenvectors=U, velocity_matrices=V)
 d = phonon_dos(grid, omega)
 d.channels        # ((0,), (0, 1), (1,), ...): band 0 alone, the pair, ...
-d.pair_squares    # {(0, 1): 64}: the squares through each pair's block
-d.notes           # what the plan left per band, and why
+d.lowdim.pair_squares  # {(0, 1): 64}: the squares through each pair's block
+d.lowdim.notes         # what the plan left per band, and why
 ```
 
 As in three dimensions the channels are partial: band 0's row holds its
@@ -279,7 +279,7 @@ from tres_serols import PhononGrid, layer_mirror
 M = layer_mirror(cell, scaled_positions, numbers)   # (3 n_atoms, 3 n_atoms)
 grid = PhononGrid(W, dW, eigenvectors=U, velocity_matrices=V, mirror=M)
 d = phonon_dos(grid, omega, gamma_acoustic_radius=2, n_flexural=1)
-d.sectors          # (4,): bands 0-3 even (in plane), 4-5 odd, for graphene
+d.lowdim.sectors   # (4,): bands 0-3 even (in plane), 4-5 odd, for graphene
 d.channel_labels   # ('even-0', ..., 'odd-1')
 ```
 

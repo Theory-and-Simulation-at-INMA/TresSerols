@@ -174,9 +174,9 @@ def test_phonons_acoustic_model():
     # the flexural band (growing like q^4) and the single in-plane one,
     # modelled one by one: a channel each
     assert d.report is None and d.channels == ((0,), (1,), (2,))
-    assert d.acoustic_joint is None
-    assert [m["band"] for m in d.acoustic_models] == [0, 1]
-    assert d.acoustic_models[0]["degree"] == 8
+    assert d.lowdim.acoustic_joint is None
+    assert [m.band for m in d.lowdim.acoustic_models] == [0, 1]
+    assert d.lowdim.acoustic_models[0].degree == 8
     exact = np.array([square_N(np.sqrt(w / 0.3)) for w in W])
     np.testing.assert_allclose(d.N.per_channel[0], exact, rtol=1e-3)
     assert abs(plain.N.per_channel[0][0] - exact[0]) > 0.2 * exact[0]
@@ -205,15 +205,15 @@ def test_flexural_bands():
         grid, np.sqrt(W), gamma_acoustic_radius=2, flexural_bands=[0]
     )
     assert not d.warnings
-    assert [m["flexural"] for m in d.acoustic_models] == [True, False]
-    assert d.acoustic_models[0]["c"][:3] == (0.0, 0.0, 0.0)
+    assert [m.flexural for m in d.lowdim.acoustic_models] == [True, False]
+    assert d.lowdim.acoustic_models[0].coefficients[:3] == (0.0, 0.0, 0.0)
     np.testing.assert_allclose(d.N.per_channel[0], exact, rtol=3e-3)
     assert abs(free.N.per_channel[0][0] / exact[0] - 1) > 0.1
     # chosen rather than named: the band growing like q^4
     chosen = phonon_dos(
         grid, np.sqrt(W), gamma_acoustic_radius=2, n_flexural=1
     )
-    assert [m["flexural"] for m in chosen.acoustic_models] == [True, False]
+    assert [m.flexural for m in chosen.lowdim.acoustic_models] == [True, False]
     np.testing.assert_array_equal(chosen.N.per_channel, d.N.per_channel)
     g = phonon_greens(grid, W, gamma_acoustic_radius=2, flexural_bands=[0])
     np.testing.assert_allclose(
@@ -375,8 +375,10 @@ def test_operators_without_translations_vanish_as_they_should():
     # are degenerate
     with pytest.warns(TresSerolsWarning, match="finite differences"):
         m = phonon_greens_matrix(grid, W, (1, 1), gamma_acoustic_radius=2)
-    assert m.acoustic_joint is not None and m.acoustic_joint["block"]
-    assert len(m.acoustic_models) == 1
+    assert (
+        m.lowdim.acoustic_joint is not None and m.lowdim.acoustic_joint.block
+    )
+    assert len(m.lowdim.acoustic_models) == 1
     assert not any("anchored" in w for w in m.warnings)
     for axis in range(3):
         b = np.zeros(6)
@@ -414,7 +416,7 @@ def test_mirror_sectors():
             ),
             W,
         )
-    assert sorted_.sectors == (1,) and plain.sectors == ()
+    assert sorted_.lowdim.sectors == (1,) and plain.lowdim.sectors == ()
     assert sorted_.channel_labels == ("even-0", "odd-0")
     np.testing.assert_allclose(sorted_.im_g.total, plain.im_g.total, rtol=1e-3)
     with pytest.raises(InvalidInput):
@@ -468,16 +470,16 @@ def test_touching_pair():
     W = np.array([3.0, 3.9, 4.05, 4.6])
     d = phonon_dos(grid, np.sqrt(W))
     assert d.channels == ((0,), (0, 1), (1,))
-    assert d.pair_squares[(0, 1)] > 0 and d.n_bands == 2
+    assert d.lowdim.pair_squares[(0, 1)] > 0 and d.n_bands == 2
     plain = phonon_dos(grid, np.sqrt(W), blocks=BlockOptions(alpha=0.0))
-    assert plain.channels == ((0,), (1,)) and not plain.pair_squares
+    assert plain.channels == ((0,), (1,)) and not plain.lowdim.pair_squares
     exact = np.array([dirac_N(w) for w in W])
     err = np.abs(d.N.total - exact).max()
     assert err < 1e-4
     assert err < 0.2 * np.abs(plain.N.total - exact).max()
     # without the eigenvectors: one by one, noted
     bands = phonon_dos(PhononGrid(grid.values, grid.gradients), np.sqrt(W))
-    assert any("touch" in n for n in bands.notes)
+    assert any("touch" in n for n in bands.lowdim.notes)
     assert "squares through their block" in d.summary()
 
 
@@ -542,7 +544,7 @@ def test_graphene_flexural_branch():
     # hexagonal warping makes each slightly non-polynomial, but their
     # product compounds the higher orders)
     assert d.channels[:3] == ((0,), (1,), (2,))
-    assert d.acoustic_joint is None
+    assert d.lowdim.acoustic_joint is None
     ref = np.array([ray_N(dyn, x) for x in omega])
     np.testing.assert_allclose(d.N.per_channel[0], ref, rtol=2e-3)
     ref_inplane = np.array([ray_N(dyn, x, bands=(1, 2)) for x in omega])

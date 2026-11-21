@@ -43,8 +43,11 @@ from .exceptions import (
 )
 from .grid import BandGrid, PhononGrid
 from .phonons import (
+    AcousticModel,
     BlockOptions,
     ChannelResolved,
+    JointAcousticModel,
+    LowDimRun,
     PhononDeltaWeights,
     PhononDos,
     PhononGreens,
@@ -109,6 +112,9 @@ __all__ = [
     "PhononGrid",
     "BlockOptions",
     "PhononRun",
+    "LowDimRun",
+    "AcousticModel",
+    "JointAcousticModel",
     "PhononDos",
     "PhononGreens",
     "PhononPdos",
