@@ -75,6 +75,5 @@ judge whether the grid and `max_depth` are fine enough.
   treatment handles touching adjacent bands, but other band structures
   should be connected by continuity (e.g. eigenvector overlap) if that
   matters.
-- No van Hove point detection or classification (straightforward to add on
-  top of the same leaf decomposition).
+- No detection or classification of van Hove points.
 - The cost scales as $O(n_\text{bands} \times N^3 \times n_E)$.

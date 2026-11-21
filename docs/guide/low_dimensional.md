@@ -122,9 +122,9 @@ roots. Four terms are needed: with three, the $u^2$ term of a flexural
 branch absorbs the higher orders and dominates at small $u$. The models
 are in `d.lowdim.acoustic_models` and the summary.
 
-On a WS₂ (6,6) nanotube (36 atoms, 64 points along the axis), $N(f)$
-below 0.2 THz agrees with a dense count to $1.4 \times 10^{-4}$ with the
-model, against $7 \times 10^{-3}$ without it.
+On a WS₂ (6,6) nanotube with 64 points along the axis, the model brings
+$N(f)$ below 0.2 THz to within about $10^{-4}$ of a dense count, some
+fifty times closer than the plain segments.
 
 :::{important}
 **Rotational invariance.** The flexural branches go like $q^4$ only if the
@@ -169,8 +169,9 @@ refined by bisection, split where the isocontour meets the window's edge.
 A single acoustic branch need not be polynomial in the direction: in an
 anisotropic layer the in-plane branches' $q^2$ coefficients are the
 eigenvalues of the Christoffel matrix, with square roots in their angular
-dependence (on a square lattice with springs 1 and 2 along x and y, the
-per-band models get the low-frequency DOS 4 % wrong). What is polynomial
+dependence, which per-band polynomials follow only approximately (by a few
+per cent of the low-frequency DOS on a square lattice with different
+springs along x and y). What is polynomial
 is the acoustic bands' effective dynamical matrix $H(\mathbf q)$, and
 with it the coefficients of $\det(W - H)$. So the acoustic bands are
 modelled jointly, a channel of their own within the window (as in three
@@ -197,22 +198,19 @@ dimensions, the channels' rows are partial and add up to the totals):
   higher-order terms, so for nearly isotropic branches, as in graphene,
   the per-band models are better).
 
-On the anisotropic square lattice (24 × 24 nodes) the low-frequency DOS
-is then right to $10^{-6}$ (the block) or $10^{-8}$ (the characteristic
-polynomial), against 4 % per band, and the projected DOS to $2 \times
-10^{-6}$, against 10 %. `d.lowdim.acoustic_joint` describes the
-joint model; the run falls back to per-band models (with a warning) when
-another band touches the acoustic ones within the window, or, for the
-block, when their subspace turns too far there for an aligned frame.
+With either joint model the low-frequency DOS of such a lattice is right
+to the fit's accuracy, and so is the projected DOS with the block.
+`d.lowdim.acoustic_joint` describes the joint model; the run falls back
+to per-band models (with a warning) when another band touches the
+acoustic ones within the window, or, for the block, when their subspace
+turns too far there for an aligned frame.
 
-On graphene (24 × 24 nodes, `gamma_acoustic_radius=2`), the ZA branch's
-count $N(f)$ (f the frequency) agrees with an exact ray-by-ray reference to $6 \times
-10^{-4}$ at 0.05 THz and better above; the plain patches are 24 % off
-there (3 % at 36 × 36). On the hiphive-corrected MoS₂ monolayer the
-model's error at 0.05 THz is $2 \times 10^{-3}$, against 11 % without it;
-with the uncorrected constants the run warns that the acoustic band is
-negative next to $\Gamma$, and the spurious imaginary region inflates the
-ZA count at 0.05 THz fivefold.
+On real layers the models make the low-frequency counts right where the
+plain patches are off by tens of per cent (graphene's ZA branch at 0.05
+THz on 24 × 24 nodes, for instance). With force constants that break the
+rotational invariance the run warns that the acoustic band is negative
+next to $\Gamma$, and the spurious imaginary region inflates the
+low-frequency counts.
 
 In C, `tsrls_phonon_dos_2d` and `tsrls_phonon_greens_2d` take a
 `tsrls_phonon_grid_2d`; in Fortran, `phonon_dos` and `phonon_greens` are
@@ -255,10 +253,8 @@ subspace turns too far from the first corner's for an aligned frame
 Without the eigenvectors every band goes on its own and the contacts are
 only noted.
 
-On a model with four Dirac cones (24 × 24 nodes) the pair's $N$ is right
-to $2 \times 10^{-5}$, against $10^{-3}$ per band; on graphene (48 × 48,
-against 96 × 96) the largest DOS error drops from $3.8 \times 10^{-2}$ to
-$7 \times 10^{-3}$.
+Through the pairs' blocks the counts near Dirac cones are typically
+one to two orders of magnitude more accurate than per band.
 
 ### Layers with a horizontal mirror
 
@@ -324,15 +320,10 @@ it (2 for a branch like $q^2$, 4 for one like $q^4$; the summary shows
 which). The diagnosis of broken rotational invariance still uses the free
 fit.
 
-The ZA branch's $N(f)$ on graphene, relative to the exact ray-by-ray
-reference:
-
-| Grid | | 0.01 THz | 0.02 THz | 0.05 THz | 0.2 THz |
-|---|---|---|---|---|---|
-| 12 × 12 | fitted | +68 % | +29 % | +9.8 % | +1.8 % |
-| | flexural | $-1.3 \times 10^{-3}$ | $-1.3 \times 10^{-3}$ | $-1.3 \times 10^{-3}$ | $-1.2 \times 10^{-3}$ |
-| 24 × 24 | fitted | $+4.1 \times 10^{-3}$ | $+1.9 \times 10^{-3}$ | $+6.4 \times 10^{-4}$ | $+4.6 \times 10^{-5}$ |
-| | flexural | $-3.4 \times 10^{-5}$ | $-3.4 \times 10^{-5}$ | $-3.4 \times 10^{-5}$ | $-3.3 \times 10^{-5}$ |
+Marked flexural, the branch's relative error at low frequency stays at
+the grid's level down to $\omega \to 0$; left free, it grows there, most
+on coarse grids (tens of per cent at 0.01 THz for graphene's ZA branch on
+12 × 12 nodes).
 
 In C, the options' `flexural_bands` and `n_flexural_bands`, or
 `n_flexural`; in Fortran, the allocatable `flexural_bands` of
@@ -354,11 +345,8 @@ line (or ray), the eigenvector products are interpolated between the
 nodes (linearly in one dimension, bilinearly in two), and the bands are
 integrated one by one, so the weights are diagonal in band space. The
 supercell has a single size (an int) in one dimension and two sizes in
-two. Against the integrals of the exact dynamical matrix of a diatomic
-chain and of a square lattice, $\Gamma^{PV}$ and $\Gamma^\delta$ converge
-at second order: $3.2 \times 10^{-3}$ and $8.0 \times 10^{-4}$ with 32
-and 64 nodes in one dimension, $1.8 \times 10^{-3}$ and $6.3 \times
-10^{-4}$ on 12 × 12 and 24 × 24 nodes in two.
+two. $\Gamma^{PV}$ and $\Gamma^\delta$ converge at second order in the
+grid spacing.
 
 At $\Gamma$ the acoustic bands are degenerate, so the eigenvectors there
 are arbitrary within their subspace. The products' limit at $\Gamma$ is
@@ -379,16 +367,14 @@ In two dimensions the window's acoustic block gives the limit. The
 projected operator in the aligned frame, smooth through $\Gamma$, is fitted
 by a polynomial over the window's nodes, with its constant term taken from
 the $\Gamma$ node. It is then contracted with $\mathrm{adj}(W - H)$ along
-each ray. On graphene (24 × 24 nodes, with the velocity matrices) the x and
-y shares of the low-frequency projected DOS, equal by symmetry, agree to
-$6 \times 10^{-4}$, against 30 % with the plain patches; without the
-velocity matrices, to $8 \times 10^{-3}$.
+each ray. The velocity matrices make the fit more accurate than finite
+differences over the grid.
 
 Where the block cannot be used (on 12 × 12 nodes graphene's acoustic
 subspace turns too far within the window for an aligned frame), the
 per-band products are a polar fit over the window's nodes instead,
-$\sum_j \sigma^{2j} f_j(\phi)$ with trigonometric $f_j$. It is cruder (7 %
-there). A band alone at $W = 0$ in its sector, such as a layer's flexural
+$\sum_j \sigma^{2j} f_j(\phi)$ with trigonometric $f_j$, a cruder
+model. A band alone at $W = 0$ in its sector, such as a layer's flexural
 band in the odd sector, has a unique eigenvector at $\Gamma$. Its fit takes
 the limit from $\Gamma$'s node, $f_b(\Gamma) + \sum_{j \ge 1} \sigma^{2j}
 f_j(\phi)$.
@@ -398,12 +384,10 @@ $\Gamma$. That matters for operators that annihilate the rigid translations,
 such as a defect's bond perturbation: their acoustic products vanish there
 and grow like $q^2$. Linear interpolation, an extrapolated value at
 $\Gamma$, or a fit free to choose its constant all leave a lower-order
-error, which dominates at low frequency. On a diatomic chain, with $b$ the
-two atoms' displacement against each other, $b^\dagger \Gamma^\delta b$
-was 13 % to 930 % too large on 16 nodes as $W$ fell from $0.02$ to
-$3 \times 10^{-4}$. It is now within $3 \times 10^{-5}$ of the exact value
-throughout (with `gamma_acoustic_radius=2`). Without that radius the bands
-near $\Gamma$ are cubic patches, and it is within $5 \times 10^{-3}$.
+error, which dominates at low frequency: on a diatomic chain, with $b$
+the two atoms' displacement against each other, such an error makes
+$b^\dagger \Gamma^\delta b$ several times too large at the lowest
+frequencies, while the anchored fit keeps it at the grid's accuracy.
 Where a band is modelled on its own but is degenerate with other acoustic
 bands at $\Gamma$ in its sector, the 2D polar fit is not anchored, and a
 warning says so.
@@ -446,13 +430,9 @@ r = integrator.weights((i, j), -1, omega)          # node r.node: (i, j)
 With the grid's `mirror`, the composite bands are built from the bands
 sorted within its even and odd sectors, whose crossings (in graphene, ZO
 with TA and LA) are then no kinks; the weights are still reported in the
-grid's band numbering, node by node. On graphene, the phase space of the
-modes at $\mathbf q = (1/4, 1/6)$ is at most 0.9 %, 0.2 % and 0.01 % off
-at 24, 48 and 96 nodes per axis (against 192); without the sectors, up to
-5.6 % off at 24 and still 2.8 % at 48. ShengBTE's adaptive Gaussians on the
-same grids stay 1-4 % off (`scalebroad` 1) and tens of percent off
-(`scalebroad` 0.1). A query costs 0.01 to 0.1 s from 24 to 192 nodes per
-axis.
+grid's band numbering, node by node. The sorting matters: without the
+sectors, the kinks along the crossings slow the convergence with the grid
+markedly.
 
 In C, `tsrls_three_phonon_weights_2d` and the
 `tsrls_three_phonon_integrator_2d_*` functions (`acoustic_velocities`
@@ -515,25 +495,7 @@ n_d)` in the grids' order (the first index fastest), and
 `section_vectors(G, recip, vectors)` with the reciprocal vectors as
 columns.
 
-## Comparisons on real force constants
-
-Four scripts in `validation/` exercise the one- and two-dimensional paths
-on real force constants (from `data/` in the repository, one
-directory per system with a README on its origin). Each writes a PDF;
-`validation/lowdim_phonopy.py` samples phonopy's dynamical matrix on a
-section of the zone, in the gauge periodic in reduced coordinates, with the
-velocity matrices. Frequencies are $f$ in THz where they come from phonopy,
-and $\omega = 2\pi f$ in rad/ps where almaBTE's units are used.
-
-| Example | Compared with | Result |
-|---|---|---|
-| `lowdim_graphene_demo.py`: graphene, 24 × 24 nodes | phonopy's tetrahedra on 600 × 600; an exact ray-by-ray count at low $f$ | mean DOS error 1.6 % (tetrahedra on 24 × 24: 8.2 %); projected DOS in and out of plane on top of the reference; the acoustic count right to $10^{-4}$ below 0.4 THz (plain patches: 24 % at 0.05 THz) |
-| `lowdim_mos2_demo.py`: MoS₂, raw and hiphive-corrected constants, 24 × 24 | the same | the raw constants warned about (imaginary ZA), the corrected ones clean; acoustic count to $8 \times 10^{-4}$ (plain: 33 %; raw: 5 times too many states at 0.03 THz); mean DOS error 0.26 % (tetrahedra: 6.4 %) |
-| `lowdim_ws2_nanotube_demo.py`: WS₂ (6,6) tube, 64 nodes, `n_flexural=2` | dense sampling; phonopy's tetrahedra on 1 × 1 × 4096 | acoustic count to $3 \times 10^{-3}$ at 0.005 THz (plain: 25 %, tetrahedra on 64 nodes: −99 %); mean DOS error 3.6 % (tetrahedra: 9.9 %) |
-| `almabte_line_crosscheck.py`: a line through graphene's zone, against almaBTE's `Green1d_factory` | almaBTE on the same nodes, through `validation/almabte/greens1d_driver.cpp` | within a cell the two agree to $10^{-11}$ (the same cubic Hermite segments); between cells 0 and 7 the exact phases give mean errors 4 to 8 times smaller than almaBTE's node phases (7.8 % against 59 % on 16 nodes, 1.2 % against 5.3 % on 64) |
-
-The phonopy references need memory: phonopy's tetrahedron weights take
-about 90 bytes per q-point and frequency for graphene's six bands (32 GB
-for 600 × 600 and 1000 frequencies at once), so
-`lowdim_phonopy.mesh_dos` computes them in chunks of frequencies (2–3 GB
-at the peak).
+The scripts in `validation/` compare the one- and two-dimensional paths
+with other methods on real force constants (graphene, MoS₂, a WS₂
+nanotube, and a line through graphene's zone against almaBTE); see its
+README.
