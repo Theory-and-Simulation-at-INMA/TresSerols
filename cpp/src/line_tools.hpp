@@ -337,45 +337,6 @@ inline bool is_real(C z)
     return std::abs(z.imag()) <= REAL_TOL * (1.0 + std::abs(z.real()));
 }
 
-// Conjugate pairs among the n roots of a real polynomial: partner[i] = j if
-// z_i and z_j are a clearly complex conjugate pair, -1 otherwise (roots
-// numerically real, or no matching partner: then every root is left
-// unpaired, and callers treat each on its own).
-template<int D> std::array<int, D> conjugate_pairs(const C* z, int n)
-{
-    std::array<int, D> partner;
-    partner.fill(-1);
-    for (int i = 0; i < n; ++i) {
-        if (is_real(z[i]) || z[i].imag() < 0.0)
-            continue;
-        const C target = std::conj(z[i]);
-        int best = -1;
-        double best_d = 1e-8 * (1.0 + std::abs(z[i]));
-        for (int j = 0; j < n; ++j) {
-            if (j == i || partner[j] >= 0 || is_real(z[j]))
-                continue;
-            const double d = std::abs(z[j] - target);
-            if (d <= best_d) {
-                best_d = d;
-                best = j;
-            }
-        }
-        if (best < 0) {
-            partner.fill(-1);
-            return partner;
-        }
-        partner[i] = best;
-        partner[best] = i;
-    }
-    // every clearly complex root must be paired
-    for (int i = 0; i < n; ++i)
-        if (!is_real(z[i]) && partner[i] < 0) {
-            partner.fill(-1);
-            return partner;
-        }
-    return partner;
-}
-
 // Breakpoints closer than this to an end of [0, 1] are dropped. A multiple
 // root at an end (the isosurface through a corner where a block is
 // degenerate, at W equal to the degenerate value there: a cone with its apex
