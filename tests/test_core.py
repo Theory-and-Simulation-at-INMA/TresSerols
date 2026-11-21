@@ -91,18 +91,12 @@ def test_leaf_decomposition_normal_cube_single_leaf():
 
 
 def test_transverse_scheme_matches_dense_reference_near_band_edge():
-    # A cube known (from prior investigation) to contain the synthetic
-    # six-band fixture's acoustic band-0 minimum right in its interior --
-    # exactly the case the exact transverse breakpoint-splitting scheme in
-    # quadrature.cpp (replacing a flat, fixed Gauss-Legendre transverse
-    # grid) exists for: a fixed grid cannot track the W-dependent "clip
-    # boundary" this cube's leaves have, producing large (order-1) ripple
-    # right at the band edge. Checks N(W) here agrees with a dense
-    # direct-sampling reference to tight tolerance, and that g(W) --
-    # computed directly, not
-    # by differentiating N(W) -- stays close to a clean monotonic rise
-    # (no large dip) and integrates back up to match N(W), both of which
-    # the pre-fix flat-grid scheme failed.
+    # A cube with the six-band fixture's band-0 minimum in its interior,
+    # where the W-dependent clip boundary of the leaves must be split at
+    # its breakpoints for the transverse quadrature to stay accurate at the
+    # band edge: N(W) agrees with a dense direct-sampling reference, and
+    # g(W), computed directly rather than by differentiating N(W), rises
+    # without large dips and integrates back to N(W).
     branches = make_six_band_model()
     N = 8
     W, grad_W = sample_on_grid(branches, N, delta=0.037)
@@ -121,14 +115,12 @@ def test_transverse_scheme_matches_dense_reference_near_band_edge():
     box_vol = 1.0
     ref = np.array([(Wvals < w).mean() * box_vol for w in W_query])
 
-    # atol set by the dense reference's own O(1/n_sample) midpoint-rule
-    # discretization error (sampling a discontinuous indicator), not by
-    # TresSerols' accuracy -- TresSerols' own quadrature is exact per leaf.
+    # atol set by the dense reference's own O(1/n_sample) error (it
+    # samples a discontinuous indicator)
     np.testing.assert_allclose(n, ref, atol=5e-3)
 
-    # g(W) shares no code path with n's accumulation beyond the same
-    # per-node roots (see dos_from_roots in quadrature.cpp), so trapezoidal
-    # integration of g reproducing n is a genuine, independent cross-check.
+    # g and N are accumulated separately from the same roots, so the
+    # integral of g reproducing N is an independent check
     n_from_g = np.concatenate(
         ([0.0], np.cumsum(0.5 * (g[1:] + g[:-1]) * np.diff(W_query)))
     )
@@ -136,9 +128,7 @@ def test_transverse_scheme_matches_dense_reference_near_band_edge():
 
     dips = np.diff(g[(W_query > 0) & (W_query < 0.02)])
     max_dip = -dips.min() if dips.min() < 0 else 0.0
-    assert (
-        max_dip < 0.05
-    )  # was ~0.16 (via spline differentiation) with the old flat transverse grid
+    assert max_dip < 0.05
 
 
 def test_patches_wrap_around_the_grid():

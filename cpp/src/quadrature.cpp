@@ -185,8 +185,7 @@ inline double distance(const Breakpoint& p)
 // the segment's integral. This also covers the near misses, energies just
 // outside the band's range on the leaf, whose face cubics have roots
 // slightly off the axis or past the ends: on E = (x - 1/2)^2 + 0.3 y +
-// 0.1 z at W 2 % below its minimum, Re G is right to 3e-7 with this
-// value, against 7e-3 with 0.1.
+// 0.1 z at W 2 % below its minimum, Re G is right to 3e-7.
 constexpr double NEAR_END = 0.25;
 
 // The Bernstein ellipse parameter of z on [lo, hi], and the one of a real

@@ -408,7 +408,7 @@ struct PairTotalSink
 };
 
 // The pair's trilinear corner weights, as for the per-band engine
-// (quadrature.hpp's cube_scan_phase_corners), now 2x2: with the numerator
+// (quadrature.hpp's cube_scan_phase_corners), here 2x2: with the numerator
 // Tr[A adj(W - H)] of a projected quantity and adj(W - H) = (W - S/2) 1 +
 // (1/2) v.sigma, corner c gets the four moments
 //   m_c[k] = e^{-i theta.b_c} int phi_c e^{i theta.x} n_k K,

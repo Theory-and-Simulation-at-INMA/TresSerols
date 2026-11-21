@@ -450,7 +450,7 @@ std::vector<Panel> segment_panels(ld a, ld b, int ka, int kb,
 // within 1e-11 of its end (relative to the coordinates) is final: next to
 // a singular point (a double root at a line's end, where the line's PV
 // integral diverges) the lines' values depend on E - W at the end, which
-// the rounding of their coefficients (1e-16) no longer determines closer
+// the rounding of their coefficients (1e-16) does not determine closer
 // than that. Its error estimate is accepted, reported in the total, and
 // does not hold up the others. Returns the integral and the total
 // estimate, the final panels' included.
