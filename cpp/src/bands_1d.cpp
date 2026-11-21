@@ -1,6 +1,7 @@
 #include "tres_serols/bands_1d.hpp"
 
 #include "segment_1d.hpp"
+#include "threads.hpp"
 #include "tres_serols/errors.hpp"
 
 #include <algorithm>
@@ -8,9 +9,6 @@
 #include <complex>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -54,8 +52,7 @@ void scan(const BandGrid1D& bands, const Eigen::VectorXd& energies,
     const double h = 1.0 / double(n);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(options.num_threads > 0 ? options.num_threads          \
-                                        : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
     for (Index b = 0; b < n_bands; ++b)
         for (Index i = 0; i < n; ++i) {
@@ -138,8 +135,7 @@ BandVelocityDos band_velocity_dos(
     const double h = 1.0 / double(n);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(options.num_threads > 0 ? options.num_threads          \
-                                        : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
     for (Index b = 0; b < n_bands; ++b)
         for (Index i = 0; i < n; ++i) {

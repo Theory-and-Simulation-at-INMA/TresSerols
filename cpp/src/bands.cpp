@@ -6,6 +6,7 @@
 #include "line_tools.hpp"
 #include "progress.hpp"
 #include "quadrature.hpp"
+#include "threads.hpp"
 #include "tres_serols/errors.hpp"
 
 #include <algorithm>
@@ -17,9 +18,6 @@
 #include <tuple>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -141,13 +139,7 @@ BandIntegrals band_integrals(
     BandArray dos = BandArray::Zero(n_bands, n_e);
     BandArray re_g = BandArray::Zero(n_bands, n_e);
 
-#ifdef _OPENMP
-    const int nthreads = options.num_threads > 0
-                             ? options.num_threads
-                             : omp_get_max_threads();
-#else
-    const int nthreads = 1;
-#endif
+    const int nthreads = thread_count(options.num_threads);
     const Index total = n_bands * n_cubes;
 #ifdef _OPENMP
 #pragma omp parallel num_threads(nthreads)
@@ -259,13 +251,7 @@ BandNodeWeights band_node_weights(
     const std::vector<std::vector<Index>> by_colour =
         colour_classes(shape);
 
-#ifdef _OPENMP
-    const int nthreads = options.num_threads > 0
-                             ? options.num_threads
-                             : omp_get_max_threads();
-#else
-    const int nthreads = 1;
-#endif
+    const int nthreads = thread_count(options.num_threads);
     for (const std::vector<Index>& cubes : by_colour) {
         const Index total = n_bands * static_cast<Index>(cubes.size());
 #ifdef _OPENMP
@@ -345,13 +331,7 @@ void band_cube_phase_corners(
                                      [&](Index p) { return !in[p]; }),
                       cls.end());
     }
-#ifdef _OPENMP
-    const int nthreads = options.num_threads > 0
-                             ? options.num_threads
-                             : omp_get_max_threads();
-#else
-    const int nthreads = 1;
-#endif
+    const int nthreads = thread_count(options.num_threads);
     using Cx = std::complex<double>;
     for (const std::vector<Index>& cubes : by_colour) {
         if (cubes.empty())
@@ -486,24 +466,14 @@ BandDeltaWeights band_delta_weights(
         double value;
     };
     std::vector<std::vector<Entry>> per_thread;
-#ifdef _OPENMP
-    const int nthreads = options.num_threads > 0
-                             ? options.num_threads
-                             : omp_get_max_threads();
-#else
-    const int nthreads = 1;
-#endif
+    const int nthreads = thread_count(options.num_threads);
     per_thread.resize(nthreads);
     const Index total = n_bands * n_cubes;
 #ifdef _OPENMP
 #pragma omp parallel num_threads(nthreads)
 #endif
     {
-#ifdef _OPENMP
-        std::vector<Entry>& mine = per_thread[omp_get_thread_num()];
-#else
-        std::vector<Entry>& mine = per_thread[0];
-#endif
+        std::vector<Entry>& mine = per_thread[thread_id()];
         std::vector<double> pv(8 * n_e), delta(8 * n_e);
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic)
@@ -588,9 +558,7 @@ BandVelocityDos band_velocity_dos(
     std::vector<BandArray> tensor(6, BandArray::Zero(n_bands, n_e));
     BandArray dos = BandArray::Zero(n_bands, n_e);
 #ifdef _OPENMP
-    const int nthreads = options.num_threads > 0
-                             ? options.num_threads
-                             : omp_get_max_threads();
+    const int nthreads = thread_count(options.num_threads);
 #endif
     const Index total = n_bands * n_cubes;
 #ifdef _OPENMP

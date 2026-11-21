@@ -1,6 +1,7 @@
 #include "tres_serols/bands_2d.hpp"
 
 #include "patch_2d.hpp"
+#include "threads.hpp"
 #include "tres_serols/errors.hpp"
 
 #include <algorithm>
@@ -9,9 +10,6 @@
 #include <tuple>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -66,9 +64,7 @@ void scan(const BandGrid2D& bands, const Eigen::VectorXd& energies,
     const double area = 1.0 / double(na * nb);
     const Index n_squares = n_bands * na * nb;
 #ifdef _OPENMP
-#pragma omp parallel num_threads(options.num_threads > 0               \
-                                         ? options.num_threads         \
-                                         : omp_get_max_threads())
+#pragma omp parallel num_threads(thread_count(options.num_threads))
 #endif
     {
         BandArray tN = BandArray::Zero(n_bands, n_e),
@@ -219,24 +215,14 @@ BandDeltaWeights band_delta_weights(
         Index w, band, node, square;
         double value;
     };
-#ifdef _OPENMP
-    const int nthreads = options.num_threads > 0
-                             ? options.num_threads
-                             : omp_get_max_threads();
-#else
-    const int nthreads = 1;
-#endif
+    const int nthreads = thread_count(options.num_threads);
     std::vector<std::vector<Entry>> per_thread(nthreads);
     const Index total = n_bands * na * nb;
 #ifdef _OPENMP
 #pragma omp parallel num_threads(nthreads)
 #endif
     {
-#ifdef _OPENMP
-        std::vector<Entry>& mine = per_thread[omp_get_thread_num()];
-#else
-        std::vector<Entry>& mine = per_thread[0];
-#endif
+        std::vector<Entry>& mine = per_thread[thread_id()];
         std::vector<double> acc(4 * n_e);
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic)
@@ -328,9 +314,7 @@ BandVelocityDos band_velocity_dos(
     BandArray dos = BandArray::Zero(n_bands, n_e);
     const Index total = n_bands * na * nb;
 #ifdef _OPENMP
-#pragma omp parallel num_threads(options.num_threads > 0               \
-                                         ? options.num_threads         \
-                                         : omp_get_max_threads())
+#pragma omp parallel num_threads(thread_count(options.num_threads))
 #endif
     {
         std::vector<BandArray> local_t(3,

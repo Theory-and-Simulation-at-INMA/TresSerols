@@ -15,6 +15,7 @@
 #include "pair_quadrature.hpp"
 #include "phonon_setup.hpp"
 #include "progress.hpp"
+#include "threads.hpp"
 #include "tres_serols/errors.hpp"
 
 #include <Eigen/Dense>
@@ -31,9 +32,6 @@
 #include <set>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -47,16 +45,6 @@ namespace
 {
 
 using Cx = std::complex<double>;
-
-int thread_count(int requested)
-{
-#ifdef _OPENMP
-    return requested > 0 ? requested : omp_get_max_threads();
-#else
-    (void)requested;
-    return 1;
-#endif
-}
 
 // The band-space weights at the nodes for a chunk of energies, per R:
 // banded slots (the diagonal, the entries next to it, and (0, 2), (2, 0)

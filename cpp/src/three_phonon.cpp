@@ -5,6 +5,7 @@
 #include "blocks.hpp"
 #include "gamma.hpp"
 #include "quadrature.hpp"
+#include "threads.hpp"
 #include "tres_serols/errors.hpp"
 
 #include <Eigen/Eigenvalues>
@@ -17,9 +18,6 @@
 #include <tuple>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -28,25 +26,6 @@ namespace
 {
 
 using Complex = std::complex<double>;
-
-int thread_count(int requested)
-{
-#ifdef _OPENMP
-    return requested > 0 ? requested : omp_get_max_threads();
-#else
-    (void)requested;
-    return 1;
-#endif
-}
-
-int thread_id()
-{
-#ifdef _OPENMP
-    return omp_get_thread_num();
-#else
-    return 0;
-#endif
-}
 
 // Whether any of the (sorted) energies falls within a patch's range widened
 // by its margin (see PatchRange).

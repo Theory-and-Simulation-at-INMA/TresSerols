@@ -5,6 +5,7 @@
 #include "rational_line.hpp"
 #include "line_tools.hpp"
 #include "phase_line.hpp"
+#include "threads.hpp"
 #include "turning_curves.hpp"
 
 #include <Eigen/Dense>
@@ -20,9 +21,6 @@
 #include <stdexcept>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -2616,20 +2614,7 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
     std::vector<double> edges{0.0};
     for (int k = n_panels; k >= 0; --k)
         edges.push_back(std::ldexp(1.0, -k));
-#ifdef _OPENMP
-    const int nthreads =
-        num_threads > 0 ? num_threads : omp_get_max_threads();
-#else
-    const int nthreads = 1;
-    (void)num_threads;
-#endif
-    auto thread = [] {
-#ifdef _OPENMP
-        return omp_get_thread_num();
-#else
-        return 0;
-#endif
-    };
+    const int nthreads = thread_count(num_threads);
     const auto mons = gamma_moment_monomials(degree);
     const std::size_t n_R = theta.size(), n_mon = mons.size(),
                       nW = static_cast<std::size_t>(n_W);
@@ -2689,12 +2674,8 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
 #pragma omp parallel num_threads(nthreads)
 #endif
         {
-#ifdef _OPENMP
-            const std::size_t t = std::size_t(omp_get_thread_num()),
-                              nt = std::size_t(omp_get_num_threads());
-#else
-            const std::size_t t = 0, nt = 1;
-#endif
+            const std::size_t t = std::size_t(thread_id()),
+                              nt = std::size_t(team_size());
             const std::size_t u0 = n_units * t / nt,
                               u1 = n_units * (t + 1) / nt;
             for (const JobMoments& job : batch) {
@@ -2756,7 +2737,7 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
         plain[task] =
             pyramid_rays(model, cube_signs + 3 * (p / 3), p % 3,
                          turning[p], folds[p].get(), W_query[w],
-                         t_stats[thread()], true, lists[task]);
+                         t_stats[thread_id()], true, lists[task]);
     }
     // the jobs: step 1's chunks of RAY_CHUNK consecutive rays of a pyramid
     // at one energy (the panels' roots warm-started from the previous,
@@ -2803,7 +2784,7 @@ void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
         }
     }
     auto run = [&](const Job& job, JobMoments& out) {
-        GammaScanStats& st = t_stats[thread()];
+        GammaScanStats& st = t_stats[thread_id()];
         // without Re G, the PV moments go to scratch
         thread_local std::vector<C> scratch;
         auto record = [&](std::size_t w, std::size_t ray, C*& md,
@@ -2926,24 +2907,11 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
     std::vector<double> edges{0.0};
     for (int k = n_panels; k >= 0; --k)
         edges.push_back(std::ldexp(1.0, -k));
-#ifdef _OPENMP
-    const int nthreads =
-        num_threads > 0 ? num_threads : omp_get_max_threads();
-#else
-    const int nthreads = 1;
-    (void)num_threads;
-#endif
+    const int nthreads = thread_count(num_threads);
     const int n_pyr = 3 * n_cubes;
     const auto turning = pyramid_turning(model, cube_signs, n_cubes);
     const auto folds =
         pyramid_folds(model, cube_signs, n_cubes, nthreads);
-    auto thread = [] {
-#ifdef _OPENMP
-        return omp_get_thread_num();
-#else
-        return 0;
-#endif
-    };
     long long rays = 0;
     std::vector<GammaScanStats> t_stats(nthreads);
     const std::size_t nw = static_cast<std::size_t>(n_W);
@@ -2972,7 +2940,7 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
         plain[task] = pyramid_contribution(
             model, cube_signs + 3 * (p / 3), p % 3, turning[p],
             folds[p].get(), W_query[w], edges, caches, s[0], s[1], s[2],
-            n_rays, t_stats[thread()], true, want_re_g, far_rule);
+            n_rays, t_stats[thread_id()], true, want_re_g, far_rule);
         rays += n_rays;
     }
     for (std::size_t w = 0; w < nw; ++w)
@@ -3003,7 +2971,7 @@ void scan_gamma_cubes(const GammaModel& model, const int* cube_signs,
 #endif
         for (int task = 0; task < n_tasks; ++task) {
             const int p = task / 36, ray = task % 36;
-            GammaScanStats& st = t_stats[thread()];
+            GammaScanStats& st = t_stats[thread_id()];
             double* s =
                 slot2.data() + 3 * static_cast<std::size_t>(task) * bw;
             for (int i = 0; i < bw; ++i) {
@@ -3176,13 +3144,7 @@ void scan_gamma_velocity(const GammaModel& model, const int* cube_signs,
     std::vector<double> edges{0.0};
     for (int k = n_panels; k >= 0; --k)
         edges.push_back(std::ldexp(1.0, -k));
-#ifdef _OPENMP
-    const int nthreads =
-        num_threads > 0 ? num_threads : omp_get_max_threads();
-#else
-    const int nthreads = 1;
-    (void)num_threads;
-#endif
+    const int nthreads = thread_count(num_threads);
     const int n_pyr = 3 * n_cubes;
     const auto turning = pyramid_turning(model, cube_signs, n_cubes);
     const auto folds =

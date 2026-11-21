@@ -4,6 +4,7 @@
 #include "poly3.hpp"
 #include "rational_line.hpp"
 #include "line_tools.hpp"
+#include "threads.hpp"
 
 #include <Eigen/Eigenvalues>
 
@@ -12,9 +13,6 @@
 #include <cmath>
 #include <complex>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -976,13 +974,7 @@ void scan_block3_patches(const std::vector<Block3Patch>& patches,
     std::fill(dos_out, dos_out + nw, 0.0);
     const std::vector<double> W_query(W_query_ptr, W_query_ptr + n_W);
 
-#ifdef _OPENMP
-    const int nthreads =
-        num_threads > 0 ? num_threads : omp_get_max_threads();
-#else
-    const int nthreads = 1;
-    (void)num_threads;
-#endif
+    const int nthreads = thread_count(num_threads);
 
     std::vector<std::vector<double>> t_N(nthreads,
                                          std::vector<double>(nw, 0.0));
@@ -996,11 +988,7 @@ void scan_block3_patches(const std::vector<Block3Patch>& patches,
 #pragma omp parallel num_threads(nthreads)
 #endif
     {
-#ifdef _OPENMP
-        const int tid = omp_get_thread_num();
-#else
-        const int tid = 0;
-#endif
+        const int tid = thread_id();
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic)
 #endif
@@ -1048,9 +1036,7 @@ void scan_block3_velocity(const std::vector<Block3Patch>& patches,
     const std::vector<double> W_query(W_query_ptr, W_query_ptr + n_W);
     std::vector<double> tensor(6 * nw, 0.0), dos(nw, 0.0);
 #ifdef _OPENMP
-    const int nthreads =
-        num_threads > 0 ? num_threads : omp_get_max_threads();
-#pragma omp parallel num_threads(nthreads)
+#pragma omp parallel num_threads(thread_count(num_threads))
 #else
     (void)num_threads;
 #endif

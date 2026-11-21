@@ -1,15 +1,13 @@
 #include "block_patches.hpp"
 
 #include "band_patches.hpp"
+#include "threads.hpp"
 #include "tres_serols/bands.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols::blocks
 {
@@ -27,16 +25,6 @@ double median(std::vector<double> v)
     if (v.size() % 2)
         return hi;
     return 0.5 * (hi + *std::max_element(v.begin(), v.begin() + mid));
-}
-
-int threads(int num_threads)
-{
-#ifdef _OPENMP
-    return num_threads > 0 ? num_threads : omp_get_max_threads();
-#else
-    (void)num_threads;
-    return 1;
-#endif
 }
 
 } // namespace
@@ -103,7 +91,7 @@ PairPatches pair_patches(const BlockInput& in,
     const int lo = window[0], hi = window[1];
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(threads(num_threads))
+    num_threads(thread_count(num_threads))
 #endif
     for (Index p = 0; p < n; ++p) {
         out.S[p] = S_patches.patch(0, p);
@@ -138,7 +126,7 @@ Block3Patches block3_patches(
     const Index m = static_cast<Index>(cubes.size());
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(threads(num_threads))
+    num_threads(thread_count(num_threads))
 #endif
     for (Index c = 0; c < m; ++c) {
         const auto& cube = cubes[c];

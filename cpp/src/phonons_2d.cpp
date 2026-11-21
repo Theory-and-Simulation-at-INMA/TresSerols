@@ -13,6 +13,7 @@
 #include "phase_moments.hpp"
 #include "poly_interval.hpp"
 #include "poly_roots.hpp"
+#include "threads.hpp"
 #include "tres_serols/errors.hpp"
 
 #include <Eigen/Dense>
@@ -27,9 +28,6 @@
 #include <set>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -868,8 +866,7 @@ void scan(const PhononGrid2D& grid, const Plan2D& p,
     for (const AcousticModel2D& mo : p.models) {
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(options.num_threads > 0 ? options.num_threads          \
-                                        : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w) {
             const Sums s = model_integrals(mo, W[w], want_re_g);
@@ -882,8 +879,7 @@ void scan(const PhononGrid2D& grid, const Plan2D& p,
         const Index b0 = joint_row(nb);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(options.num_threads > 0 ? options.num_threads          \
-                                        : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w) {
             const acoustic2d::Sums s =
@@ -899,8 +895,7 @@ void scan(const PhononGrid2D& grid, const Plan2D& p,
         const double area = 1.0 / double(bands.n_a() * bands.n_b());
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(options.num_threads > 0 ? options.num_threads          \
-                                        : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w)
             for (const PairSquare& ps : pairs) {
@@ -938,12 +933,10 @@ void scan_velocity(const PhononGrid2D& grid, const Plan2D& p,
         for (int k = 0; k < 3; ++k)
             t[k].topRows(nb) = s.tensor[k];
     }
-    const int threads =
-        options.num_threads > 0 ? options.num_threads : 0;
     for (const AcousticModel2D& mo : p.models) {
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(threads > 0 ? threads : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w) {
             const Sums s = model_integrals(mo, W[w], false, true);
@@ -956,7 +949,7 @@ void scan_velocity(const PhononGrid2D& grid, const Plan2D& p,
         const Index b0 = joint_row(nb);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(threads > 0 ? threads : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w) {
             const acoustic2d::Sums s =
@@ -976,7 +969,7 @@ void scan_velocity(const PhononGrid2D& grid, const Plan2D& p,
         const double red[3] = {na * na, nbb * nbb, na * nbb};
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(threads > 0 ? threads : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w)
             for (const PairSquare& ps : pairs) {
@@ -1581,7 +1574,7 @@ lowdim::Fill<2> weights_2d(const PhononGrid2D& grid, const Plan2D& p,
                     nb = bands.n_bands();
         const std::array<Index, 2> shape{na, nbb};
         const bool want_re_g = nw.has(1);
-        const int threads = lowdim::thread_count(options.num_threads);
+        const int threads = thread_count(options.num_threads);
         // the acoustic block's window (frames and fit operator: LAPACK,
         // here, outside the parallel loops)
         std::optional<BlockWindow> bw;

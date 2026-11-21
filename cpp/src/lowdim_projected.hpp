@@ -11,6 +11,7 @@
 
 #include "degenerate_groups.hpp"
 #include "progress.hpp"
+#include "threads.hpp"
 #include "tres_serols/errors.hpp"
 #include "tres_serols/phonons.hpp"
 
@@ -25,24 +26,11 @@
 #include <memory>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols::lowdim
 {
 
 using Cx = std::complex<double>;
-
-inline int thread_count(int requested)
-{
-#ifdef _OPENMP
-    return requested > 0 ? requested : omp_get_max_threads();
-#else
-    (void)requested;
-    return 1;
-#endif
-}
 
 // The weights of a chunk of energies, part 0 the delta part and part 1
 // the PV part: per band, [((e * n_R + r) * n_nodes + m) * n_bands + b];

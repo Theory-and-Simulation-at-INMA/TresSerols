@@ -1,8 +1,6 @@
 #include "band_patches.hpp"
+#include "threads.hpp"
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -17,8 +15,7 @@ BandPatches::BandPatches(const BandGrid& bands, int num_threads)
     const double h[3] = {s.spacing(0), s.spacing(1), s.spacing(2)};
     const Index nb = bands.n_bands();
 #ifdef _OPENMP
-    const int nthreads =
-        num_threads > 0 ? num_threads : omp_get_max_threads();
+    const int nthreads = thread_count(num_threads);
 #else
     (void)num_threads;
 #endif
