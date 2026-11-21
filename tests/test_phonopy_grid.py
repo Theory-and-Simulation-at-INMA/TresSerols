@@ -104,3 +104,58 @@ def test_modes(silicon):
     diag = np.einsum("qann->qna", V).real
     assert ok.sum() > 0
     assert np.allclose(diag[ok], grad[ok], atol=1e-6 * np.abs(grad).max())
+
+
+def test_non_analytic_correction(silicon):
+    # with a non-analytic correction, phonopy's dynamical matrix breaks the
+    # site symmetry slightly; the gradients of every group of degenerate
+    # bands still add up to the trace of the velocity matrices over the
+    # group, which the joint treatment of touching bands checks. The
+    # crystal: silicon's cell and force constants with Ga and As on the two
+    # sites (zincblende) and made-up Born charges.
+    phonopy = pytest.importorskip("phonopy")
+    from phonopy.structure.atoms import PhonopyAtoms
+
+    from tres_serols import phonon_dos
+
+    unit = silicon.unitcell
+    # the sublattice of each atom: displaced from the first by a lattice
+    # vector of the fcc lattice (halves of the cubic cell's), or not
+    d = np.mod(unit.scaled_positions - unit.scaled_positions[0], 0.5)
+    second = np.any(np.minimum(d, 0.5 - d) > 1e-6, axis=1)
+    cell = PhonopyAtoms(
+        symbols=["As" if s else "Ga" for s in second],
+        cell=unit.cell,
+        scaled_positions=unit.scaled_positions,
+    )
+    ph = phonopy.Phonopy(
+        cell,
+        supercell_matrix=np.diag([2, 2, 2]),
+        primitive_matrix="P",
+        log_level=0,
+    )
+    ph.force_constants = silicon.force_constants
+    born = 2.0 * np.eye(3)
+    ph.nac_params = {
+        "born": np.array([born, -born]),
+        "dielectric": 12.0 * np.eye(3),
+        "factor": 14.399652,  # e^2 / (4 pi eps_0), eV A
+    }
+    g = phonopy_grid(ph, 6)
+    n = g.values.shape[0]
+    W = np.moveaxis(g.values, 0, -1).reshape(-1, n)
+    grad = np.moveaxis(g.gradients, 0, -2).reshape(-1, n, 3)
+    V = g.velocity_matrices.reshape(-1, 3, n, n)
+    tol = 1e-8 * np.abs(W).max()
+    worst = 0.0
+    for w, dw, v in zip(W, grad, V):
+        start = 0
+        for b in range(1, n + 1):
+            if b == n or w[b] - w[b - 1] > tol:
+                group = slice(start, b)
+                trace = np.einsum("ann->a", v[:, group, group]).real
+                worst = max(worst, np.abs(dw[group].sum(axis=0) - trace).max())
+                start = b
+    assert worst <= 1e-10 * np.abs(grad).max()
+    d = phonon_dos(g, np.linspace(0.5, 60.0, 20))
+    assert d.sum_rule_error() < 0.1
