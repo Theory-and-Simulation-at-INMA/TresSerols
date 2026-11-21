@@ -202,7 +202,7 @@ inline double monotone_margin(const Coeffs& r, int axis)
                 d[i][j] = (j + 1) * r[i][j + 1];
     const std::vector<double> b =
         axis == 0 ? bernstein_2d(d, 2, 3) : bernstein_2d(d, 3, 2);
-    double lo = 1e300, hi = 0.0;
+    double lo = std::numeric_limits<double>::infinity(), hi = 0.0;
     bool pos = true, neg = true;
     for (double x : b) {
         pos = pos && x > 0.0;
@@ -251,7 +251,7 @@ inline double turning_bound(const Coeffs& r, int axis)
         }
     auto bounds = [](const double (&d)[4][4]) {
         const std::vector<double> b = bernstein_2d(d, 3, 3);
-        double lo = 1e300, hi = 0.0;
+        double lo = std::numeric_limits<double>::infinity(), hi = 0.0;
         bool pos = true, neg = true;
         for (double x : b) {
             pos = pos && x > 0.0;

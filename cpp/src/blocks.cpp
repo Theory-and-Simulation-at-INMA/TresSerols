@@ -345,7 +345,7 @@ std::vector<double> stencil_overlap(const BlockSource<M>& block,
     // smallest gap between the block and the other bands at each node, and
     // the scale of the numerical-degeneracy tolerance
     std::vector<double> gap(n, std::numeric_limits<double>::infinity());
-    double scale = 1e-300;
+    double scale = std::numeric_limits<double>::min();
     for (Index b = 0; b < n_bands; ++b)
         for (Index p = 0; p < n; ++p) {
             const auto [i, j, k] = s.unflat(p);
@@ -414,7 +414,8 @@ void check_block_velocities(
     const GridShape& s = block.shape();
     const auto& W = block.input().W;
     const Index n_bands = W.shape(0), b0 = block.first_band();
-    double w_scale = 1e-300, g_scale = 1e-300;
+    double w_scale = std::numeric_limits<double>::min(),
+           g_scale = std::numeric_limits<double>::min();
     for (Index p = 0; p < s.n_nodes(); ++p) {
         const auto [i, j, k] = s.unflat(p);
         for (Index b = 0; b < n_bands; ++b)

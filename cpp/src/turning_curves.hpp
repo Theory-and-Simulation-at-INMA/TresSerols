@@ -190,7 +190,9 @@ private:
         auto f = [&](double x) {
             slice_(x, w);
             if (w.size() != n)
-                return minimum ? 1e300 : -1e300;
+                return minimum
+                           ? std::numeric_limits<double>::infinity()
+                           : -std::numeric_limits<double>::infinity();
             return minimum ? w[k] : -w[k];
         };
         double c = b - g * (b - a), d = a + g * (b - a);

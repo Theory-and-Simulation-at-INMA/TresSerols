@@ -92,7 +92,8 @@ inline const GaussRule01& gauss_rule01(int r)
 // [0, 1]: rigorous bounds of its range there.
 inline std::array<double, 2> bernstein_range01(const double* a, int m)
 {
-    double lo = 1e300, hi = -1e300;
+    double lo = std::numeric_limits<double>::infinity(),
+           hi = -std::numeric_limits<double>::infinity();
     for (int j = 0; j <= m; ++j) {
         // b_j = sum_{i <= j} C(j, i) / C(m, i) a_i
         double b = 0.0, cj = 1.0, cm = 1.0;

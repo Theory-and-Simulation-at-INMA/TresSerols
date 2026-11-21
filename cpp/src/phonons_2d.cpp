@@ -184,8 +184,8 @@ AcousticModel2D fit_model(const BandGrid2D& bands, Index b, Index g0,
         const double r = model_value(out, v[0], v[1]) - v[2];
         sum += r * r;
     }
-    out.misfit =
-        std::sqrt(sum / double(values.size())) / std::max(edge, 1e-300);
+    out.misfit = std::sqrt(sum / double(values.size())) /
+                 std::max(edge, std::numeric_limits<double>::min());
     return out;
 }
 
@@ -618,7 +618,10 @@ Plan2D plan_gamma(const PhononGrid2D& grid,
                     den += w * w;
                 }
         }
-        if (!(inv.misfit < std::sqrt(num / std::max(den, 1e-300))))
+        if (!(inv.misfit <
+              std::sqrt(
+                  num /
+                  std::max(den, std::numeric_limits<double>::min()))))
             group.clear();
     }
     if (!group.empty()) {

@@ -138,9 +138,11 @@ AcousticModel1D fit_model(const BandGrid1D& bands, Index b, Index i0,
         const double r = model(out.a, double(i) * h) - w(i);
         sum += r * r;
     }
-    out.misfit = m > 1 ? std::sqrt(sum / double(m - 1)) /
-                             std::max(std::abs(w(m)), 1e-300)
-                       : 0.0;
+    out.misfit = m > 1
+                     ? std::sqrt(sum / double(m - 1)) /
+                           std::max(std::abs(w(m)),
+                                    std::numeric_limits<double>::min())
+                     : 0.0;
     return out;
 }
 

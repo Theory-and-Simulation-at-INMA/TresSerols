@@ -688,7 +688,7 @@ int far_run_rule(const Invariants& inv, const std::array<double, 32>& f,
     const double lower =
         (a * a + a * h + h * h / 3.0) * 3.0 / (std::abs(W) + spectral);
     const double tol = 1e-15 * lower;
-    double n_needed = 1e300;
+    double n_needed = std::numeric_limits<double>::infinity();
     for (double r : {1.05, 1.15, 1.3, 1.6, 2.0, 3.0, 5.0, 8.0}) {
         const double R = 0.25 * h * (r + 1.0 / r);
         double F = 0.0, zn = rho0 + R, cn = rho0;
@@ -841,7 +841,8 @@ public:
                 H0, Eigen::EigenvaluesOnly)
                 .eigenvalues();
         const double margin =
-            1e-12 * (e.cwiseAbs().maxCoeff() + F_ + 1e-300);
+            1e-12 * (e.cwiseAbs().maxCoeff() + F_ +
+                     std::numeric_limits<double>::min());
         e_lo_ = e.minCoeff() - margin;
         e_hi_ = e.maxCoeff() + margin;
         lo_ = e_lo_ - F_;
@@ -913,7 +914,7 @@ public:
         else {
             const double ratio =
                 delta / F_; // poles outside E_r, r^m < ratio
-            double n_needed = 1e300;
+            double n_needed = std::numeric_limits<double>::infinity();
             for (double frac : {0.25, 0.5, 0.8}) {
                 const double rm = frac * ratio;
                 if (!(rm > 1.01))
@@ -1121,7 +1122,8 @@ public:
             scale =
                 std::max(scale, samples[j].value.cwiseAbs().maxCoeff());
         }
-        const double tol = 1e-12 * std::max(scale, 1e-300);
+        const double tol =
+            1e-12 * std::max(scale, std::numeric_limits<double>::min());
         values.clear();
         for (int band = 0; band < 3; ++band) {
             double variation = 0.0;
@@ -3099,7 +3101,7 @@ void velocity_ray(const GammaModel& m, const Ray& ray, double W,
             double dPt = 0.0;
             for (int d = static_cast<int>(Pp.size()) - 1; d >= 1; --d)
                 dPt = dPt * t + d * Pp[d];
-            if (!(std::abs(dPt) > 1e-300))
+            if (!(std::abs(dPt) > std::numeric_limits<double>::min()))
                 continue;
             const double rho = a + h * t;
             const double weight = ray.weight * h * rho * rho *

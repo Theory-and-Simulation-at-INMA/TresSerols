@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <limits>
 
 
 namespace tres_serols
@@ -348,7 +349,7 @@ private:
             const double r = G / K; // poles outside E_rho for rho^3 < r
             // n needed on E_rho: rho^(2n) >= c / tol, i.e.
             // n >= ln(c / tol) / (2 ln rho), ln rho = ln(rho^3) / 3
-            double n_needed = 1e300;
+            double n_needed = std::numeric_limits<double>::infinity();
             for (double frac : {0.25, 0.5, 0.8}) {
                 const double rho3 = frac * r;
                 if (!(rho3 > 1.01))
@@ -807,7 +808,7 @@ void decompose(const PairCertifier& cert,
                int max_depth, std::vector<PairLeaf>& out)
 {
     int best_axis = 0;
-    double best = -1e300;
+    double best = -std::numeric_limits<double>::infinity();
     for (int a = 0; a < 3; ++a) {
         const double m = cert.margin(a, lo.data(), hi.data());
         if (m > best) {
@@ -825,7 +826,7 @@ void decompose(const PairCertifier& cert,
     // over a whole cube do not resolve Re G.
     if (depth >= 1) {
         int opp_axis = best_axis;
-        double opp = -1e300;
+        double opp = -std::numeric_limits<double>::infinity();
         for (int a = 0; a < 3; ++a) {
             const double m =
                 cert.opposite_margin(a, lo.data(), hi.data());

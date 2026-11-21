@@ -1,6 +1,7 @@
 #include "cardano.hpp"
 
 #include <cmath>
+#include <limits>
 
 namespace tres_serols
 {
@@ -26,8 +27,8 @@ std::array<std::complex<double>, 3> cardano_roots(double a3, double a2,
     if (std::real(std::conj(q) * disc) > 0.0)
         disc = -disc;
     C u3 = -q / 2.0 + disc;
-    if (std::abs(u3) < 1e-300)
-        u3 = C(1e-300);
+    if (std::abs(u3) < std::numeric_limits<double>::min())
+        u3 = C(std::numeric_limits<double>::min());
     C u = std::pow(u3, 1.0 / 3.0);
     if (std::abs(u) < 1e-12)
         u = C(1e-12);

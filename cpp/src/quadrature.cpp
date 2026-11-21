@@ -117,7 +117,7 @@ void accumulate_line(const double A[4], double node_w, double W,
     if (has_root) {
         const double deriv =
             std::abs(A1 + root * (2.0 * A2 + 3.0 * root * A3));
-        if (deriv > 1e-300)
+        if (deriv > std::numeric_limits<double>::min())
             dos_out += node_w / deriv;
     }
 }
@@ -557,7 +557,7 @@ struct PointSink
         if (line_crossing(A, W, lo_k, hi_k, z, r)) {
             const double deriv =
                 std::abs(A[1] + 2.0 * A[2] * r + 3.0 * A[3] * r * r);
-            if (deriv <= 1e-300)
+            if (deriv <= std::numeric_limits<double>::min())
                 return;
             std::array<double, 3> x;
             x[axis] = r;
@@ -684,7 +684,7 @@ struct PhaseCornerSink
         if (line_crossing(A, W, lo_k, hi_k, z, r)) {
             const double deriv =
                 std::abs(A[1] + 2.0 * A[2] * r + 3.0 * A[3] * r * r);
-            if (deriv > 1e-300) {
+            if (deriv > std::numeric_limits<double>::min()) {
                 cr[n_cr] = r;
                 inv[n_cr++] = 1.0 / deriv;
             }
@@ -1995,7 +1995,7 @@ int box_far_rule(double lo, double hi, double W,
     const double G = std::abs(W - c);
     const double tol =
         1e-15 / std::max(std::abs(W - lo), std::abs(W - hi));
-    double n_needed = 1e300;
+    double n_needed = std::numeric_limits<double>::infinity();
     for (double r : {1.25, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0,
                      12.0, 16.0, 32.0}) {
         const double a = 0.5 * (r + 1.0 / r), im = 0.25 * (r - 1.0 / r);

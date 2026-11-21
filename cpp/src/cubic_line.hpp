@@ -233,7 +233,7 @@ inline void dos_moments(const double A[4], double W, double lo_k,
         return;
     const double deriv =
         std::abs(A[1] + r * (2.0 * A[2] + 3.0 * r * A[3]));
-    if (deriv > 1e-300) {
+    if (deriv > std::numeric_limits<double>::min()) {
         d0 = 1.0 / deriv;
         d1 = r / deriv;
     }
@@ -295,8 +295,8 @@ inline void pv_phase_moments(C z1, C z2, C z3, double A3,
 // or nearly: then Cardano's formula divides by ~0 and loses every digit).
 // The roots of A(x) - W are then those of the lower degree, solved exactly,
 // and the integrals below take the degree into account; the missing roots
-// are placed far off the real axis, where every consumer's filter (real,
-// inside the line) ignores them.
+// are placed at infinity on the imaginary axis, where every consumer's
+// filter (real, inside the line) ignores them.
 
 // The roots of A3 x^3 + A2 x^2 + A1 x + A0: n of them (3, 2, 1, or 0 for a
 // constant), A - W = lead * prod (x - z_r) over r < n.
@@ -312,7 +312,7 @@ inline LineRoots line_roots(double A3, double A2, double A1, double A0)
     // Cardano's formula unless the cubic coefficient is negligible next to
     // the others: then the third root lies beyond 1e10 of the line's scale
     constexpr double TOL = 1e-10;
-    const C far(0.0, 1e300);
+    const C far(0.0, std::numeric_limits<double>::infinity());
     const double scale =
         std::max({std::abs(A2), std::abs(A1), std::abs(A0)});
     if (std::abs(A3) > TOL * scale) {
@@ -556,7 +556,7 @@ private:
         else {
             const double ratio =
                 G / R_; // pole outside E_r for r^3 < ratio
-            double n_needed = 1e300;
+            double n_needed = std::numeric_limits<double>::infinity();
             for (double frac : {0.25, 0.5, 0.8}) {
                 const double r3 = frac * ratio;
                 if (!(r3 > 1.01))

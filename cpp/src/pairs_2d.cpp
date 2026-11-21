@@ -155,7 +155,8 @@ void line_velocity(const Patch& p, int axis, double tau,
     for (double c : cross) {
         const double d = roots.derivative(c);
         const double pw = phase_moments::eval_real(PW, c);
-        if (!(std::abs(d) > 1e-300) || pw == 0.0)
+        if (!(std::abs(d) > std::numeric_limits<double>::min()) ||
+            pw == 0.0)
             continue;
         const double weight = std::abs(pw) / std::abs(d);
         const double x = axis == 0 ? c : tau, y = axis == 0 ? tau : c;
@@ -198,7 +199,7 @@ Sums line_integrals(const LineCubics& l, double W, bool want_re_g,
     }
     for (double c : cross) {
         const double d = roots.derivative(c);
-        if (std::abs(d) > 1e-300)
+        if (std::abs(d) > std::numeric_limits<double>::min())
             s.g +=
                 std::abs(phase_moments::eval_real(PW, c)) / std::abs(d);
     }
@@ -314,7 +315,7 @@ double margin(const Poly2& p)
         for (int i = 0; i <= p.mx; ++i)
             tmp[i][j] = b[i];
     }
-    double lo = 1e300, hi = 0.0;
+    double lo = std::numeric_limits<double>::infinity(), hi = 0.0;
     bool pos = true, neg = true;
     for (int i = 0; i <= p.mx; ++i) {
         double b[7];
@@ -590,7 +591,7 @@ Plan plan(const PhononGrid2D& grid,
     const Index na = bands.n_a(), nb = bands.n_b(), n = bands.n_bands();
     const double ha = 1.0 / double(na), hb = 1.0 / double(nb);
     Plan out;
-    double scale = 1e-300;
+    double scale = std::numeric_limits<double>::min();
     for (Index b = 0; b < n; ++b)
         for (Index i = 0; i < na; ++i)
             for (Index j = 0; j < nb; ++j)
@@ -614,9 +615,12 @@ Plan plan(const PhononGrid2D& grid,
                              gy = hb * (bands.gradient(b + 1, i, j, 1) -
                                         bands.gradient(b, i, j, 1));
                 const double grad = std::hypot(gx, gy);
-                const double d = g <= 1e-12 * scale
-                                     ? 0.0
-                                     : (grad > 0.0 ? g / grad : 1e300);
+                const double d =
+                    g <= 1e-12 * scale
+                        ? 0.0
+                        : (grad > 0.0 ? g / grad
+                                      : std::numeric_limits<
+                                            double>::infinity());
                 if (d < alpha) {
                     flagged[i * nb + j] = 1;
                     ++n_flagged;

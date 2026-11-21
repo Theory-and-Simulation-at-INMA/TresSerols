@@ -341,7 +341,7 @@ Sums ray(const Model& mo, double d1, double d2, double W,
     }
     for (double c : cross) {
         const double dP = roots.derivative(c);
-        if (!(std::abs(dP) > 1e-300))
+        if (!(std::abs(dP) > std::numeric_limits<double>::min()))
             continue;
         const double weight =
             c * std::abs(phase_moments::eval_real(rp.PW, c)) /
@@ -683,7 +683,8 @@ Model fit_invariants(const BandGrid2D& bands,
         if (cplx)
             num += den; // a complex pair: a misfit of order 1
     }
-    mo.misfit = std::sqrt(num / std::max(den, 1e-300));
+    mo.misfit = std::sqrt(
+        num / std::max(den, std::numeric_limits<double>::min()));
     return mo;
 }
 
@@ -938,7 +939,8 @@ Model fit_block(const PhononGrid2D& grid,
         num += (Hf - nd.H).squaredNorm();
         den += nd.H.squaredNorm();
     }
-    mo.misfit = std::sqrt(num / std::max(den, 1e-300));
+    mo.misfit = std::sqrt(
+        num / std::max(den, std::numeric_limits<double>::min()));
     return mo;
 }
 
@@ -990,7 +992,9 @@ std::vector<double> eigenvalues(const Model& mo, double x1, double x2,
     std::vector<double> out;
     for (int i = 0; i < nz; ++i) {
         out.push_back(z[i].real());
-        if (complex && std::abs(z[i].imag()) > 1e-8 * (scale + 1e-300))
+        if (complex &&
+            std::abs(z[i].imag()) >
+                1e-8 * (scale + std::numeric_limits<double>::min()))
             *complex = true;
     }
     while (Index(out.size()) < K)
