@@ -131,6 +131,80 @@ private:
 
 } // namespace
 
+namespace
+{
+
+// One query's geometry. The second phonon is at node m, the third at q'' =
+// q + s (m - g) (mod N), s the sign; the cone of an acoustic third phonon
+// sits at m_k = g + s (g - q). cone_j and cone_k give, per cube, its
+// corner at Gamma and at m_k (or -1).
+struct Query
+{
+    const GridShape& shape;
+    std::array<Index, 3> q, g;
+    int sign;
+    Index g_flat, m_k_flat;
+    std::vector<int> cone_j, cone_k;
+
+    Query(const GridShape& s, const std::array<Index, 3>& q_,
+          const std::array<Index, 3>& g_, int sign_)
+        : shape(s),
+          q(q_),
+          g(g_),
+          sign(sign_),
+          g_flat(s.flat(g_[0], g_[1], g_[2])),
+          m_k_flat(s.flat(s.wrap(g_[0] + sign_ * (g_[0] - q_[0]), 0),
+                          s.wrap(g_[1] + sign_ * (g_[1] - q_[1]), 1),
+                          s.wrap(g_[2] + sign_ * (g_[2] - q_[2]), 2))),
+          cone_j(s.n_cubes()),
+          cone_k(s.n_cubes())
+    {
+        for (Index p = 0; p < s.n_cubes(); ++p) {
+            cone_j[p] = corner_at(p, g_flat);
+            cone_k[p] = corner_at(p, m_k_flat);
+        }
+    }
+
+    Index third_node(Index p) const
+    {
+        const auto m = shape.unflat(p);
+        return shape.flat(q[0] + sign * (m[0] - g[0]),
+                          q[1] + sign * (m[1] - g[1]),
+                          q[2] + sign * (m[2] - g[2]));
+    }
+
+    // the corner b of cube c at the given node, or -1
+    int corner_at(Index cube, Index node) const
+    {
+        const auto c = shape.unflat(cube);
+        for (int b = 0; b < 8; ++b)
+            if (shape.flat(c[0] + (b >> 2), c[1] + ((b >> 1) & 1),
+                           c[2] + (b & 1)) == node)
+                return b;
+        return -1;
+    }
+
+    // whether the cube holds a cone of the second band j (around Gamma)
+    // or of the third band k (around m_k)
+    bool has_cone(Index j, Index k, Index cube) const
+    {
+        return (j < 3 && cone_j[cube] >= 0) ||
+               (k < 3 && cone_k[cube] >= 0);
+    }
+};
+
+// What the cells at the cones share: the energies (as given and sorted),
+// the cubic fit's matrix, the radial panels and the cube's weight.
+struct ConeRule
+{
+    std::vector<double> e, sorted_e;
+    Eigen::Matrix4d M;
+    std::vector<double> edges;
+    double scale;
+};
+
+} // namespace
+
 // The prepared grid: the frequencies, their patches and the acoustic
 // block's model, shared by the queries.
 struct ThreePhononIntegrator::Impl
@@ -151,6 +225,17 @@ struct ThreePhononIntegrator::Impl
     ThreePhononWeights weights(
         const std::array<Index, 3>& q, int sign,
         const Eigen::Ref<const Eigen::VectorXd>& energies) const;
+
+private:
+    void add_plain_cubes(
+        const Query& query,
+        const Eigen::Ref<const Eigen::VectorXd>& energies,
+        std::vector<Entry>& entries) const;
+    void add_cone_cube(const Query& query, const ConeRule& rule,
+                       Index j, Index k, Index cube,
+                       std::vector<double>& acc,
+                       std::vector<Entry>& out, long long& n_cells,
+                       long long& n_integrated) const;
 };
 
 ThreePhononIntegrator::Impl::Impl(
@@ -268,323 +353,256 @@ ThreePhononIntegrator::Impl::Impl(
         std::make_unique<BandPatches>(*omega_grid, options.num_threads);
 }
 
+// The cubes without a cone: one second band j at a time, the composite
+// bands omega_k(q'') - s omega_j(m) for every k through the per-band
+// delta weights.
+void ThreePhononIntegrator::Impl::add_plain_cubes(
+    const Query& query,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    std::vector<Entry>& entries) const
+{
+    const Index n_nodes = shape.n_nodes(), n_cubes = shape.n_cubes();
+    const int sign = query.sign;
+    SpectraOptions so;
+    so.max_depth = options.max_depth;
+    so.volume_prefactor = options.volume_prefactor;
+    so.num_threads = options.num_threads;
+    std::vector<double> values(nb * n_nodes),
+        gradients(3 * nb * n_nodes);
+    std::vector<std::uint8_t> mask(nb * n_cubes);
+    for (Index j = 0; j < nb; ++j) {
+        for (Index k = 0; k < nb; ++k)
+            for (Index p = 0; p < n_nodes; ++p) {
+                const Index pj = j * n_nodes + p;
+                const Index pk = k * n_nodes + query.third_node(p);
+                values[k * n_nodes + p] = omega[pk] - sign * omega[pj];
+                for (int a = 0; a < 3; ++a)
+                    gradients[3 * (k * n_nodes + p) + a] =
+                        sign * grad_omega[3 * pk + a] -
+                        sign * grad_omega[3 * pj + a];
+            }
+        for (Index k = 0; k < nb; ++k)
+            for (Index p = 0; p < n_cubes; ++p)
+                mask[k * n_cubes + p] = query.has_cone(j, k, p) ? 0 : 1;
+        const BandGrid composite(
+            StridedView<const double, 4>::row_major(
+                values.data(), {nb, shape[0], shape[1], shape[2]}),
+            StridedView<const double, 5>::row_major(
+                gradients.data(),
+                {nb, shape[0], shape[1], shape[2], 3}));
+        const BandCubeMask m = BandCubeMask::row_major(
+            mask.data(), {nb, shape[0], shape[1], shape[2]});
+        const BandDeltaWeights w =
+            band_delta_weights(composite, energies, so, &m);
+        for (Index ew = 0; ew < energies.size(); ++ew)
+            for (Index p = w.start[ew]; p < w.start[ew + 1]; ++p)
+                entries.push_back(
+                    {ew, j, w.band[p], w.node[p], -1, w.value[p]});
+    }
+}
+
+// One cube with a cone, for the second band j and the third band k: the
+// composite band from the patches and, at a cone, the acoustic model, over
+// pyramid cells around each cone (the whole cube for one cone, octants for
+// two), its weights at the cube's corners appended to out.
+void ThreePhononIntegrator::Impl::add_cone_cube(
+    const Query& query, const ConeRule& rule, Index j, Index k,
+    Index cube, std::vector<double>& acc, std::vector<Entry>& out,
+    long long& n_cells, long long& n_integrated) const
+{
+    const int sign = query.sign;
+    const Index n_e = Index(rule.e.size());
+    const auto c = shape.unflat(cube);
+    // the third phonon's cube and the map of local coordinates
+    std::array<Index, 3> c2;
+    for (int a = 0; a < 3; ++a)
+        c2[a] = shape.wrap(sign > 0 ? query.q[a] - g[a] + c[a]
+                                    : query.q[a] + g[a] - c[a] - 1,
+                           a);
+    const Index cube2 = shape.flat(c2[0], c2[1], c2[2]);
+    const int gj = j < 3 ? query.cone_j[cube] : -1;
+    const int gk = k < 3 ? query.corner_at(cube2, query.g_flat) : -1;
+    hermite::Coefficients pj{}, pk{};
+    if (gj < 0)
+        pj = omega_patches->patch(j, cube);
+    if (gk < 0)
+        pk = omega_patches->patch(k, cube2);
+    // the composite band at y in the cube (local coordinates)
+    auto composite = [&](const std::array<double, 3>& y) {
+        double oj, ok;
+        if (gj >= 0)
+            oj = acoustic->omega({y[0] - (gj >> 2),
+                                  y[1] - ((gj >> 1) & 1),
+                                  y[2] - (gj & 1)})(j);
+        else
+            oj = eval_patch(pj, y[0], y[1], y[2]);
+        std::array<double, 3> y2;
+        for (int a = 0; a < 3; ++a)
+            y2[a] = sign > 0 ? y[a] : 1.0 - y[a];
+        if (gk >= 0)
+            ok = acoustic->omega({y2[0] - (gk >> 2),
+                                  y2[1] - ((gk >> 1) & 1),
+                                  y2[2] - (gk & 1)})(k);
+        else
+            ok = eval_patch(pk, y2[0], y2[1], y2[2]);
+        return ok - sign * oj;
+    };
+    // the cube's cones (corners), and its boxes: the whole cube for one
+    // cone, octants for two
+    std::vector<int> cones;
+    if (j < 3 && query.cone_j[cube] >= 0)
+        cones.push_back(query.cone_j[cube]);
+    if (k < 3 && query.cone_k[cube] >= 0 &&
+        std::find(cones.begin(), cones.end(), query.cone_k[cube]) ==
+            cones.end())
+        cones.push_back(query.cone_k[cube]);
+    struct Box
+    {
+        std::array<double, 3> origin;
+        double size;
+        int apex; // the corner of the box at a cone, or -1
+    };
+    std::vector<Box> boxes;
+    if (cones.size() == 1)
+        boxes.push_back({{0.0, 0.0, 0.0}, 1.0, cones[0]});
+    else
+        for (int o = 0; o < 8; ++o) {
+            const bool at_cone =
+                std::find(cones.begin(), cones.end(), o) != cones.end();
+            boxes.push_back(
+                {{0.5 * (o >> 2), 0.5 * ((o >> 1) & 1), 0.5 * (o & 1)},
+                 0.5,
+                 at_cone ? o : -1});
+        }
+    std::fill(acc.begin(), acc.end(), 0.0);
+
+    // one cell: y(x) and its Jacobian for x in [0, 1]^3
+    auto integrate_cell = [&](const auto& map) {
+        ++n_cells;
+        double f[64];
+        for (int a = 0; a < 4; ++a)
+            for (int b = 0; b < 4; ++b)
+                for (int cc = 0; cc < 4; ++cc) {
+                    const auto [y, jac] =
+                        map({a / 3.0, b / 3.0, cc / 3.0});
+                    (void)jac;
+                    f[16 * a + 4 * b + cc] = composite(y);
+                }
+        const hermite::Coefficients cell =
+            tricubic_from_samples(f, rule.M);
+        const PatchRange r = patch_range(cell.data());
+        if (!three_phonon::any_in(rule.sorted_e, r.lo - r.margin,
+                                  r.hi + r.margin))
+            return;
+        ++n_integrated;
+        const std::vector<Leaf> leaves =
+            build_leaf_decomposition(cell.data(), options.max_depth);
+        cube_scan_points(
+            cell.data(), leaves, rule.e,
+            [&](std::size_t w, const std::array<double, 3>& x,
+                double weight) {
+                const auto [y, jac] = map(x);
+                for (int cc = 0; cc < 8; ++cc) {
+                    const double phi =
+                        ((cc >> 2) ? y[0] : 1.0 - y[0]) *
+                        (((cc >> 1) & 1) ? y[1] : 1.0 - y[1]) *
+                        ((cc & 1) ? y[2] : 1.0 - y[2]);
+                    acc[cc * n_e + w] += weight * jac * phi;
+                }
+            });
+    };
+    for (const Box& box : boxes) {
+        const double L = box.size;
+        if (box.apex < 0) {
+            integrate_cell([&](const std::array<double, 3>& x) {
+                std::array<double, 3> y;
+                for (int a = 0; a < 3; ++a)
+                    y[a] = box.origin[a] + L * x[a];
+                return std::make_pair(y, L * L * L);
+            });
+            continue;
+        }
+        const int b[3] = {box.apex >> 2, (box.apex >> 1) & 1,
+                          box.apex & 1};
+        for (int axis = 0; axis < 3; ++axis) {
+            const int other[2] = {(axis + 1) % 3, (axis + 2) % 3};
+            for (int panel = 0; panel + 1 < int(rule.edges.size());
+                 ++panel) {
+                const double r0 = rule.edges[panel],
+                             r1 = rule.edges[panel + 1];
+                integrate_cell([&](const std::array<double, 3>& x) {
+                    const double rho = r0 + (r1 - r0) * x[0];
+                    double d[3];
+                    d[axis] = 1.0;
+                    d[other[0]] = x[1];
+                    d[other[1]] = x[2];
+                    std::array<double, 3> y;
+                    for (int a = 0; a < 3; ++a)
+                        y[a] = box.origin[a] +
+                               L * (b[a] + (1 - 2 * b[a]) * rho * d[a]);
+                    return std::make_pair(y, L * L * L * rho * rho *
+                                                 (r1 - r0));
+                });
+            }
+        }
+    }
+    for (int cc = 0; cc < 8; ++cc) {
+        const Index node = shape.flat(
+            c[0] + (cc >> 2), c[1] + ((cc >> 1) & 1), c[2] + (cc & 1));
+        for (Index w = 0; w < n_e; ++w)
+            if (acc[cc * n_e + w] != 0.0)
+                out.push_back({w, j, k, node, cube,
+                               rule.scale * acc[cc * n_e + w]});
+    }
+}
+
 ThreePhononWeights ThreePhononIntegrator::Impl::weights(
     const std::array<Index, 3>& q, int sign,
     const Eigen::Ref<const Eigen::VectorXd>& energies) const
 {
-    const Index n_nodes = shape.n_nodes();
-    const Index n_cubes = shape.n_cubes();
-    const Index n_e = energies.size();
-    const Index g_flat = shape.flat(g[0], g[1], g[2]);
     if (sign != 1 && sign != -1)
         throw InvalidInput("the sign must be +1 or -1");
     for (int a = 0; a < 3; ++a)
         if (q[a] < 0 || q[a] >= shape[a])
             throw InvalidInput("the incoming node is outside the grid");
-
-    // nodes: q' at m; the third phonon at q + s (m - g) + g - ... in index
-    // terms q'' = q + s m - s g (mod N); the cone of an acoustic third
-    // phonon sits at m_k = g + s (g - q)
-    auto third_node = [&](Index p) {
-        const auto m = shape.unflat(p);
-        return shape.flat(q[0] + sign * (m[0] - g[0]),
-                          q[1] + sign * (m[1] - g[1]),
-                          q[2] + sign * (m[2] - g[2]));
-    };
-    const std::array<Index, 3> m_k = {
-        shape.wrap(g[0] + sign * (g[0] - q[0]), 0),
-        shape.wrap(g[1] + sign * (g[1] - q[1]), 1),
-        shape.wrap(g[2] + sign * (g[2] - q[2]), 2)};
-    const Index m_k_flat = shape.flat(m_k[0], m_k[1], m_k[2]);
-    // the corner b of cube c at the given node, or -1
-    auto corner_at = [&](Index cube, Index node) -> int {
-        const auto c = shape.unflat(cube);
-        for (int b = 0; b < 8; ++b)
-            if (shape.flat(c[0] + (b >> 2), c[1] + ((b >> 1) & 1),
-                           c[2] + (b & 1)) == node)
-                return b;
-        return -1;
-    };
-    // the cubes with a cone of a second (around g) or a third (around m_k)
-    // acoustic phonon
-    std::vector<int> cone_j(n_cubes), cone_k(n_cubes);
-    for (Index p = 0; p < n_cubes; ++p) {
-        cone_j[p] = corner_at(p, g_flat);
-        cone_k[p] = corner_at(p, m_k_flat);
-    }
-    auto has_cone = [&](Index j, Index k, Index cube) {
-        return (j < 3 && cone_j[cube] >= 0) ||
-               (k < 3 && cone_k[cube] >= 0);
-    };
-
-    const std::vector<double> e(energies.data(), energies.data() + n_e);
-    std::vector<double> sorted_e(e);
-    std::sort(sorted_e.begin(), sorted_e.end());
-    const double scale = shape.cube_volume() * options.volume_prefactor;
+    const Query query(shape, q, g, sign);
     std::vector<Entry> entries;
+    add_plain_cubes(query, energies, entries);
 
-    // --- the cubes without a cone: band by band, one second band at a time
-    {
-        SpectraOptions so;
-        so.max_depth = options.max_depth;
-        so.volume_prefactor = options.volume_prefactor;
-        so.num_threads = options.num_threads;
-        std::vector<double> values(nb * n_nodes),
-            gradients(3 * nb * n_nodes);
-        std::vector<std::uint8_t> mask(nb * n_cubes);
-        for (Index j = 0; j < nb; ++j) {
-            for (Index k = 0; k < nb; ++k)
-                for (Index p = 0; p < n_nodes; ++p) {
-                    const Index pj = j * n_nodes + p;
-                    const Index pk = k * n_nodes + third_node(p);
-                    values[k * n_nodes + p] =
-                        omega[pk] - sign * omega[pj];
-                    for (int a = 0; a < 3; ++a)
-                        gradients[3 * (k * n_nodes + p) + a] =
-                            sign * grad_omega[3 * pk + a] -
-                            sign * grad_omega[3 * pj + a];
-                }
-            for (Index k = 0; k < nb; ++k)
-                for (Index p = 0; p < n_cubes; ++p)
-                    mask[k * n_cubes + p] = has_cone(j, k, p) ? 0 : 1;
-            const BandGrid composite(
-                StridedView<const double, 4>::row_major(
-                    values.data(), {nb, shape[0], shape[1], shape[2]}),
-                StridedView<const double, 5>::row_major(
-                    gradients.data(),
-                    {nb, shape[0], shape[1], shape[2], 3}));
-            const BandCubeMask m = BandCubeMask::row_major(
-                mask.data(), {nb, shape[0], shape[1], shape[2]});
-            const BandDeltaWeights w =
-                band_delta_weights(composite, energies, so, &m);
-            for (Index ew = 0; ew < n_e; ++ew)
-                for (Index p = w.start[ew]; p < w.start[ew + 1]; ++p)
-                    entries.push_back(
-                        {ew, j, w.band[p], w.node[p], -1, w.value[p]});
-        }
-    }
-
-    // --- the cubes with a cone: pyramid cells ------------------------------
+    ConeRule rule;
+    rule.e.assign(energies.data(), energies.data() + energies.size());
+    rule.sorted_e = rule.e;
+    std::sort(rule.sorted_e.begin(), rule.sorted_e.end());
+    rule.M = three_phonon::samples_to_power();
+    rule.edges = three_phonon::panel_edges(options.cone_panels);
+    rule.scale = shape.cube_volume() * options.volume_prefactor;
     std::vector<std::array<Index, 3>> tasks; // (j, k, cube)
     for (Index j = 0; j < nb; ++j)
         for (Index k = 0; k < nb; ++k)
-            for (Index p = 0; p < n_cubes; ++p)
-                if (has_cone(j, k, p))
+            for (Index p = 0; p < shape.n_cubes(); ++p)
+                if (query.has_cone(j, k, p))
                     tasks.push_back({j, k, p});
-    const Eigen::Matrix4d M = three_phonon::samples_to_power();
-    std::vector<double> edges(options.cone_panels + 2);
-    edges[0] = 0.0;
-    for (int i = 1; i <= options.cone_panels + 1; ++i)
-        edges[i] = std::ldexp(1.0, i - 1 - options.cone_panels);
     const int nthreads = thread_count(options.num_threads);
     std::vector<std::vector<Entry>> per_thread(nthreads);
     long long n_cells = 0, n_integrated = 0;
-
 #ifdef _OPENMP
 #pragma omp parallel num_threads(nthreads)                             \
     reduction(+ : n_cells, n_integrated)
 #endif
     {
         std::vector<Entry>& mine = per_thread[thread_id()];
-        std::vector<double> acc(8 * n_e);
+        std::vector<double> acc(8 * energies.size());
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic)
 #endif
-        for (std::size_t t = 0; t < tasks.size(); ++t) {
-            // plain variables, not a structured binding: the lambdas below
-            // capture j and k (a C++20 feature for bindings)
-            const Index j = tasks[t][0], k = tasks[t][1],
-                        cube = tasks[t][2];
-            const auto c = shape.unflat(cube);
-            // the third phonon's cube and the map of local coordinates
-            std::array<Index, 3> c2;
-            for (int a = 0; a < 3; ++a)
-                c2[a] = shape.wrap(sign > 0 ? q[a] - g[a] + c[a]
-                                            : q[a] + g[a] - c[a] - 1,
-                                   a);
-            const Index cube2 = shape.flat(c2[0], c2[1], c2[2]);
-            const int gj = j < 3 ? cone_j[cube] : -1;
-            const int gk = k < 3 ? corner_at(cube2, g_flat) : -1;
-            hermite::Coefficients pj{}, pk{};
-            if (gj < 0)
-                pj = omega_patches->patch(j, cube);
-            if (gk < 0)
-                pk = omega_patches->patch(k, cube2);
-            // the composite band at y in the cube (local coordinates)
-            auto composite = [&](const std::array<double, 3>& y) {
-                double oj, ok;
-                if (gj >= 0)
-                    oj = acoustic->omega({y[0] - (gj >> 2),
-                                          y[1] - ((gj >> 1) & 1),
-                                          y[2] - (gj & 1)})(j);
-                else
-                    oj = eval_patch(pj, y[0], y[1], y[2]);
-                std::array<double, 3> y2;
-                for (int a = 0; a < 3; ++a)
-                    y2[a] = sign > 0 ? y[a] : 1.0 - y[a];
-                if (gk >= 0)
-                    ok = acoustic->omega({y2[0] - (gk >> 2),
-                                          y2[1] - ((gk >> 1) & 1),
-                                          y2[2] - (gk & 1)})(k);
-                else
-                    ok = eval_patch(pk, y2[0], y2[1], y2[2]);
-                return ok - sign * oj;
-            };
-            // the cube's cones (corners), and its boxes: the whole cube for
-            // one cone, octants for two
-            std::vector<int> cones;
-            if (j < 3 && cone_j[cube] >= 0)
-                cones.push_back(cone_j[cube]);
-            if (k < 3 && cone_k[cube] >= 0 &&
-                std::find(cones.begin(), cones.end(), cone_k[cube]) ==
-                    cones.end())
-                cones.push_back(cone_k[cube]);
-            struct Box
-            {
-                std::array<double, 3> origin;
-                double size;
-                int apex; // the corner of the box at a cone, or -1
-            };
-            std::vector<Box> boxes;
-            if (cones.size() == 1)
-                boxes.push_back({{0.0, 0.0, 0.0}, 1.0, cones[0]});
-            else
-                for (int o = 0; o < 8; ++o) {
-                    const bool at_cone =
-                        std::find(cones.begin(), cones.end(), o) !=
-                        cones.end();
-                    boxes.push_back(
-                        {{0.5 * (o >> 2), 0.5 * ((o >> 1) & 1),
-                          0.5 * (o & 1)},
-                         0.5,
-                         at_cone ? o : -1});
-                }
-            std::fill(acc.begin(), acc.end(), 0.0);
-
-            // one cell: y(x) and its Jacobian for x in [0, 1]^3
-            auto integrate_cell = [&](const auto& map) {
-                ++n_cells;
-                double f[64];
-                for (int a = 0; a < 4; ++a)
-                    for (int b = 0; b < 4; ++b)
-                        for (int cc = 0; cc < 4; ++cc) {
-                            const auto [y, jac] =
-                                map({a / 3.0, b / 3.0, cc / 3.0});
-                            (void)jac;
-                            f[16 * a + 4 * b + cc] = composite(y);
-                        }
-                const hermite::Coefficients cell =
-                    tricubic_from_samples(f, M);
-                const PatchRange r = patch_range(cell.data());
-                if (!three_phonon::any_in(sorted_e, r.lo - r.margin,
-                                          r.hi + r.margin))
-                    return;
-                ++n_integrated;
-                const std::vector<Leaf> leaves =
-                    build_leaf_decomposition(cell.data(),
-                                             options.max_depth);
-                cube_scan_points(
-                    cell.data(), leaves, e,
-                    [&](std::size_t w, const std::array<double, 3>& x,
-                        double weight) {
-                        const auto [y, jac] = map(x);
-                        for (int cc = 0; cc < 8; ++cc) {
-                            const double phi =
-                                ((cc >> 2) ? y[0] : 1.0 - y[0]) *
-                                (((cc >> 1) & 1) ? y[1] : 1.0 - y[1]) *
-                                ((cc & 1) ? y[2] : 1.0 - y[2]);
-                            acc[cc * n_e + w] += weight * jac * phi;
-                        }
-                    });
-            };
-            for (const Box& box : boxes) {
-                const double L = box.size;
-                if (box.apex < 0) {
-                    integrate_cell([&](const std::array<double, 3>& x) {
-                        std::array<double, 3> y;
-                        for (int a = 0; a < 3; ++a)
-                            y[a] = box.origin[a] + L * x[a];
-                        return std::make_pair(y, L * L * L);
-                    });
-                    continue;
-                }
-                const int b[3] = {box.apex >> 2, (box.apex >> 1) & 1,
-                                  box.apex & 1};
-                for (int axis = 0; axis < 3; ++axis) {
-                    const int other[2] = {(axis + 1) % 3,
-                                          (axis + 2) % 3};
-                    for (int panel = 0; panel + 1 < int(edges.size());
-                         ++panel) {
-                        const double r0 = edges[panel],
-                                     r1 = edges[panel + 1];
-                        integrate_cell(
-                            [&](const std::array<double, 3>& x) {
-                                const double rho =
-                                    r0 + (r1 - r0) * x[0];
-                                double d[3];
-                                d[axis] = 1.0;
-                                d[other[0]] = x[1];
-                                d[other[1]] = x[2];
-                                std::array<double, 3> y;
-                                for (int a = 0; a < 3; ++a)
-                                    y[a] = box.origin[a] +
-                                           L * (b[a] + (1 - 2 * b[a]) *
-                                                           rho * d[a]);
-                                return std::make_pair(y, L * L * L *
-                                                             rho * rho *
-                                                             (r1 - r0));
-                            });
-                    }
-                }
-            }
-            for (int cc = 0; cc < 8; ++cc) {
-                const Index node =
-                    shape.flat(c[0] + (cc >> 2), c[1] + ((cc >> 1) & 1),
-                               c[2] + (cc & 1));
-                for (Index w = 0; w < n_e; ++w)
-                    if (acc[cc * n_e + w] != 0.0)
-                        mine.push_back({w, j, k, node, cube,
-                                        scale * acc[cc * n_e + w]});
-            }
-        }
+        for (std::size_t t = 0; t < tasks.size(); ++t)
+            add_cone_cube(query, rule, tasks[t][0], tasks[t][1],
+                          tasks[t][2], acc, mine, n_cells,
+                          n_integrated);
     }
-    for (std::vector<Entry>& v : per_thread) {
-        entries.insert(entries.end(), v.begin(), v.end());
-        std::vector<Entry>().swap(v);
-    }
-
-    // --- merged in a fixed order --------------------------------------------
-    std::sort(
-        entries.begin(), entries.end(),
-        [](const Entry& a, const Entry& b) {
-            return std::tie(a.w, a.second, a.third, a.node, a.source) <
-                   std::tie(b.w, b.second, b.third, b.node, b.source);
-        });
-    ThreePhononWeights out;
-    out.energies = energies;
-    out.start.assign(1, 0);
-    out.n_cone_cells = n_cells;
-    out.n_cone_cells_integrated = n_integrated;
-    out.model_residual = model_residual;
-    std::size_t p = 0;
-    for (Index w = 0; w < n_e; ++w) {
-        while (p < entries.size() && entries[p].w == w) {
-            const Entry& first = entries[p];
-            double sum = 0.0;
-            for (; p < entries.size() && entries[p].w == w &&
-                   entries[p].second == first.second &&
-                   entries[p].third == first.third &&
-                   entries[p].node == first.node;
-                 ++p)
-                sum += entries[p].value;
-            out.second.push_back(first.second);
-            out.third.push_back(first.third);
-            out.node.push_back(first.node);
-            out.value.push_back(sum);
-        }
-        out.start.push_back(static_cast<Index>(out.value.size()));
-    }
-    return out;
+    three_phonon::gather(per_thread, entries);
+    return three_phonon::merge(entries, energies, n_cells, n_integrated,
+                               model_residual);
 }
 
 ThreePhononIntegrator::ThreePhononIntegrator(

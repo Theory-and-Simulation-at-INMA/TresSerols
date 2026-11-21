@@ -64,6 +64,86 @@ patch_2d::Coeffs bicubic_from_samples(const double f[16],
 
 } // namespace
 
+namespace
+{
+
+// One query's geometry. The second phonon is at node m, the third at q +
+// s (m - g), s the sign; the cone of an acoustic third phonon sits at m_k
+// = g + s (g - q). cone_j and cone_k give, per square, its corner at Gamma
+// and at m_k (or -1).
+struct Query
+{
+    Index na, nb;
+    std::array<Index, 2> q;
+    Index g0, g1;
+    int sign;
+    const std::vector<std::uint8_t>& acoustic;
+    Index g_flat, m_k_flat;
+    std::vector<int> cone_j, cone_k;
+
+    Query(Index na_, Index nb_, const std::array<Index, 2>& q_,
+          Index g0_, Index g1_, int sign_,
+          const std::vector<std::uint8_t>& acoustic_)
+        : na(na_),
+          nb(nb_),
+          q(q_),
+          g0(g0_),
+          g1(g1_),
+          sign(sign_),
+          acoustic(acoustic_),
+          g_flat(g0_ * nb_ + g1_),
+          m_k_flat(flat(g0_ + sign_ * (g0_ - q_[0]),
+                        g1_ + sign_ * (g1_ - q_[1]))),
+          cone_j(na_ * nb_),
+          cone_k(na_ * nb_)
+    {
+        for (Index s = 0; s < na * nb; ++s) {
+            cone_j[s] = corner_at(s, g_flat);
+            cone_k[s] = corner_at(s, m_k_flat);
+        }
+    }
+
+    Index flat(Index i, Index j) const
+    {
+        return wrap(i, na) * nb + wrap(j, nb);
+    }
+
+    Index third_node(Index p) const
+    {
+        return flat(q[0] + sign * (p / nb - g0),
+                    q[1] + sign * (p % nb - g1));
+    }
+
+    // the corner c = 2 a + b of square s at the given node, or -1
+    int corner_at(Index s, Index node) const
+    {
+        for (int c = 0; c < 4; ++c)
+            if (flat(s / nb + (c >> 1), s % nb + (c & 1)) == node)
+                return c;
+        return -1;
+    }
+
+    // whether the square holds a cone of the second band j (around Gamma)
+    // or of the third band k (around m_k)
+    bool has_cone(Index j, Index k, Index s) const
+    {
+        return (acoustic[j] && cone_j[s] >= 0) ||
+               (acoustic[k] && cone_k[s] >= 0);
+    }
+};
+
+// What the cells at the cones share: the energies (as given and sorted),
+// the cubic fit's matrix, the radial panels and the square's weight.
+struct ConeRule
+{
+    std::vector<double> e, sorted_e;
+    Eigen::Matrix4d M;
+    std::vector<double> edges;
+    double scale;
+};
+
+} // namespace
+
 struct ThreePhononIntegrator2D::Impl
 {
     Index na, nb, n;
@@ -92,6 +172,17 @@ struct ThreePhononIntegrator2D::Impl
     ThreePhononWeights weights(
         const std::array<Index, 2>& q, int sign,
         const Eigen::Ref<const Eigen::VectorXd>& energies) const;
+
+private:
+    void add_plain_squares(
+        const Query& query,
+        const Eigen::Ref<const Eigen::VectorXd>& energies,
+        std::vector<Entry>& entries) const;
+    void add_cone_square(const Query& query, const ConeRule& rule,
+                         Index j, Index k, Index s,
+                         std::vector<double>& acc,
+                         std::vector<Entry>& out, long long& n_cells,
+                         long long& n_integrated) const;
 };
 
 ThreePhononIntegrator2D::Impl::Impl(
@@ -291,292 +382,237 @@ double ThreePhononIntegrator2D::Impl::acoustic_omega(Index b, double d1,
     return std::sqrt(std::max(W, 0.0));
 }
 
+// The squares without a cone: one second band j at a time, the composite
+// bands omega_k(q'') - s omega_j(m) for every k through the per-band
+// delta weights.
+void ThreePhononIntegrator2D::Impl::add_plain_squares(
+    const Query& query,
+    const Eigen::Ref<const Eigen::VectorXd>& energies,
+    std::vector<Entry>& entries) const
+{
+    const Index n_nodes = na * nb;
+    const int sign = query.sign;
+    SpectraOptions so;
+    so.max_depth = options.max_depth;
+    so.volume_prefactor = options.volume_prefactor;
+    so.num_threads = options.num_threads;
+    std::vector<double> values(n * n_nodes), gradients(2 * n * n_nodes);
+    std::vector<std::uint8_t> mask(n * n_nodes);
+    for (Index j = 0; j < n; ++j) {
+        for (Index k = 0; k < n; ++k)
+            for (Index p = 0; p < n_nodes; ++p) {
+                const Index pj = j * n_nodes + p;
+                const Index pk = k * n_nodes + query.third_node(p);
+                values[k * n_nodes + p] = omega[pk] - sign * omega[pj];
+                for (int a = 0; a < 2; ++a)
+                    gradients[2 * (k * n_nodes + p) + a] =
+                        sign * grad_omega[2 * pk + a] -
+                        sign * grad_omega[2 * pj + a];
+            }
+        for (Index k = 0; k < n; ++k)
+            for (Index s = 0; s < n_nodes; ++s)
+                mask[k * n_nodes + s] = query.has_cone(j, k, s) ? 0 : 1;
+        const BandGrid2D composite(
+            StridedView<const double, 3>::row_major(values.data(),
+                                                    {n, na, nb}),
+            StridedView<const double, 4>::row_major(gradients.data(),
+                                                    {n, na, nb, 2}));
+        const BandSquareMask m =
+            BandSquareMask::row_major(mask.data(), {n, na, nb});
+        const BandDeltaWeights w =
+            band_delta_weights(composite, energies, so, &m);
+        for (Index ew = 0; ew < energies.size(); ++ew)
+            for (Index p = w.start[ew]; p < w.start[ew + 1]; ++p)
+                entries.push_back(
+                    {ew, j, w.band[p], w.node[p], -1, w.value[p]});
+    }
+}
+
+// One square with a cone, for the second band j and the third band k: the
+// composite band from the patches and, at a cone, the acoustic models,
+// over triangle cells around each cone (the whole square for one cone,
+// quadrants for two), its weights at the square's corners appended to
+// out.
+void ThreePhononIntegrator2D::Impl::add_cone_square(
+    const Query& query, const ConeRule& rule, Index j, Index k, Index s,
+    std::vector<double>& acc, std::vector<Entry>& out,
+    long long& n_cells, long long& n_integrated) const
+{
+    const int sign = query.sign;
+    const Index n_e = Index(rule.e.size());
+    const Index c[2] = {s / nb, s % nb};
+    // the third phonon's square and the map of local coordinates
+    Index c2[2];
+    const Index gg[2] = {g0, g1};
+    const Index nn[2] = {na, nb};
+    for (int a = 0; a < 2; ++a)
+        c2[a] = wrap(sign > 0 ? query.q[a] - gg[a] + c[a]
+                              : query.q[a] + gg[a] - c[a] - 1,
+                     nn[a]);
+    const Index s2 = c2[0] * nb + c2[1];
+    const int gj = acoustic[j] ? query.cone_j[s] : -1;
+    const int gk = acoustic[k] ? query.corner_at(s2, query.g_flat) : -1;
+    patch_2d::Coeffs pj{}, pk{};
+    if (gj < 0)
+        pj = patch_2d::square_patch(*omega_grid, j, c[0], c[1]);
+    if (gk < 0)
+        pk = patch_2d::square_patch(*omega_grid, k, c2[0], c2[1]);
+    // the composite band at y in the square (local coordinates)
+    auto composite = [&](double y0, double y1) {
+        const double oj =
+            gj >= 0 ? acoustic_omega(j, y0 - (gj >> 1), y1 - (gj & 1))
+                    : patch_2d::value(pj, y0, y1);
+        const double z0 = sign > 0 ? y0 : 1.0 - y0,
+                     z1 = sign > 0 ? y1 : 1.0 - y1;
+        const double ok =
+            gk >= 0 ? acoustic_omega(k, z0 - (gk >> 1), z1 - (gk & 1))
+                    : patch_2d::value(pk, z0, z1);
+        return ok - sign * oj;
+    };
+    // the square's cones (corners), and its boxes: the whole square for
+    // one cone, quadrants for two
+    std::vector<int> cones;
+    if (acoustic[j] && query.cone_j[s] >= 0)
+        cones.push_back(query.cone_j[s]);
+    if (acoustic[k] && query.cone_k[s] >= 0 &&
+        std::find(cones.begin(), cones.end(), query.cone_k[s]) ==
+            cones.end())
+        cones.push_back(query.cone_k[s]);
+    struct Box
+    {
+        double o0, o1, size;
+        int apex; // the corner of the box at a cone, or -1
+    };
+    std::vector<Box> boxes;
+    if (cones.size() == 1)
+        boxes.push_back({0.0, 0.0, 1.0, cones[0]});
+    else
+        for (int o = 0; o < 4; ++o) {
+            const bool at_cone =
+                std::find(cones.begin(), cones.end(), o) != cones.end();
+            boxes.push_back(
+                {0.5 * (o >> 1), 0.5 * (o & 1), 0.5, at_cone ? o : -1});
+        }
+    std::fill(acc.begin(), acc.end(), 0.0);
+
+    // one cell: y(x) and its Jacobian for x in [0, 1]^2
+    auto integrate_cell = [&](const auto& map) {
+        ++n_cells;
+        double f[16];
+        for (int a = 0; a < 4; ++a)
+            for (int b = 0; b < 4; ++b) {
+                const auto [y0, y1, jac] = map(a / 3.0, b / 3.0);
+                (void)jac;
+                f[4 * a + b] = composite(y0, y1);
+            }
+        const patch_2d::Coeffs cell = bicubic_from_samples(f, rule.M);
+        const std::array<double, 2> r = patch_2d::range(cell);
+        if (!three_phonon::any_in(rule.sorted_e, r[0], r[1]))
+            return;
+        ++n_integrated;
+        const patch_2d::SquareLeaves sl =
+            patch_2d::square_leaves(cell, options.max_depth);
+        patch_2d::square_points(
+            cell, sl, rule.e.data(), rule.e.size(),
+            [&](std::size_t w, double x0, double x1, double weight) {
+                const auto [y0, y1, jac] = map(x0, x1);
+                const double v = weight * jac;
+                acc[0 * n_e + w] += v * (1.0 - y0) * (1.0 - y1);
+                acc[1 * n_e + w] += v * (1.0 - y0) * y1;
+                acc[2 * n_e + w] += v * y0 * (1.0 - y1);
+                acc[3 * n_e + w] += v * y0 * y1;
+            });
+    };
+    for (const Box& box : boxes) {
+        const double L = box.size;
+        if (box.apex < 0) {
+            integrate_cell([&](double x0, double x1) {
+                return std::make_tuple(box.o0 + L * x0, box.o1 + L * x1,
+                                       L * L);
+            });
+            continue;
+        }
+        const int b[2] = {box.apex >> 1, box.apex & 1};
+        for (int axis = 0; axis < 2; ++axis)
+            for (int panel = 0; panel + 1 < int(rule.edges.size());
+                 ++panel) {
+                const double r0 = rule.edges[panel],
+                             r1 = rule.edges[panel + 1];
+                integrate_cell([&](double x0, double x1) {
+                    const double rho = r0 + (r1 - r0) * x0;
+                    double d[2];
+                    d[axis] = 1.0;
+                    d[1 - axis] = x1;
+                    return std::make_tuple(
+                        box.o0 +
+                            L * (b[0] + (1 - 2 * b[0]) * rho * d[0]),
+                        box.o1 +
+                            L * (b[1] + (1 - 2 * b[1]) * rho * d[1]),
+                        L * L * rho * (r1 - r0));
+                });
+            }
+    }
+    for (int cc = 0; cc < 4; ++cc) {
+        const Index node =
+            query.flat(c[0] + (cc >> 1), c[1] + (cc & 1));
+        for (Index w = 0; w < n_e; ++w)
+            if (acc[cc * n_e + w] != 0.0)
+                out.push_back(
+                    {w, j, k, node, s, rule.scale * acc[cc * n_e + w]});
+    }
+}
+
 ThreePhononWeights ThreePhononIntegrator2D::Impl::weights(
     const std::array<Index, 2>& q, int sign,
     const Eigen::Ref<const Eigen::VectorXd>& energies) const
 {
-    const Index n_nodes = na * nb, n_e = energies.size();
     if (sign != 1 && sign != -1)
         throw InvalidInput("the sign must be +1 or -1");
     if (q[0] < 0 || q[0] >= na || q[1] < 0 || q[1] >= nb)
         throw InvalidInput("the incoming node is outside the grid");
-    const Index g_flat = g0 * nb + g1;
-    auto flat = [&](Index i, Index j) {
-        return wrap(i, na) * nb + wrap(j, nb);
-    };
-    // q' at node m, the third phonon at q + s (m - g); the cone of an
-    // acoustic third phonon at m_k = g + s (g - q)
-    auto third_node = [&](Index p) {
-        return flat(q[0] + sign * (p / nb - g0),
-                    q[1] + sign * (p % nb - g1));
-    };
-    const Index m_k_flat =
-        flat(g0 + sign * (g0 - q[0]), g1 + sign * (g1 - q[1]));
-    // the corner c = 2 a + b of square s at the given node, or -1
-    auto corner_at = [&](Index s, Index node) -> int {
-        for (int c = 0; c < 4; ++c)
-            if (flat(s / nb + (c >> 1), s % nb + (c & 1)) == node)
-                return c;
-        return -1;
-    };
-    std::vector<int> cone_j(n_nodes), cone_k(n_nodes);
-    for (Index s = 0; s < n_nodes; ++s) {
-        cone_j[s] = corner_at(s, g_flat);
-        cone_k[s] = corner_at(s, m_k_flat);
-    }
-    auto has_cone = [&](Index j, Index k, Index s) {
-        return (acoustic[j] && cone_j[s] >= 0) ||
-               (acoustic[k] && cone_k[s] >= 0);
-    };
-
-    const std::vector<double> e(energies.data(), energies.data() + n_e);
-    std::vector<double> sorted_e(e);
-    std::sort(sorted_e.begin(), sorted_e.end());
-    const double scale = options.volume_prefactor / double(n_nodes);
+    const Query query(na, nb, q, g0, g1, sign, acoustic);
     std::vector<Entry> entries;
+    add_plain_squares(query, energies, entries);
 
-    // --- the squares without a cone: band by band, one second band at a
-    // time
-    {
-        SpectraOptions so;
-        so.max_depth = options.max_depth;
-        so.volume_prefactor = options.volume_prefactor;
-        so.num_threads = options.num_threads;
-        std::vector<double> values(n * n_nodes),
-            gradients(2 * n * n_nodes);
-        std::vector<std::uint8_t> mask(n * n_nodes);
-        for (Index j = 0; j < n; ++j) {
-            for (Index k = 0; k < n; ++k)
-                for (Index p = 0; p < n_nodes; ++p) {
-                    const Index pj = j * n_nodes + p;
-                    const Index pk = k * n_nodes + third_node(p);
-                    values[k * n_nodes + p] =
-                        omega[pk] - sign * omega[pj];
-                    for (int a = 0; a < 2; ++a)
-                        gradients[2 * (k * n_nodes + p) + a] =
-                            sign * grad_omega[2 * pk + a] -
-                            sign * grad_omega[2 * pj + a];
-                }
-            for (Index k = 0; k < n; ++k)
-                for (Index s = 0; s < n_nodes; ++s)
-                    mask[k * n_nodes + s] = has_cone(j, k, s) ? 0 : 1;
-            const BandGrid2D composite(
-                StridedView<const double, 3>::row_major(values.data(),
-                                                        {n, na, nb}),
-                StridedView<const double, 4>::row_major(
-                    gradients.data(), {n, na, nb, 2}));
-            const BandSquareMask m =
-                BandSquareMask::row_major(mask.data(), {n, na, nb});
-            const BandDeltaWeights w =
-                band_delta_weights(composite, energies, so, &m);
-            for (Index ew = 0; ew < n_e; ++ew)
-                for (Index p = w.start[ew]; p < w.start[ew + 1]; ++p)
-                    entries.push_back(
-                        {ew, j, w.band[p], w.node[p], -1, w.value[p]});
-        }
-    }
-
-    // --- the squares with a cone: triangle cells ---------------------------
+    ConeRule rule;
+    rule.e.assign(energies.data(), energies.data() + energies.size());
+    rule.sorted_e = rule.e;
+    std::sort(rule.sorted_e.begin(), rule.sorted_e.end());
+    rule.M = three_phonon::samples_to_power();
+    rule.edges = three_phonon::panel_edges(options.cone_panels);
+    rule.scale = options.volume_prefactor / double(na * nb);
     std::vector<std::array<Index, 3>> tasks; // (j, k, square)
     for (Index j = 0; j < n; ++j)
         for (Index k = 0; k < n; ++k)
-            for (Index s = 0; s < n_nodes; ++s)
-                if (has_cone(j, k, s))
+            for (Index s = 0; s < na * nb; ++s)
+                if (query.has_cone(j, k, s))
                     tasks.push_back({j, k, s});
-    const Eigen::Matrix4d M = three_phonon::samples_to_power();
-    std::vector<double> edges(options.cone_panels + 2);
-    edges[0] = 0.0;
-    for (int i = 1; i <= options.cone_panels + 1; ++i)
-        edges[i] = std::ldexp(1.0, i - 1 - options.cone_panels);
     const int nthreads = thread_count(options.num_threads);
     std::vector<std::vector<Entry>> per_thread(nthreads);
     long long n_cells = 0, n_integrated = 0;
-
 #ifdef _OPENMP
 #pragma omp parallel num_threads(nthreads)                             \
     reduction(+ : n_cells, n_integrated)
 #endif
     {
         std::vector<Entry>& mine = per_thread[thread_id()];
-        std::vector<double> acc(4 * n_e);
+        std::vector<double> acc(4 * energies.size());
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic)
 #endif
-        for (std::size_t t = 0; t < tasks.size(); ++t) {
-            // plain variables, not a structured binding: the lambdas below
-            // capture j and k (a C++20 feature for bindings)
-            const Index j = tasks[t][0], k = tasks[t][1],
-                        s = tasks[t][2];
-            const Index c[2] = {s / nb, s % nb};
-            // the third phonon's square and the map of local coordinates
-            Index c2[2];
-            const Index gg[2] = {g0, g1};
-            const Index nn[2] = {na, nb};
-            for (int a = 0; a < 2; ++a)
-                c2[a] = wrap(sign > 0 ? q[a] - gg[a] + c[a]
-                                      : q[a] + gg[a] - c[a] - 1,
-                             nn[a]);
-            const Index s2 = c2[0] * nb + c2[1];
-            const int gj = acoustic[j] ? cone_j[s] : -1;
-            const int gk = acoustic[k] ? corner_at(s2, g_flat) : -1;
-            patch_2d::Coeffs pj{}, pk{};
-            if (gj < 0)
-                pj = patch_2d::square_patch(*omega_grid, j, c[0], c[1]);
-            if (gk < 0)
-                pk = patch_2d::square_patch(*omega_grid, k, c2[0],
-                                            c2[1]);
-            // the composite band at y in the square (local coordinates)
-            auto composite = [&](double y0, double y1) {
-                const double oj =
-                    gj >= 0 ? acoustic_omega(j, y0 - (gj >> 1),
-                                             y1 - (gj & 1))
-                            : patch_2d::value(pj, y0, y1);
-                const double z0 = sign > 0 ? y0 : 1.0 - y0,
-                             z1 = sign > 0 ? y1 : 1.0 - y1;
-                const double ok =
-                    gk >= 0 ? acoustic_omega(k, z0 - (gk >> 1),
-                                             z1 - (gk & 1))
-                            : patch_2d::value(pk, z0, z1);
-                return ok - sign * oj;
-            };
-            // the square's cones (corners), and its boxes: the whole square
-            // for one cone, quadrants for two
-            std::vector<int> cones;
-            if (acoustic[j] && cone_j[s] >= 0)
-                cones.push_back(cone_j[s]);
-            if (acoustic[k] && cone_k[s] >= 0 &&
-                std::find(cones.begin(), cones.end(), cone_k[s]) ==
-                    cones.end())
-                cones.push_back(cone_k[s]);
-            struct Box
-            {
-                double o0, o1, size;
-                int apex; // the corner of the box at a cone, or -1
-            };
-            std::vector<Box> boxes;
-            if (cones.size() == 1)
-                boxes.push_back({0.0, 0.0, 1.0, cones[0]});
-            else
-                for (int o = 0; o < 4; ++o) {
-                    const bool at_cone =
-                        std::find(cones.begin(), cones.end(), o) !=
-                        cones.end();
-                    boxes.push_back({0.5 * (o >> 1), 0.5 * (o & 1), 0.5,
-                                     at_cone ? o : -1});
-                }
-            std::fill(acc.begin(), acc.end(), 0.0);
-
-            // one cell: y(x) and its Jacobian for x in [0, 1]^2
-            auto integrate_cell = [&](const auto& map) {
-                ++n_cells;
-                double f[16];
-                for (int a = 0; a < 4; ++a)
-                    for (int b = 0; b < 4; ++b) {
-                        const auto [y0, y1, jac] =
-                            map(a / 3.0, b / 3.0);
-                        (void)jac;
-                        f[4 * a + b] = composite(y0, y1);
-                    }
-                const patch_2d::Coeffs cell =
-                    bicubic_from_samples(f, M);
-                const std::array<double, 2> r = patch_2d::range(cell);
-                if (!three_phonon::any_in(sorted_e, r[0], r[1]))
-                    return;
-                ++n_integrated;
-                const patch_2d::SquareLeaves sl =
-                    patch_2d::square_leaves(cell, options.max_depth);
-                patch_2d::square_points(
-                    cell, sl, e.data(), e.size(),
-                    [&](std::size_t w, double x0, double x1,
-                        double weight) {
-                        const auto [y0, y1, jac] = map(x0, x1);
-                        const double v = weight * jac;
-                        acc[0 * n_e + w] += v * (1.0 - y0) * (1.0 - y1);
-                        acc[1 * n_e + w] += v * (1.0 - y0) * y1;
-                        acc[2 * n_e + w] += v * y0 * (1.0 - y1);
-                        acc[3 * n_e + w] += v * y0 * y1;
-                    });
-            };
-            for (const Box& box : boxes) {
-                const double L = box.size;
-                if (box.apex < 0) {
-                    integrate_cell([&](double x0, double x1) {
-                        return std::make_tuple(box.o0 + L * x0,
-                                               box.o1 + L * x1, L * L);
-                    });
-                    continue;
-                }
-                const int b[2] = {box.apex >> 1, box.apex & 1};
-                for (int axis = 0; axis < 2; ++axis)
-                    for (int panel = 0; panel + 1 < int(edges.size());
-                         ++panel) {
-                        const double r0 = edges[panel],
-                                     r1 = edges[panel + 1];
-                        integrate_cell([&](double x0, double x1) {
-                            const double rho = r0 + (r1 - r0) * x0;
-                            double d[2];
-                            d[axis] = 1.0;
-                            d[1 - axis] = x1;
-                            return std::make_tuple(
-                                box.o0 + L * (b[0] + (1 - 2 * b[0]) *
-                                                         rho * d[0]),
-                                box.o1 + L * (b[1] + (1 - 2 * b[1]) *
-                                                         rho * d[1]),
-                                L * L * rho * (r1 - r0));
-                        });
-                    }
-            }
-            for (int cc = 0; cc < 4; ++cc) {
-                const Index node =
-                    flat(c[0] + (cc >> 1), c[1] + (cc & 1));
-                for (Index w = 0; w < n_e; ++w)
-                    if (acc[cc * n_e + w] != 0.0)
-                        mine.push_back({w, j, k, node, s,
-                                        scale * acc[cc * n_e + w]});
-            }
-        }
+        for (std::size_t t = 0; t < tasks.size(); ++t)
+            add_cone_square(query, rule, tasks[t][0], tasks[t][1],
+                            tasks[t][2], acc, mine, n_cells,
+                            n_integrated);
     }
-    for (std::vector<Entry>& v : per_thread) {
-        entries.insert(entries.end(), v.begin(), v.end());
-        std::vector<Entry>().swap(v);
-    }
-
-    // --- in the input's band numbering, merged in a fixed order ------------
+    three_phonon::gather(per_thread, entries);
+    // in the input's band numbering
     for (Entry& en : entries) {
         en.second = order[en.node * n + en.second];
-        en.third = order[third_node(en.node) * n + en.third];
+        en.third = order[query.third_node(en.node) * n + en.third];
     }
-    std::sort(
-        entries.begin(), entries.end(),
-        [](const Entry& a, const Entry& b) {
-            return std::tie(a.w, a.second, a.third, a.node, a.source) <
-                   std::tie(b.w, b.second, b.third, b.node, b.source);
-        });
-    ThreePhononWeights out;
-    out.energies = energies;
-    out.start.assign(1, 0);
-    out.n_cone_cells = n_cells;
-    out.n_cone_cells_integrated = n_integrated;
-    out.model_residual = model_residual;
-    std::size_t p = 0;
-    for (Index w = 0; w < n_e; ++w) {
-        while (p < entries.size() && entries[p].w == w) {
-            const Entry& first = entries[p];
-            double sum = 0.0;
-            for (; p < entries.size() && entries[p].w == w &&
-                   entries[p].second == first.second &&
-                   entries[p].third == first.third &&
-                   entries[p].node == first.node;
-                 ++p)
-                sum += entries[p].value;
-            out.second.push_back(first.second);
-            out.third.push_back(first.third);
-            out.node.push_back(first.node);
-            out.value.push_back(sum);
-        }
-        out.start.push_back(static_cast<Index>(out.value.size()));
-    }
-    return out;
+    return three_phonon::merge(entries, energies, n_cells, n_integrated,
+                               model_residual);
 }
 
 ThreePhononIntegrator2D::ThreePhononIntegrator2D(
