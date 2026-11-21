@@ -461,7 +461,7 @@ def _run_low(
     allowed_pairs,
     progress,
     progress_interval,
-    average_degenerate=False,
+    average_degenerate=True,
     degenerate_tolerance=1e-8,
 ):
     """The one- and two-dimensional paths (phonons_1d.hpp,
@@ -558,7 +558,7 @@ def _run(
     progress_interval=10.0,
     flexural_bands=(),
     n_flexural=0,
-    average_degenerate=False,
+    average_degenerate=True,
     degenerate_tolerance=1e-8,
     gamma_acoustic_radius,
     volume_prefactor,
@@ -885,7 +885,7 @@ def phonon_pdos(
     projected_memory_mb: float = 512.0,
     progress=None,
     progress_interval: float = 10.0,
-    average_degenerate: bool = False,
+    average_degenerate: bool = True,
     degenerate_tolerance: float = 1e-8,
 ) -> PhononPdos:
     r"""The projected DOS path: per mode :math:`a` (a row of the
@@ -934,7 +934,7 @@ def phonon_greens_matrix(
     projected_memory_mb: float = 512.0,
     progress=None,
     progress_interval: float = 10.0,
-    average_degenerate: bool = False,
+    average_degenerate: bool = True,
     degenerate_tolerance: float = 1e-8,
 ) -> PhononGreensMatrix:
     r"""The supercell Green's matrix path: :math:`G = (W - D)^{-1}` of the
@@ -991,7 +991,7 @@ def phonon_delta_weights(
     projected_memory_mb: float = 512.0,
     progress=None,
     progress_interval: float = 10.0,
-    average_degenerate: bool = False,
+    average_degenerate: bool = True,
     degenerate_tolerance: float = 1e-8,
 ) -> PhononDeltaWeights:
     r"""The delta-function weights path at the values ``W`` (1-D) of
@@ -1045,7 +1045,7 @@ _DEGENERATE_DOC = r"""    average_degenerate : bool
         basis of the degenerate subspace, and the weights of the bands
         integrated one by one depend on that basis; True replaces each by
         its mean over the band's degenerate group, so that the results do
-        not depend on the eigensolver's choice (default False). Bands
+        not depend on the eigensolver's choice (default True). Bands
         integrated jointly (pairs, the acoustic block) are independent of
         it already. See docs/guide/phonons.md.
     degenerate_tolerance : float

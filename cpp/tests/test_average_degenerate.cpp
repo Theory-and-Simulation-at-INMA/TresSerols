@@ -118,6 +118,7 @@ TEST(AverageDegenerate, MakesTheResultsIndependentOfTheBasis)
         o.allowed_pairs = std::set<BandPair>{};
         if (gamma)
             o.gamma_acoustic_radius = 1;
+        o.average_degenerate = false;
         const PhononGreensMatrix off_a =
             phonon_greens_matrix(c.grid(), W, {1, 1, 1}, o);
         const PhononGreensMatrix off_b =
@@ -160,6 +161,7 @@ TEST(AverageDegenerate, MakesTheResultsIndependentOfTheBasis2D)
             o.gamma_acoustic_radius = 2;
             o.n_flexural = 1;
         }
+        o.average_degenerate = false;
         const PhononGreensMatrix2D off_a =
             phonon_greens_matrix(l.grid(), W, {1, 1}, o);
         const PhononGreensMatrix2D off_b =
@@ -214,12 +216,12 @@ TEST(AverageDegenerate, GammaBlockFitIndependentOfTheBasis2D)
     }
 }
 
-// Off by default; the tolerance checked.
-TEST(AverageDegenerate, OffByDefaultAndChecked)
+// On by default; the tolerance checked.
+TEST(AverageDegenerate, OnByDefaultAndChecked)
 {
     const SimpleCubic c(4);
     PhononOptions o;
-    EXPECT_FALSE(o.average_degenerate);
+    EXPECT_TRUE(o.average_degenerate);
     EXPECT_EQ(o.degenerate_tolerance, 1e-8);
     o.degenerate_tolerance = -1.0;
     EXPECT_THROW(

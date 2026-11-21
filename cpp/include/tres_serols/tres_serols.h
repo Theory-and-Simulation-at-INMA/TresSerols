@@ -303,7 +303,7 @@ typedef struct
      * where bands are degenerate, the weights of the bands integrated one
      * by one are replaced by their mean over the band's group, which
      * makes the results independent of the eigensolver's basis there;
-     * default 0 (off). A group: consecutive bands whose W differ by at
+     * default 1 (on). A group: consecutive bands whose W differ by at
      * most degenerate_tolerance (default 1e-8) times the largest |W| on
      * the grid */
     int average_degenerate;

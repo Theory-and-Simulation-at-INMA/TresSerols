@@ -1,7 +1,7 @@
 """average_degenerate: with it, the projected paths do not depend on the
 basis an eigensolver chose within the degenerate subspaces at the nodes
 (silicon, phonopy's example, on 6^3, with its pairs: up to the groups
-that straddle two pairs); the option off by default, its tolerance
+that straddle two pairs); the option on by default, its tolerance
 checked."""
 
 import os
@@ -80,8 +80,8 @@ def test_basis_independent_with_the_option(silicon):
     W = np.linspace(0.05, 1.0, 6) * silicon.values.max()
     omega = np.sqrt(W)
     kw = dict(max_depth=3, allowed_pairs=())
-    off_a = phonon_greens_matrix(silicon, W, **kw)
-    off_b = phonon_greens_matrix(t, W, **kw)
+    off_a = phonon_greens_matrix(silicon, W, average_degenerate=False, **kw)
+    off_b = phonon_greens_matrix(t, W, average_degenerate=False, **kw)
     on_a = phonon_greens_matrix(silicon, W, average_degenerate=True, **kw)
     on_b = phonon_greens_matrix(t, W, average_degenerate=True, **kw)
     for part in ("delta", "pv"):
@@ -97,8 +97,8 @@ def test_basis_independent_with_the_option(silicon):
         atol=1e-14,
     )
     p_off = change(
-        phonon_pdos(silicon, omega, **kw).pdos,
-        phonon_pdos(t, omega, **kw).pdos,
+        phonon_pdos(silicon, omega, average_degenerate=False, **kw).pdos,
+        phonon_pdos(t, omega, average_degenerate=False, **kw).pdos,
     )
     p_on = change(
         phonon_pdos(silicon, omega, average_degenerate=True, **kw).pdos,
@@ -117,8 +117,8 @@ def test_pairs_keep_a_basis_dependence(silicon):
     t = turned(silicon)
     W = np.linspace(0.05, 1.0, 6) * silicon.values.max()
     kw = dict(max_depth=3)
-    off_a = phonon_greens_matrix(silicon, W, **kw)
-    off_b = phonon_greens_matrix(t, W, **kw)
+    off_a = phonon_greens_matrix(silicon, W, average_degenerate=False, **kw)
+    off_b = phonon_greens_matrix(t, W, average_degenerate=False, **kw)
     on_a = phonon_greens_matrix(silicon, W, average_degenerate=True, **kw)
     on_b = phonon_greens_matrix(t, W, average_degenerate=True, **kw)
     for part in ("delta", "pv"):
@@ -135,10 +135,10 @@ def test_pairs_keep_a_basis_dependence(silicon):
     )
 
 
-def test_off_by_default_and_checked(silicon):
+def test_on_by_default_and_checked(silicon):
     W = np.array([0.5]) * silicon.values.max()
     a = phonon_greens_matrix(silicon, W, max_depth=2)
-    b = phonon_greens_matrix(silicon, W, max_depth=2, average_degenerate=False)
+    b = phonon_greens_matrix(silicon, W, max_depth=2, average_degenerate=True)
     np.testing.assert_array_equal(a.delta, b.delta)
     with pytest.raises(InvalidInput, match="degenerate_tolerance"):
         phonon_greens_matrix(

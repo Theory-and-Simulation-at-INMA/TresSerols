@@ -233,7 +233,7 @@ module tres_serols
         !> do not depend on the eigensolver's basis there. A group:
         !> consecutive bands whose W differ by at most degenerate_tolerance
         !> times the largest |W| on the grid
-        logical :: average_degenerate = .false.
+        logical :: average_degenerate = .true.
         real(c_double) :: degenerate_tolerance = 1e-8_c_double
     end type phonon_options_t
 

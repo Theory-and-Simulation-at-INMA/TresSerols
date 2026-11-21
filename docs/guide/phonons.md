@@ -215,8 +215,8 @@ the simple-cubic test crystal of the library's tests, with every band on
 its own, a random choice of basis at the degenerate nodes moves the
 one-cell Green's matrix by up to 4.5 % of its largest entry.
 
-With `average_degenerate=True` each such weight is replaced by its mean
-over the band's degenerate group at the node. The node's contribution is
+By default (`average_degenerate=True`) each such weight is replaced by its
+mean over the band's degenerate group at the node. The node's contribution is
 then the mean times the projector onto the degenerate subspace, the same in
 every basis, and the group's total weight, hence the DOS, is unchanged.
 Bands integrated jointly (a touching pair, the acoustic block, the acoustic
@@ -226,14 +226,16 @@ group is a run of consecutive bands whose $W$ differ by at most
 grid; degeneracies required by symmetry come out of an eigensolver split
 only by rounding, far inside it.
 
-```python
-m = phonon_greens_matrix(grid, W_query, (2, 2, 2), average_degenerate=True)
-```
+The single bands' weights are held apart until their means are taken,
+which takes about a third more memory for the node weights in three
+dimensions and twice as much in one and two (within
+`projected_memory_mb`). With the option off, the weights are those of
+each band as the eigensolver's basis gives them, as before version
+1.0.0b13:
 
-The option is off by default, and off it changes nothing. On, the single
-bands' weights are held apart until their means are taken, which takes
-about a third more memory for the node weights in three dimensions and
-twice as much in one and two (within `projected_memory_mb`).
+```python
+m = phonon_greens_matrix(grid, W_query, (2, 2, 2), average_degenerate=False)
+```
 
 What the averaging cannot reach is a degenerate group that straddles two
 jointly treated pairs. In silicon, bands 3 and 4 (LO and TO) are
