@@ -5,6 +5,7 @@
 #include "blocks.hpp"
 #include "gamma.hpp"
 #include "quadrature.hpp"
+#include "three_phonon_common.hpp"
 #include "threads.hpp"
 #include "tres_serols/errors.hpp"
 
@@ -26,15 +27,7 @@ namespace
 {
 
 using Complex = std::complex<double>;
-
-// Whether any of the (sorted) energies falls within a patch's range widened
-// by its margin (see PatchRange).
-bool reaches_any(const std::vector<double>& sorted, const PatchRange& r)
-{
-    const auto it =
-        std::lower_bound(sorted.begin(), sorted.end(), r.lo - r.margin);
-    return it != sorted.end() && *it <= r.hi + r.margin;
-}
+using three_phonon::Entry;
 
 double eval_patch(const hermite::Coefficients& c, double x, double y,
                   double z)
@@ -51,17 +44,6 @@ double eval_patch(const hermite::Coefficients& c, double x, double y,
         v = v * x + vy;
     }
     return v;
-}
-
-// The power-basis coefficients of the cubic through the values at 0, 1/3,
-// 2/3 and 1: c = M f.
-Eigen::Matrix4d samples_to_power()
-{
-    Eigen::Matrix4d V;
-    for (int i = 0; i < 4; ++i)
-        for (int p = 0; p < 4; ++p)
-            V(i, p) = std::pow(i / 3.0, p);
-    return V.inverse();
 }
 
 // The tricubic through the 4 x 4 x 4 values f[16 a + 4 b + c] at (a/3,
@@ -145,12 +127,6 @@ public:
 private:
     gamma::Model model_;
     std::vector<std::array<int, 3>> monomials_;
-};
-
-struct Entry
-{
-    Index w, second, third, node, source;
-    double value;
 };
 
 } // namespace
@@ -395,7 +371,7 @@ ThreePhononWeights ThreePhononIntegrator::Impl::weights(
             for (Index p = 0; p < n_cubes; ++p)
                 if (has_cone(j, k, p))
                     tasks.push_back({j, k, p});
-    const Eigen::Matrix4d M = samples_to_power();
+    const Eigen::Matrix4d M = three_phonon::samples_to_power();
     std::vector<double> edges(options.cone_panels + 2);
     edges[0] = 0.0;
     for (int i = 1; i <= options.cone_panels + 1; ++i)
@@ -499,7 +475,9 @@ ThreePhononWeights ThreePhononIntegrator::Impl::weights(
                         }
                 const hermite::Coefficients cell =
                     tricubic_from_samples(f, M);
-                if (!reaches_any(sorted_e, patch_range(cell.data())))
+                const PatchRange r = patch_range(cell.data());
+                if (!three_phonon::any_in(sorted_e, r.lo - r.margin,
+                                          r.hi + r.margin))
                     return;
                 ++n_integrated;
                 const std::vector<Leaf> leaves =

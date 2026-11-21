@@ -9,6 +9,7 @@
 #include "acoustic_2d.hpp"
 #include "patch_2d.hpp"
 #include "phonons_2d_plan.hpp"
+#include "three_phonon_common.hpp"
 #include "threads.hpp"
 #include "tres_serols/bands_2d.hpp"
 #include "tres_serols/errors.hpp"
@@ -31,21 +32,11 @@ namespace
 {
 
 using Complex = std::complex<double>;
+using three_phonon::Entry;
 
 Index wrap(Index i, Index n)
 {
     return ((i % n) + n) % n;
-}
-
-// The power-basis coefficients of the cubic through the values at 0, 1/3,
-// 2/3 and 1: c = M f.
-Eigen::Matrix4d samples_to_power()
-{
-    Eigen::Matrix4d V;
-    for (int i = 0; i < 4; ++i)
-        for (int p = 0; p < 4; ++p)
-            V(i, p) = std::pow(i / 3.0, p);
-    return V.inverse();
 }
 
 // The bicubic through the 4 x 4 values f[4 a + b] at (a/3, b/3).
@@ -70,20 +61,6 @@ patch_2d::Coeffs bicubic_from_samples(const double f[16],
         }
     return c;
 }
-
-bool reaches_any(const std::vector<double>& sorted,
-                 const std::array<double, 2>& range)
-{
-    const auto it =
-        std::lower_bound(sorted.begin(), sorted.end(), range[0]);
-    return it != sorted.end() && *it <= range[1];
-}
-
-struct Entry
-{
-    Index w, second, third, node, source;
-    double value;
-};
 
 } // namespace
 
@@ -406,7 +383,7 @@ ThreePhononWeights ThreePhononIntegrator2D::Impl::weights(
             for (Index s = 0; s < n_nodes; ++s)
                 if (has_cone(j, k, s))
                     tasks.push_back({j, k, s});
-    const Eigen::Matrix4d M = samples_to_power();
+    const Eigen::Matrix4d M = three_phonon::samples_to_power();
     std::vector<double> edges(options.cone_panels + 2);
     edges[0] = 0.0;
     for (int i = 1; i <= options.cone_panels + 1; ++i)
@@ -502,7 +479,8 @@ ThreePhononWeights ThreePhononIntegrator2D::Impl::weights(
                     }
                 const patch_2d::Coeffs cell =
                     bicubic_from_samples(f, M);
-                if (!reaches_any(sorted_e, patch_2d::range(cell)))
+                const std::array<double, 2> r = patch_2d::range(cell);
+                if (!three_phonon::any_in(sorted_e, r[0], r[1]))
                     return;
                 ++n_integrated;
                 const patch_2d::SquareLeaves sl =
