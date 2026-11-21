@@ -13,6 +13,8 @@ namespace
 
 using C = std::complex<double>;
 
+constexpr double EPS8 = 8.0 * std::numeric_limits<double>::epsilon();
+
 // p(z) and p'(z) for a monic-normalized real polynomial b[0..n], by Horner.
 void horner(const double* b, int n, C z, C& p, C& dp)
 {
@@ -22,6 +24,343 @@ void horner(const double* b, int n, C z, C& p, C& dp)
         dp = dp * z + p;
         p = p * z + b[i];
     }
+}
+
+// sum_i |b_i| |z|^i: the scale of the rounding in evaluating p at z.
+double rounding_bound(const double* b, int n, double az)
+{
+    double bound = std::abs(b[n]);
+    for (int i = n - 1; i >= 0; --i)
+        bound = bound * az + std::abs(b[i]);
+    return bound;
+}
+
+// The roots of a monic linear or quadratic polynomial (the quadratic
+// formula in its stable form).
+void low_degree_roots(const double* b, int n, C* roots)
+{
+    if (n == 1) {
+        roots[0] = -b[0];
+        return;
+    }
+    const C disc = std::sqrt(C(b[1] * b[1] - 4.0 * b[0]));
+    const C q = -0.5 * (b[1] + (b[1] >= 0.0 ? disc : -disc));
+    if (std::abs(q) == 0.0) {
+        roots[0] = roots[1] = 0.0;
+    }
+    else {
+        roots[0] = q;
+        roots[1] = b[0] / q;
+    }
+}
+
+// Initial guesses: points on a circle around the roots' centroid with the
+// Fujiwara bound as radius; an irrational-ish angular offset avoids
+// starting symmetric with respect to the real axis.
+void cold_start(const double* b, int n, C* roots)
+{
+    double radius = 0.0;
+    for (int i = 0; i < n; ++i)
+        radius =
+            std::max(radius, std::pow(std::abs(b[i]), 1.0 / (n - i)));
+    radius = std::max(2.0 * radius, 1e-12);
+    const double centre = -b[n - 1] / n;
+    for (int k = 0; k < n; ++k) {
+        const double angle = 2.0 * M_PI * k / n + 0.4;
+        roots[k] =
+            centre + radius * C(std::cos(angle), std::sin(angle));
+    }
+}
+
+// Aberth-Ehrlich, Gauss-Seidel style (each update uses the freshest
+// estimates of the other roots). A root is converged -- and frozen -- once
+// |p(z)| is at the rounding level of evaluating p at z (backward error ~
+// machine epsilon), or its step is negligible; waiting for every step to
+// vanish instead never ends near clustered roots, where rounding keeps the
+// steps above that level. Returns whether all converged.
+bool aberth(const double* b, int n, C* roots, int max_iter)
+{
+    bool done[POLY_ROOTS_MAX_DEGREE];
+    std::fill(done, done + n, false);
+    for (int iter = 0; iter < max_iter; ++iter) {
+        bool all_done = true;
+        for (int k = 0; k < n; ++k) {
+            if (done[k])
+                continue;
+            C p, dp;
+            horner(b, n, roots[k], p, dp);
+            if (std::abs(p) <=
+                EPS8 * rounding_bound(b, n, std::abs(roots[k]))) {
+                done[k] = true;
+                continue;
+            }
+            all_done = false;
+            const C ratio = p / dp;
+            C s = 0.0;
+            for (int j = 0; j < n; ++j)
+                if (j != k)
+                    s += 1.0 / (roots[k] - roots[j]);
+            const C step = ratio / (1.0 - ratio * s);
+            if (!std::isfinite(step.real()) ||
+                !std::isfinite(step.imag()))
+                continue;
+            roots[k] -= step;
+            if (std::abs(step) <= 1e-15 * (1.0 + std::abs(roots[k])))
+                done[k] = true;
+        }
+        if (all_done)
+            return true;
+    }
+    return false;
+}
+
+// The same iteration exploiting the real coefficients: a conjugation-
+// symmetric set of estimates stays symmetric, so only the real ones (in
+// real arithmetic) and one member of each complex pair are updated, the
+// other mirrored. The estimates are first made exactly symmetric; false if
+// they do not have that structure. Where the structure has to change along
+// a warm start (the previous polynomial's roots), it is changed: a pair
+// that reaches the real axis splits into two real estimates, and two real
+// estimates that do not converge halfway join into a pair (if wrongly, it
+// reaches the axis again and splits back); at most MAX_CHANGES times, then
+// false.
+class SymmetricAberth
+{
+public:
+    SymmetricAberth(const double* b, int n, C* roots)
+        : b_(b), n_(n), roots_(roots)
+    {
+    }
+
+    bool run(int max_iter)
+    {
+        if (!make_symmetric())
+            return false;
+        std::fill(done_, done_ + n_, false);
+        int changes = 0;
+        for (int iter = 0; iter < max_iter; ++iter) {
+            if (iter == max_iter / 2 && changes < MAX_CHANGES) {
+                bool all = true;
+                for (int k = 0; k < n_; ++k)
+                    all = all && done_[k];
+                if (!all && join())
+                    ++changes;
+            }
+            bool all_done = true;
+            for (int k = 0; k < n_; ++k) {
+                if (done_[k] || kind_[k] == LOWER)
+                    continue;
+                if (kind_[k] == REAL) {
+                    all_done = real_step(k) && all_done;
+                    continue;
+                }
+                double half;
+                const Pair r = pair_step(k, half);
+                if (r == Pair::Converged)
+                    continue;
+                all_done = false;
+                // a pair collapsing onto the real axis: two real roots
+                if (r == Pair::Collapsed) {
+                    if (changes++ >= MAX_CHANGES)
+                        return false;
+                    split(k, half);
+                }
+            }
+            if (all_done)
+                return true;
+        }
+        return false;
+    }
+
+private:
+    static constexpr int MAX_CHANGES = 4;
+    enum Kind
+    {
+        REAL,
+        UPPER, // the member of a pair with Im z > 0
+        LOWER
+    };
+    enum class Pair
+    {
+        Converged,
+        Stepped,
+        Collapsed
+    };
+
+    // Real estimates made exactly real, and each upper member paired with
+    // the lower one closest to its conjugate, made exactly its conjugate;
+    // false if some member has no partner.
+    bool make_symmetric()
+    {
+        for (int k = 0; k < n_; ++k) {
+            partner_[k] = -1;
+            const bool real = std::abs(roots_[k].imag()) <=
+                              1e-9 * (1.0 + std::abs(roots_[k].real()));
+            kind_[k] =
+                real ? REAL : (roots_[k].imag() > 0.0 ? UPPER : LOWER);
+            if (real)
+                roots_[k] = roots_[k].real();
+        }
+        for (int k = 0; k < n_; ++k) {
+            if (kind_[k] != UPPER)
+                continue;
+            const C target = std::conj(roots_[k]);
+            for (int j = 0; j < n_; ++j)
+                if (kind_[j] == LOWER && partner_[j] < 0 &&
+                    std::abs(roots_[j] - target) <=
+                        1e-8 * (1.0 + std::abs(target))) {
+                    partner_[k] = j;
+                    partner_[j] = k;
+                    roots_[j] = target;
+                    break;
+                }
+            if (partner_[k] < 0)
+                return false;
+        }
+        for (int k = 0; k < n_; ++k)
+            if (kind_[k] == LOWER && partner_[k] < 0)
+                return false;
+        return true;
+    }
+
+    // A pair (upper member k) onto the real axis: two real estimates x +-
+    // half.
+    void split(int k, double half)
+    {
+        const int j = partner_[k];
+        const double x = roots_[k].real();
+        roots_[k] = x + half;
+        roots_[j] = x - half;
+        kind_[k] = kind_[j] = REAL;
+        partner_[k] = partner_[j] = -1;
+        done_[k] = done_[j] = false;
+    }
+
+    // The two closest unconverged real estimates into a pair; false if
+    // there are none.
+    bool join()
+    {
+        int bi = -1, bj = -1;
+        double best = std::numeric_limits<double>::infinity();
+        for (int i = 0; i < n_; ++i)
+            for (int j = i + 1; j < n_; ++j)
+                if (kind_[i] == REAL && kind_[j] == REAL &&
+                    !(done_[i] && done_[j])) {
+                    const double d =
+                        std::abs(roots_[i].real() - roots_[j].real());
+                    if (d < best) {
+                        best = d;
+                        bi = i;
+                        bj = j;
+                    }
+                }
+        if (bi < 0)
+            return false;
+        const double x = 0.5 * (roots_[bi].real() + roots_[bj].real());
+        const double h =
+            std::max(0.5 * best, 1e-8 * (1.0 + std::abs(x)));
+        roots_[bi] = C(x, h);
+        roots_[bj] = C(x, -h);
+        kind_[bi] = UPPER;
+        kind_[bj] = LOWER;
+        partner_[bi] = bj;
+        partner_[bj] = bi;
+        done_[bi] = done_[bj] = false;
+        return true;
+    }
+
+    // One step of real estimate k, in real arithmetic; true if it had
+    // already converged.
+    bool real_step(int k)
+    {
+        const double x = roots_[k].real();
+        double p = b_[n_], dp = 0.0, bound = std::abs(b_[n_]);
+        const double ax = std::abs(x);
+        for (int i = n_ - 1; i >= 0; --i) {
+            dp = dp * x + p;
+            p = p * x + b_[i];
+            bound = bound * ax + std::abs(b_[i]);
+        }
+        if (std::abs(p) <= EPS8 * bound) {
+            done_[k] = true;
+            return true;
+        }
+        // sum over the others: real, or a pair 2 Re 1/(x - z)
+        double s = 0.0;
+        for (int j = 0; j < n_; ++j) {
+            if (j == k || kind_[j] == LOWER)
+                continue;
+            if (kind_[j] == REAL)
+                s += 1.0 / (x - roots_[j].real());
+            else
+                s += 2.0 * (1.0 / (x - roots_[j])).real();
+        }
+        const double ratio = p / dp;
+        const double step = ratio / (1.0 - ratio * s);
+        if (!std::isfinite(step))
+            return false;
+        roots_[k] = x - step;
+        if (std::abs(step) <= 1e-15 * (1.0 + std::abs(x - step)))
+            done_[k] = true;
+        return false;
+    }
+
+    // One step of the pair whose upper member is k, its lower member
+    // mirrored; for a pair that reaches the real axis, the half distance
+    // of the two real estimates it is to split into.
+    Pair pair_step(int k, double& half)
+    {
+        C p, dp;
+        horner(b_, n_, roots_[k], p, dp);
+        if (std::abs(p) <=
+            EPS8 * rounding_bound(b_, n_, std::abs(roots_[k]))) {
+            done_[k] = done_[partner_[k]] = true;
+            return Pair::Converged;
+        }
+        C s = 0.0;
+        for (int j = 0; j < n_; ++j)
+            if (j != k)
+                s += 1.0 / (roots_[k] - roots_[j]);
+        const C ratio = p / dp;
+        const C step = ratio / (1.0 - ratio * s);
+        if (!std::isfinite(step.real()) || !std::isfinite(step.imag()))
+            return Pair::Stepped;
+        const double before = roots_[k].imag();
+        roots_[k] -= step;
+        if (roots_[k].imag() <= 0.0) {
+            half = std::max(before,
+                            1e-8 * (1.0 + std::abs(roots_[k].real())));
+            return Pair::Collapsed;
+        }
+        roots_[partner_[k]] = std::conj(roots_[k]);
+        if (std::abs(step) <= 1e-15 * (1.0 + std::abs(roots_[k])))
+            done_[k] = done_[partner_[k]] = true;
+        return Pair::Stepped;
+    }
+
+    const double* b_;
+    int n_;
+    C* roots_;
+    Kind kind_[POLY_ROOTS_MAX_DEGREE];
+    int partner_[POLY_ROOTS_MAX_DEGREE];
+    bool done_[POLY_ROOTS_MAX_DEGREE];
+};
+
+// Exactly coincident estimates moved apart (Aberth's correction 1 / (z_k -
+// z_j) of two equal ones would stop both): along the real axis, or also
+// off it.
+void separate(C* roots, int n, bool off_axis)
+{
+    for (int k = 0; k < n; ++k)
+        for (int j = 0; j < k; ++j)
+            if (roots[k] == roots[j]) {
+                if (off_axis)
+                    roots[k] += C(1e-7 * (1.0 + std::abs(roots[k])),
+                                  1e-7 * (k + 1));
+                else
+                    roots[k] +=
+                        1e-7 * (1.0 + std::abs(roots[k])) * (k + 1);
+            }
 }
 
 } // namespace
@@ -47,296 +386,27 @@ int poly_roots(const double* a, int degree, C* roots, double trim_tol,
     double b[POLY_ROOTS_MAX_DEGREE + 1];
     for (int i = 0; i <= n; ++i)
         b[i] = a[i] / a[n];
-
-    if (n == 1) {
-        roots[0] = -b[0];
-        return 1;
+    if (n <= 2) {
+        low_degree_roots(b, n, roots);
+        return n;
     }
-    if (n == 2) {
-        // Numerically stable quadratic formula.
-        const C disc = std::sqrt(C(b[1] * b[1] - 4.0 * b[0]));
-        const C q = -0.5 * (b[1] + (b[1] >= 0.0 ? disc : -disc));
-        if (std::abs(q) == 0.0) {
-            roots[0] = roots[1] = 0.0;
-        }
-        else {
-            roots[0] = q;
-            roots[1] = b[0] / q;
-        }
-        return 2;
-    }
-
-    // Initial guesses: points on a circle around the roots' centroid with
-    // the Fujiwara bound as radius; an irrational-ish angular offset avoids
-    // starting symmetric with respect to the real axis.
-    auto cold_start = [&]() {
-        double radius = 0.0;
-        for (int i = 0; i < n; ++i)
-            radius = std::max(radius,
-                              std::pow(std::abs(b[i]), 1.0 / (n - i)));
-        radius = std::max(2.0 * radius, 1e-12);
-        const double centre = -b[n - 1] / n;
-        for (int k = 0; k < n; ++k) {
-            const double angle = 2.0 * M_PI * k / n + 0.4;
-            roots[k] =
-                centre + radius * C(std::cos(angle), std::sin(angle));
-        }
-    };
-
-    // Aberth-Ehrlich, Gauss-Seidel style (each update uses the freshest
-    // estimates of the other roots). A root is converged -- and frozen --
-    // once |p(z)| is at the rounding level of evaluating p at z (backward
-    // error ~ machine epsilon), or its step is negligible; waiting for every
-    // step to vanish instead never ends near clustered roots, where rounding
-    // keeps the steps above that level. Returns whether all converged.
-    bool done[POLY_ROOTS_MAX_DEGREE];
-    auto iterate = [&](int max_iter) {
-        std::fill(done, done + n, false);
-        for (int iter = 0; iter < max_iter; ++iter) {
-            bool all_done = true;
-            for (int k = 0; k < n; ++k) {
-                if (done[k])
-                    continue;
-                C p, dp;
-                horner(b, n, roots[k], p, dp);
-                const double az = std::abs(roots[k]);
-                double bound = std::abs(b[n]);
-                for (int i = n - 1; i >= 0; --i)
-                    bound = bound * az + std::abs(b[i]);
-                if (std::abs(p) <=
-                    8.0 * std::numeric_limits<double>::epsilon() *
-                        bound) {
-                    done[k] = true;
-                    continue;
-                }
-                all_done = false;
-                const C ratio = p / dp;
-                C s = 0.0;
-                for (int j = 0; j < n; ++j)
-                    if (j != k)
-                        s += 1.0 / (roots[k] - roots[j]);
-                const C step = ratio / (1.0 - ratio * s);
-                if (!std::isfinite(step.real()) ||
-                    !std::isfinite(step.imag()))
-                    continue;
-                roots[k] -= step;
-                if (std::abs(step) <=
-                    1e-15 * (1.0 + std::abs(roots[k])))
-                    done[k] = true;
-            }
-            if (all_done)
-                return true;
-        }
-        return false;
-    };
-
-    // The same iteration exploiting the real coefficients: a conjugation-
-    // symmetric set of estimates stays symmetric, so only the real ones
-    // (in real arithmetic) and one member of each complex pair are
-    // updated, the other mirrored. The estimates are first made exactly
-    // symmetric; false if they do not have that structure. Where the
-    // structure has to change along a warm start (the previous polynomial's
-    // roots), it is changed: a pair that reaches the real axis splits into
-    // two real estimates, and two real estimates that do not converge
-    // halfway join into a pair (if wrongly, it reaches the axis again and
-    // splits back); at most MAX_CHANGES times, then false.
-    constexpr int MAX_CHANGES = 4;
-    auto iterate_symmetric = [&](int max_iter) {
-        // kind: 0 real, 1 upper member of a pair, 2 lower member
-        int kind[POLY_ROOTS_MAX_DEGREE], partner[POLY_ROOTS_MAX_DEGREE];
-        for (int k = 0; k < n; ++k) {
-            partner[k] = -1;
-            const bool real = std::abs(roots[k].imag()) <=
-                              1e-9 * (1.0 + std::abs(roots[k].real()));
-            kind[k] = real ? 0 : (roots[k].imag() > 0.0 ? 1 : 2);
-            if (real)
-                roots[k] = roots[k].real();
-        }
-        for (int k = 0; k < n; ++k) {
-            if (kind[k] != 1)
-                continue;
-            const C target = std::conj(roots[k]);
-            for (int j = 0; j < n; ++j)
-                if (kind[j] == 2 && partner[j] < 0 &&
-                    std::abs(roots[j] - target) <=
-                        1e-8 * (1.0 + std::abs(target))) {
-                    partner[k] = j;
-                    partner[j] = k;
-                    roots[j] = target;
-                    break;
-                }
-            if (partner[k] < 0)
-                return false;
-        }
-        for (int k = 0; k < n; ++k)
-            if (kind[k] == 2 && partner[k] < 0)
-                return false;
-
-        std::fill(done, done + n, false);
-        const double eps8 =
-            8.0 * std::numeric_limits<double>::epsilon();
-        int changes = 0;
-        // a pair (upper member k) onto the real axis: two real estimates
-        // x +- half
-        auto split = [&](int k, double half) {
-            const int j = partner[k];
-            const double x = roots[k].real();
-            roots[k] = x + half;
-            roots[j] = x - half;
-            kind[k] = kind[j] = 0;
-            partner[k] = partner[j] = -1;
-            done[k] = done[j] = false;
-        };
-        // the two closest unconverged real estimates into a pair
-        auto join = [&]() {
-            int bi = -1, bj = -1;
-            double best = std::numeric_limits<double>::infinity();
-            for (int i = 0; i < n; ++i)
-                for (int j = i + 1; j < n; ++j)
-                    if (kind[i] == 0 && kind[j] == 0 &&
-                        !(done[i] && done[j])) {
-                        const double d =
-                            std::abs(roots[i].real() - roots[j].real());
-                        if (d < best) {
-                            best = d;
-                            bi = i;
-                            bj = j;
-                        }
-                    }
-            if (bi < 0)
-                return false;
-            const double x =
-                0.5 * (roots[bi].real() + roots[bj].real());
-            const double h =
-                std::max(0.5 * best, 1e-8 * (1.0 + std::abs(x)));
-            roots[bi] = C(x, h);
-            roots[bj] = C(x, -h);
-            kind[bi] = 1;
-            kind[bj] = 2;
-            partner[bi] = bj;
-            partner[bj] = bi;
-            done[bi] = done[bj] = false;
-            return true;
-        };
-        for (int iter = 0; iter < max_iter; ++iter) {
-            if (iter == max_iter / 2 && changes < MAX_CHANGES) {
-                bool all = true;
-                for (int k = 0; k < n; ++k)
-                    all = all && done[k];
-                if (!all && join())
-                    ++changes;
-            }
-            bool all_done = true;
-            for (int k = 0; k < n; ++k) {
-                if (done[k] || kind[k] == 2)
-                    continue;
-                if (kind[k] == 0) {
-                    const double x = roots[k].real();
-                    double p = b[n], dp = 0.0, bound = std::abs(b[n]);
-                    const double ax = std::abs(x);
-                    for (int i = n - 1; i >= 0; --i) {
-                        dp = dp * x + p;
-                        p = p * x + b[i];
-                        bound = bound * ax + std::abs(b[i]);
-                    }
-                    if (std::abs(p) <= eps8 * bound) {
-                        done[k] = true;
-                        continue;
-                    }
-                    all_done = false;
-                    // sum over the others: real, or a pair 2 Re 1/(x - z)
-                    double s = 0.0;
-                    for (int j = 0; j < n; ++j) {
-                        if (j == k || kind[j] == 2)
-                            continue;
-                        if (kind[j] == 0)
-                            s += 1.0 / (x - roots[j].real());
-                        else
-                            s += 2.0 * (1.0 / (x - roots[j])).real();
-                    }
-                    const double ratio = p / dp;
-                    const double step = ratio / (1.0 - ratio * s);
-                    if (!std::isfinite(step))
-                        continue;
-                    roots[k] = x - step;
-                    if (std::abs(step) <=
-                        1e-15 * (1.0 + std::abs(x - step)))
-                        done[k] = true;
-                }
-                else {
-                    C p, dp;
-                    horner(b, n, roots[k], p, dp);
-                    const double az = std::abs(roots[k]);
-                    double bound = std::abs(b[n]);
-                    for (int i = n - 1; i >= 0; --i)
-                        bound = bound * az + std::abs(b[i]);
-                    if (std::abs(p) <= eps8 * bound) {
-                        done[k] = done[partner[k]] = true;
-                        continue;
-                    }
-                    all_done = false;
-                    C s = 0.0;
-                    for (int j = 0; j < n; ++j)
-                        if (j != k)
-                            s += 1.0 / (roots[k] - roots[j]);
-                    const C ratio = p / dp;
-                    const C step = ratio / (1.0 - ratio * s);
-                    if (!std::isfinite(step.real()) ||
-                        !std::isfinite(step.imag()))
-                        continue;
-                    const double before = roots[k].imag();
-                    roots[k] -= step;
-                    // a pair collapsing onto the real axis: two real roots
-                    if (roots[k].imag() <= 0.0) {
-                        if (changes++ >= MAX_CHANGES)
-                            return false;
-                        split(k,
-                              std::max(
-                                  before,
-                                  1e-8 * (1.0 +
-                                          std::abs(roots[k].real()))));
-                        all_done = false;
-                        continue;
-                    }
-                    roots[partner[k]] = std::conj(roots[k]);
-                    if (std::abs(step) <=
-                        1e-15 * (1.0 + std::abs(roots[k])))
-                        done[k] = done[partner[k]] = true;
-                }
-            }
-            if (all_done)
-                return true;
-        }
-        return false;
-    };
 
     // Warm start from the caller's guesses (an exact double root among
-    // them, say): Aberth needs distinct starting points (the correction
-    // 1 / (z_k - z_j) of two equal ones would stop both), so exact
-    // coincidences are separated first, along the real axis for the
-    // symmetric iteration, then also off it for the general one; fall back
-    // to a cold start if neither converges quickly.
+    // them, say), symmetric first, then general; a cold start if neither
+    // converges quickly.
     if (n_initial == n) {
-        for (int k = 0; k < n; ++k)
-            for (int j = 0; j < k; ++j)
-                if (roots[k] == roots[j])
-                    roots[k] +=
-                        1e-7 * (1.0 + std::abs(roots[k])) * (k + 1);
+        separate(roots, n, false);
         C guesses[POLY_ROOTS_MAX_DEGREE];
         std::copy(roots, roots + n, guesses);
-        if (iterate_symmetric(20))
+        if (SymmetricAberth(b, n, roots).run(20))
             return n;
         std::copy(guesses, guesses + n, roots);
-        for (int k = 0; k < n; ++k)
-            for (int j = 0; j < k; ++j)
-                if (roots[k] == roots[j])
-                    roots[k] += C(1e-7 * (1.0 + std::abs(roots[k])),
-                                  1e-7 * (k + 1));
-        if (iterate(60))
+        separate(roots, n, true);
+        if (aberth(b, n, roots, 60))
             return n;
     }
-    cold_start();
-    iterate(500);
+    cold_start(b, n, roots);
+    aberth(b, n, roots, 500);
     return n;
 }
 
