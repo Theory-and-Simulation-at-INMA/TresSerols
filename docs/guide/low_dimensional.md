@@ -29,10 +29,12 @@ Bernstein coefficients of its derivative (quadrants down to `max_depth`
 where no axis can be certified, next to critical points); along that axis
 every line is integrated exactly, from the roots of the cubic, and across
 it by Gauss-Legendre with the smoothstep substitution, split where the
-isocontour meets the leaf's faces. On the Green's-function path the
-transverse rule is refined by bisection, since $\mathrm{Re}\,G$ along the lines is
-logarithmically peaked wherever the isocontour meets a face or passes just
-outside a leaf.
+isocontour meets the leaf's faces. The transverse rule is refined by
+bisection until the quantity the path needs converges: $\mathrm{Re}\,G$ on
+the Green's-function path, logarithmically peaked along the lines wherever
+the isocontour meets a face or passes just outside a leaf; $g$ on the DOS
+path, steep across the lines just above a saddle inside a square. Both
+paths' $g$ agree to $10^{-6}$ or better.
 
 On the nearest-neighbour square lattice, $E = -2(\cos 2\pi u + \cos 2\pi
 v)$, whose $g$ and $\mathrm{Re}\,G$ are complete elliptic integrals, the
