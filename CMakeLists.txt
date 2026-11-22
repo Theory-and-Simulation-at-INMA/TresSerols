@@ -3,7 +3,7 @@ project(tres_serols VERSION 1.0.0 LANGUAGES C CXX)
 # During the 1.0.0 betas: the pre-release suffix (PEP 440, as the Python
 # package's version), which CMake's numeric VERSION cannot carry; the
 # library and its interfaces report the full version
-set(TRES_SEROLS_VERSION_SUFFIX "b14")
+set(TRES_SEROLS_VERSION_SUFFIX "b15")
 set(TRES_SEROLS_VERSION_FULL "${PROJECT_VERSION}${TRES_SEROLS_VERSION_SUFFIX}")
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
