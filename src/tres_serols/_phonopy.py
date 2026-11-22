@@ -27,6 +27,25 @@ def _grid_qpoints(shape) -> np.ndarray:
     return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
 
 
+def _nearest_images(q, b) -> np.ndarray:
+    """Each q (reduced coordinates) moved by a reciprocal lattice vector to
+    its image nearest Gamma (Cartesian length, rows b_i of b the reciprocal
+    basis), as phonopy takes its meshes' points: its non-analytic
+    corrections are not periodic in q. Of equally near images, the one with
+    each coordinate in [-1/2, 1/2) comes first."""
+    q = q - np.floor(q + 0.5)
+    shifts = np.array(
+        [(0, 0, 0)] + [s for s in np.ndindex(3, 3, 3) if s != (1, 1, 1)]
+    )
+    shifts[1:] -= 1
+    d2 = np.sum(((q[:, None, :] - shifts[None]) @ b) ** 2, axis=-1)
+    best = np.argmin(d2, axis=1)
+    # within rounding of the first image's length, keep it
+    keep = d2[np.arange(len(q)), best] >= d2[:, 0] * (1.0 - 1e-12)
+    best[keep] = 0
+    return q - shifts[best]
+
+
 def _site_rotations(ph, q):
     """The Cartesian rotations of reciprocal space that leave q in place,
     or None without symmetry (phonopy's choice for its group
@@ -91,7 +110,7 @@ def _nodes(ph, shape, chunk: int, modes: bool):
     positions = ph.primitive.scaled_positions
     dm = ph.dynamical_matrix
     ddm = DerivativeOfDynamicalMatrix(dm)
-    q = _grid_qpoints(shape)
+    q = _nearest_images(_grid_qpoints(shape), b)
     n = 3 * len(ph.primitive)
     W = np.empty((len(q), n))
     grad = np.empty((len(q), n, 3))
@@ -133,6 +152,11 @@ def phonopy_grid(
     and, with ``modes``, the eigenvectors and velocity matrices in the
     periodic gauge, which the joint treatments of touching bands and of the
     acoustic bands at :math:`\Gamma` need.
+
+    Each node is evaluated at its image nearest :math:`\Gamma`, as phonopy
+    takes the points of its own meshes: its non-analytic corrections are
+    not periodic in :math:`\mathbf{q}` (Wang's far from it), so the
+    image matters.
 
     Parameters
     ----------

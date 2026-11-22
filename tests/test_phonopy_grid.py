@@ -106,17 +106,12 @@ def test_modes(silicon):
     assert np.allclose(diag[ok], grad[ok], atol=1e-6 * np.abs(grad).max())
 
 
-def test_non_analytic_correction(silicon):
-    # with a non-analytic correction, phonopy's dynamical matrix breaks the
-    # site symmetry slightly; the gradients of every group of degenerate
-    # bands still add up to the trace of the velocity matrices over the
-    # group, which the joint treatment of touching bands checks. The
-    # crystal: silicon's cell and force constants with Ga and As on the two
-    # sites (zincblende) and made-up Born charges.
+def zincblende(silicon, method=None):
+    """Silicon's cell and force constants with Ga and As on the two sites
+    and made-up Born charges, with phonopy's non-analytic correction (its
+    default method, or the one named)."""
     phonopy = pytest.importorskip("phonopy")
     from phonopy.structure.atoms import PhonopyAtoms
-
-    from tres_serols import phonon_dos
 
     unit = silicon.unitcell
     # the sublattice of each atom: displaced from the first by a lattice
@@ -136,12 +131,25 @@ def test_non_analytic_correction(silicon):
     )
     ph.force_constants = silicon.force_constants
     born = 2.0 * np.eye(3)
-    ph.nac_params = {
+    nac = {
         "born": np.array([born, -born]),
         "dielectric": 12.0 * np.eye(3),
         "factor": 14.399652,  # e^2 / (4 pi eps_0), eV A
     }
-    g = phonopy_grid(ph, 6)
+    if method is not None:
+        nac["method"] = method
+    ph.nac_params = nac
+    return ph
+
+
+def test_non_analytic_correction(silicon):
+    # with a non-analytic correction, phonopy's dynamical matrix breaks the
+    # site symmetry slightly; the gradients of every group of degenerate
+    # bands still add up to the trace of the velocity matrices over the
+    # group, which the joint treatment of touching bands checks
+    from tres_serols import phonon_dos
+
+    g = phonopy_grid(zincblende(silicon), 6)
     n = g.values.shape[0]
     W = np.moveaxis(g.values, 0, -1).reshape(-1, n)
     grad = np.moveaxis(g.gradients, 0, -2).reshape(-1, n, 3)
@@ -159,3 +167,34 @@ def test_non_analytic_correction(silicon):
     assert worst <= 1e-10 * np.abs(grad).max()
     d = phonon_dos(g, np.linspace(0.5, 60.0, 20))
     assert d.sum_rule_error() < 0.1
+
+
+@pytest.mark.parametrize("method", [None, "wang"])
+def test_nodes_at_their_image_nearest_gamma(silicon, method):
+    # phonopy's non-analytic corrections are not periodic in q (Wang's far
+    # from it): every node takes its image nearest Gamma, as phonopy's own
+    # meshes do, so that the grid matches phonopy's mesh and W(-q) = W(q)
+    # holds across Gamma
+    ph = zincblende(silicon, method)
+    n = 6
+    g = phonopy_grid(ph, n, modes=False)
+    ph.run_mesh(
+        [n] * 3,
+        is_gamma_center=True,
+        is_mesh_symmetry=False,
+        with_eigenvectors=False,
+    )
+    f = ph.mesh.frequencies
+    W = np.sign(f) * (2.0 * np.pi * f) ** 2  # THz to (rad/ps)^2
+    node = tuple(np.mod(ph.mesh.grid_address, n).T)
+    scale = np.abs(W).max()
+    assert np.allclose(
+        g.values[(slice(None),) + node], W.T, rtol=0, atol=1e-10 * scale
+    )
+    minus = tuple(np.mod(-np.array(node), n))
+    assert np.allclose(
+        g.values[(slice(None),) + node],
+        g.values[(slice(None),) + minus],
+        rtol=0,
+        atol=1e-10 * scale,
+    )
