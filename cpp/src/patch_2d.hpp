@@ -455,6 +455,8 @@ inline int transverse_rule(const Interval& iv,
 // its maximum number of bisections (on the square lattice, tighter values
 // change Re G by less than its interpolation error at 32 x 32 nodes).
 constexpr double RE_TOL = 1e-6;
+// The DOS path's tolerance on g across a leaf's lines, per unit width.
+constexpr double G_TOL = 1e-6;
 constexpr int MAX_REFINE = 6;
 
 struct Sums
@@ -513,6 +515,34 @@ inline Sums across_adaptive(const Coeffs& c, int axis, double lo_a,
                b = across_adaptive(c, axis, lo_a, L_a, hi, W, r,
                                    0.5 * tol, depth - 1, intervals);
     return {a.n + b.n, a.g + b.g, a.re + b.re};
+}
+
+// As across_adaptive, for the DOS path: N and g alone, bisected until g
+// (which a saddle inside the square makes steep across the lines, a log
+// or a square root) agrees with the coarser estimate to tol.
+inline Sums across_adaptive_g(
+    const Coeffs& c, int axis, double lo_a, double L_a,
+    const Interval& iv, double W, const Sums& whole, double tol,
+    int depth, std::vector<Interval>* intervals = nullptr)
+{
+    const double tm = 0.5 * (iv.t0 + iv.t1);
+    const Interval lo{iv.t0, tm, iv.below},
+        hi{tm, iv.t1, Interval{}.below, iv.above};
+    const Sums l = across(c, axis, lo_a, L_a, lo, W, false),
+               r = across(c, axis, lo_a, L_a, hi, W, false);
+    const Sums s{l.n + r.n, l.g + r.g, 0.0};
+    if (depth <= 0 || std::abs(s.g - whole.g) <= tol) {
+        if (intervals) {
+            intervals->push_back(lo);
+            intervals->push_back(hi);
+        }
+        return s;
+    }
+    const Sums a = across_adaptive_g(c, axis, lo_a, L_a, lo, W, l,
+                                     0.5 * tol, depth - 1, intervals),
+               b = across_adaptive_g(c, axis, lo_a, L_a, hi, W, r,
+                                     0.5 * tol, depth - 1, intervals);
+    return {a.n + b.n, a.g + b.g, 0.0};
 }
 
 // The leaf's line axis and extent along it, and its transverse intervals:
@@ -585,20 +615,24 @@ inline LeafLines leaf_lines(const Coeffs& c, const Leaf& leaf, double W)
 }
 
 // The transverse intervals on which leaf_integrals evaluates its rule at
-// W (refined as for Re G with want_re_g).
+// W (refined as for Re G with want_re_g, as for g without).
 inline std::vector<Interval> leaf_intervals(const Coeffs& c,
                                             const LeafLines& ll,
                                             double W, bool want_re_g,
                                             double re_tol = RE_TOL)
 {
-    if (!want_re_g)
-        return ll.intervals;
     std::vector<Interval> out;
     for (const Interval& iv : ll.intervals) {
-        const Sums s = across(c, ll.axis, ll.lo_a, ll.L_a, iv, W, true);
-        across_adaptive(c, ll.axis, ll.lo_a, ll.L_a, iv, W, s,
-                        re_tol * (iv.t1 - iv.t0) * ll.L_a, MAX_REFINE,
-                        &out);
+        const Sums s =
+            across(c, ll.axis, ll.lo_a, ll.L_a, iv, W, want_re_g);
+        if (want_re_g)
+            across_adaptive(c, ll.axis, ll.lo_a, ll.L_a, iv, W, s,
+                            re_tol * (iv.t1 - iv.t0) * ll.L_a,
+                            MAX_REFINE, &out);
+        else
+            across_adaptive_g(c, ll.axis, ll.lo_a, ll.L_a, iv, W, s,
+                              G_TOL * (iv.t1 - iv.t0) * ll.L_a,
+                              MAX_REFINE, &out);
     }
     return out;
 }
@@ -622,6 +656,10 @@ inline void leaf_integrals(const Coeffs& c, const Leaf& leaf, double W,
             s = across_adaptive(c, a, ll.lo_a, ll.L_a, iv, W, s,
                                 re_tol * (iv.t1 - iv.t0) * ll.L_a,
                                 MAX_REFINE);
+        else
+            s = across_adaptive_g(c, a, ll.lo_a, ll.L_a, iv, W, s,
+                                  G_TOL * (iv.t1 - iv.t0) * ll.L_a,
+                                  MAX_REFINE);
         n += s.n;
         g += s.g;
         re += s.re;
@@ -640,7 +678,7 @@ inline void leaf_points(const Coeffs& c, const Leaf& leaf, double W,
 {
     const LeafLines ll = leaf_lines(c, leaf, W);
     const int a = ll.axis;
-    for (const Interval& iv : ll.intervals) {
+    for (const Interval& iv : leaf_intervals(c, ll, W, false)) {
         double ts[MAX_TRANSVERSE_NODES], ws[MAX_TRANSVERSE_NODES];
         const int nq = transverse_rule(iv, ts, ws);
         for (int q = 0; q < nq; ++q) {

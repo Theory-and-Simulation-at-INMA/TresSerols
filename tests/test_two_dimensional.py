@@ -94,6 +94,48 @@ def test_square_lattice():
     )
 
 
+def kinked(n):
+    """2 + |s|^2 + 1.5 |s| (s_x^2 + 0.3 s_y^2) / (s_x^2 + 1.5 s_y^2), with
+    s = sin(pi u): a cone at Gamma and, at u = (1/2, 0), a saddle of value
+    4.5 whose isolines turn sharply across x just above it."""
+    u = np.stack(np.meshgrid(*(np.arange(n) / n,) * 2, indexing="ij"), -1)
+    w, eps = np.array([1.0, 0.3]), np.array([1.0, 1.5])
+    s2 = np.sin(np.pi * u) ** 2
+    ds2 = np.pi * np.sin(2 * np.pi * u)
+    q = np.sqrt(s2.sum(-1))
+    num, den = s2 @ w, s2 @ eps
+    safe = np.where(den == 0, 1.0, den)
+    f = np.where(den == 0, 0.0, num / safe)
+    df = np.where(
+        den[..., None] == 0,
+        0.0,
+        (w * den[..., None] - eps * num[..., None])
+        / safe[..., None] ** 2
+        * ds2,
+    )
+    dq = np.where(
+        q[..., None] == 0,
+        0.0,
+        ds2 / (2 * np.where(q == 0, 1.0, q))[..., None],
+    )
+    E = 2.0 + s2.sum(-1) + 1.5 * q * f
+    dE = ds2 + 1.5 * (dq * f[..., None] + q[..., None] * df)
+    return BandGrid(E[None], dE[None])
+
+
+def test_dos_path_near_a_saddle_inside_a_square():
+    # on an odd grid the saddle falls inside a square; just above it g
+    # changes steeply across the lines, and the DOS path refines them
+    # until g converges, as the Green's path does for Re G
+    e = np.linspace(4.502, 4.51, 5)
+    ref = band_dos(kinked(192), e).dos.per_band[0]
+    grid = kinked(15)
+    g = band_dos(grid, e).dos.per_band[0]
+    g_green = -band_greens(grid, e).im_g.per_band[0] / np.pi
+    np.testing.assert_allclose(g, g_green, rtol=1e-6)
+    np.testing.assert_allclose(g, ref, rtol=1e-2)
+
+
 def test_mask():
     E, dE = square(8)
     grid = BandGrid(E, dE)
