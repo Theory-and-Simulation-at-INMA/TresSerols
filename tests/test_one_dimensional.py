@@ -78,6 +78,23 @@ def test_chain_against_exact():
     np.testing.assert_allclose(g.im_g.total, -np.pi * d.dos.total, atol=1e-12)
 
 
+def test_chain_at_node_values():
+    # an energy equal to a node's value (here the values at u and 1 - u
+    # differ by rounding) crosses there in exactly one segment: g and Re G
+    # as at the energies beside it
+    E, dE = chain(32)
+    grid = BandGrid(E, dE)
+    for k in range(1, 8):
+        e = E[0, k] + np.array([-1e-9, 0.0, 1e-9])
+        g = band_greens(grid, e)
+        im, re = g.im_g.total, g.re_g.total
+        assert abs(im[1] - 0.5 * (im[0] + im[2])) < 1e-6 * abs(im[1])
+        assert abs(re[1] - 0.5 * (re[0] + re[2])) < 1e-6 * abs(im[1])
+        d = band_dos(grid, e)
+        dos = d.dos.total
+        assert abs(dos[1] - 0.5 * (dos[0] + dos[2])) < 1e-6 * dos[1]
+
+
 def test_layouts_options_and_mask():
     E, dE = chain(32, n_bands=2)
     e = np.array([1.0, 3.5, 6.5])

@@ -471,7 +471,7 @@ public:
     bool add(double W, double span, double node_w, double& vol,
              double& regf, bool want_re_g)
     {
-        if (!enabled_ || (W >= lo_ && W <= hi_))
+        if (!enabled_ || within(W))
             return false;
         if (!want_re_g) { // g = 0 and N a step: no rule needed
             if (W > hi_)
@@ -498,7 +498,7 @@ public:
     bool moments(double W, bool want_re_g, double& s0, double& s1)
     {
         s0 = s1 = 0.0;
-        if (!enabled_ || (W >= lo_ && W <= hi_))
+        if (!enabled_ || within(W))
             return false;
         if (!want_re_g)
             return true;
@@ -523,7 +523,7 @@ public:
                        bool want_re_g, C& s0, C& s1)
     {
         s0 = s1 = 0.0;
-        if (!enabled_ || (W >= lo_ && W <= hi_))
+        if (!enabled_ || within(W))
             return false;
         if (!want_re_g)
             return true;
@@ -543,6 +543,15 @@ public:
 
 private:
     bool enabled_ = true; // false: never applies (tests)
+    // Whether W is within the line's range, or within rounding of it: an
+    // energy equal to the value at an end, up to rounding, must reach the
+    // crossings (segment_1d::crossings puts such a root on the end), or
+    // the node's crossing is counted by neither of the lines it ends.
+    bool within(double W) const
+    {
+        const double tol = 1e-12 * (std::abs(lo_) + std::abs(hi_));
+        return W >= lo_ - tol && W <= hi_ + tol;
+    }
     // The smallest Gauss rule within tolerance at W (outside the range),
     // or -1 if none is.
     int pick_rule(double W) const
