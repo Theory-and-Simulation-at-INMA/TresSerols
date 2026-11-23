@@ -201,6 +201,16 @@ private:
             if (real)
                 roots_[k] = roots_[k].real();
         }
+        // a pair that close to the axis has just become two equal real
+        // estimates (a near-double root of the previous polynomial):
+        // moved apart, as separate() does, or Aberth's correction would
+        // stop both at once, wherever they are
+        for (int k = 0; k < n_; ++k)
+            for (int j = 0; j < k; ++j)
+                if (kind_[k] == REAL && kind_[j] == REAL &&
+                    roots_[k] == roots_[j])
+                    roots_[k] +=
+                        1e-7 * (1.0 + std::abs(roots_[k])) * (k + 1);
         for (int k = 0; k < n_; ++k) {
             if (kind_[k] != UPPER)
                 continue;
@@ -295,6 +305,10 @@ private:
             else
                 s += 2.0 * (1.0 / (x - roots_[j])).real();
         }
+        // an estimate equal to another: the correction is undefined (it
+        // would come out as a zero step, taken for convergence)
+        if (!std::isfinite(s))
+            return false;
         const double ratio = p / dp;
         const double step = ratio / (1.0 - ratio * s);
         if (!std::isfinite(step))

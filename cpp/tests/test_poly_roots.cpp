@@ -176,6 +176,22 @@ TEST(PolyRoots, WarmStartFromALowerDegree)
 }
 
 // an exact double root among the guesses
+// a conjugate pair of guesses that close to the axis (the previous
+// polynomial's near-double root) is taken as two real estimates; made
+// equal, they used to stop at once, both at the pair's real part, a
+// stationary point of P between its two roots (graphite's band pair, on a
+// line through its isosurface's turning point)
+TEST(PolyRoots, WarmStartFromAPairOnTheAxis)
+{
+    const std::vector<Cx> z{{0.966, 0.0},  {1.034, 0.0},
+                            {5.25, 4.42},  {5.25, -4.42},
+                            {-7.98, 2.85}, {-7.98, -2.85}};
+    Cx roots[6] = {{1.0, 1.5e-9},  {5.24, 4.41},   {-7.99, 2.84},
+                   {-7.99, -2.84}, {1.0, -1.5e-9}, {5.24, -4.41}};
+    expect_roots(z, roots, solve(from_roots(-0.047, z), roots, 6),
+                 1e-10);
+}
+
 TEST(PolyRoots, WarmStartWithCoincidentGuesses)
 {
     const std::vector<Cx> z{{0.5, 0.0}, {0.6, 0.0},  {-1.0, 0.0},
