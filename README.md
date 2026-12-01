@@ -4,7 +4,7 @@
 
 # TresSerols
 
-[![tests](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/actions/workflows/tests.yml/badge.svg?event=push)](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/actions/workflows/tests.yml)
+[![tests](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/actions/workflows/gnu.yml/badge.svg?branch=trunk)](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/actions/workflows/gnu.yml)
 ![DOI: pending](https://img.shields.io/badge/DOI-pending-lightgrey.svg)
 ![PyPI: coming soon](https://img.shields.io/badge/PyPI-coming_soon-lightgrey.svg)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)

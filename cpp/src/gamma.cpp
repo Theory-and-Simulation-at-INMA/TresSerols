@@ -137,7 +137,7 @@ IsolationReport check_isolation(const blocks::BlockInput& in,
                                     node[2] + x[2]};
     };
     if (n_bands > 3) {
-        double scale = 1e-300;
+        double scale = std::numeric_limits<double>::min();
         for (Index b = 0; b < 4; ++b)
             for (Index p = 0; p < s.n_nodes(); ++p) {
                 const auto [i, j, k] = s.unflat(p);
@@ -458,7 +458,7 @@ ModelNodeWeights model_node_weights(
     out.delta.assign(n_R * n_nodes * 9 * n_W, 0.0);
     if (want_re_g)
         out.pv.assign(n_R * n_nodes * 9 * n_W, 0.0);
-    // energies in chunks (the scan keeps a copy of its output per thread)
+    // energies in chunks (bounding the scan's outputs)
     constexpr Index CHUNK = 64;
     const Eigen::VectorXd e = energies;
     std::vector<Cx> pv, delta;

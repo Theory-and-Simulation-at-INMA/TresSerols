@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace tres_serols::sectors2d
 {
@@ -19,7 +20,7 @@ using Cx = std::complex<double>;
 
 double scale_of(const BandGrid2D& bands)
 {
-    double s = 1e-300;
+    double s = std::numeric_limits<double>::min();
     for (Index b = 0; b < bands.n_bands(); ++b)
         for (Index i = 0; i < bands.n_a(); ++i)
             for (Index j = 0; j < bands.n_b(); ++j)

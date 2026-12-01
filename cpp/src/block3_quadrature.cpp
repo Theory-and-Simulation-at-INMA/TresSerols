@@ -4,6 +4,7 @@
 #include "poly3.hpp"
 #include "rational_line.hpp"
 #include "line_tools.hpp"
+#include "threads.hpp"
 
 #include <Eigen/Eigenvalues>
 
@@ -11,10 +12,8 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <limits>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -222,7 +221,8 @@ public:
         const Eigen::Vector3d e = es.eigenvalues();
         // a margin for the eigenvalues' rounding
         const double margin =
-            1e-12 * (e.cwiseAbs().maxCoeff() + F_ + 1e-300);
+            1e-12 * (e.cwiseAbs().maxCoeff() + F_ +
+                     std::numeric_limits<double>::min());
         e_lo_ = e.minCoeff() - margin;
         e_hi_ = e.maxCoeff() + margin;
         lo_ = e_lo_ - F_;
@@ -311,7 +311,7 @@ private:
         else {
             const double r =
                 delta / F_; // poles outside E_rho, rho^3 < r
-            double n_needed = 1e300;
+            double n_needed = std::numeric_limits<double>::infinity();
             for (double frac : {0.25, 0.5, 0.8}) {
                 const double rho3 = frac * r;
                 if (!(rho3 > 1.01))
@@ -688,8 +688,8 @@ void leaf_contribution(const Block3Patch& patch, const Block3Leaf& leaf,
         const double m12 = modulus(3), m13 = modulus(5),
                      m23 = modulus(7);
         const double radius[3] = {m12 + m13, m12 + m23, m13 + m23};
-        leaf_lo = 1e300;
-        leaf_hi = -1e300;
+        leaf_lo = std::numeric_limits<double>::infinity();
+        leaf_hi = -std::numeric_limits<double>::infinity();
         for (int i = 0; i < 3; ++i) {
             leaf_lo = std::min(leaf_lo, r[i][0] - radius[i]);
             leaf_hi = std::max(leaf_hi, r[i][1] + radius[i]);
@@ -854,7 +854,7 @@ void decompose(const Block3Certifier& cert,
                int max_depth, std::vector<Block3Leaf>& out)
 {
     int best_axis = 0;
-    double best = -1e300;
+    double best = -std::numeric_limits<double>::infinity();
     for (int a = 0; a < 3; ++a) {
         const double m = cert.margin(a, lo.data(), hi.data());
         if (m > best) {
@@ -976,13 +976,7 @@ void scan_block3_patches(const std::vector<Block3Patch>& patches,
     std::fill(dos_out, dos_out + nw, 0.0);
     const std::vector<double> W_query(W_query_ptr, W_query_ptr + n_W);
 
-#ifdef _OPENMP
-    const int nthreads =
-        num_threads > 0 ? num_threads : omp_get_max_threads();
-#else
-    const int nthreads = 1;
-    (void)num_threads;
-#endif
+    const int nthreads = thread_count(num_threads);
 
     std::vector<std::vector<double>> t_N(nthreads,
                                          std::vector<double>(nw, 0.0));
@@ -996,11 +990,7 @@ void scan_block3_patches(const std::vector<Block3Patch>& patches,
 #pragma omp parallel num_threads(nthreads)
 #endif
     {
-#ifdef _OPENMP
-        const int tid = omp_get_thread_num();
-#else
-        const int tid = 0;
-#endif
+        const int tid = thread_id();
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic)
 #endif
@@ -1048,9 +1038,7 @@ void scan_block3_velocity(const std::vector<Block3Patch>& patches,
     const std::vector<double> W_query(W_query_ptr, W_query_ptr + n_W);
     std::vector<double> tensor(6 * nw, 0.0), dos(nw, 0.0);
 #ifdef _OPENMP
-    const int nthreads =
-        num_threads > 0 ? num_threads : omp_get_max_threads();
-#pragma omp parallel num_threads(nthreads)
+#pragma omp parallel num_threads(thread_count(num_threads))
 #else
     (void)num_threads;
 #endif

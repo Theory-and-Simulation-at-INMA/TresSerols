@@ -127,7 +127,7 @@ struct PhononOptions
     /// weights. A group: consecutive bands whose \f$W\f$ differ by at most
     /// `degenerate_tolerance` times the largest \f$|W|\f$ on the grid.
     /// Ignored by the other paths.
-    bool average_degenerate = false;
+    bool average_degenerate = true;
     double degenerate_tolerance = 1e-8;
     /// projected quantities (phonon_pdos, phonon_greens_matrix): the
     /// per-node weights are computed for as many energies at a time as fit

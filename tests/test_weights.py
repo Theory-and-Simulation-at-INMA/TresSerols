@@ -406,7 +406,7 @@ def test_phase_weights_over_the_grid_for_a_band_along_one_axis():
 
 
 def test_phase_weights_one_cube_against_brute_force(grid):
-    # a general cube (the transverse rule now also integrates the phase):
+    # a general cube (the transverse rule integrates the phase too):
     # with corner values f_c, sum_c w_c(R) f_c is the integral of the
     # trilinear interpolant of f_c e^{-i theta.b_c} times e^{i theta.x}
     band, i, j, k = CUBE
@@ -869,7 +869,7 @@ def test_gamma_moments_far_rule_matches_roots():
 
 
 def test_gamma_node_weights_trace_is_the_models_g_and_re_g():
-    c, _ = gamma_psd_model()  # in grid-index units now: the 64-cube box
+    c, _ = gamma_psd_model()  # in grid-index units: the 64-cube box
     shape = (10, 10, 10)
     W = np.array([-0.5, 0.3, 2.0, 9.0, 30.0])
     nodes, delta, pv = _core.gamma_model_node_weights(

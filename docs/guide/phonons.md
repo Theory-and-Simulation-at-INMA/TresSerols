@@ -66,6 +66,12 @@ integrated alone), a pair (in its block's cubes) or the acoustic bands (in
 the $\Gamma$ treatment's cubes). The rows are partial and add up to the
 totals; `channels` and `channel_labels` say which is which.
 
+What a run finds questionable but survives (a model that cannot follow a
+band, a fallback taken) it reports in the result's `warnings` and, in
+Python, as a `TresSerolsWarning`, a `UserWarning` of its own:
+`warnings.simplefilter("error", TresSerolsWarning)` makes every one an
+error, without touching other packages' warnings.
+
 ## Projected quantities
 
 Two more paths weight the integrals by the eigenvectors $U(\mathbf q)$ (of
@@ -134,7 +140,9 @@ A callable instead receives a `PhononProgress`. In C++ the callback is
 `PhononOptions::progress`. In C it is `tsrls_phonon_options.progress` with
 `progress_data`, and `tsrls_progress_stderr` is the printer above. In
 Fortran, `phonon_options_t` has `progress = .true.` or a `progress_callback`
-of your own. Reports are always made on the calling thread, so the callback
+of your own (`c_funloc` of a `bind(c)` module procedure: some compilers,
+flang among them, cannot call an internal procedure through its C
+address). Reports are always made on the calling thread, so the callback
 needs no locking. Raising an exception from it (C++, Python) or returning
 nonzero (C, Fortran: status `tsrls_stopped`) stops the computation. In
 Python, Ctrl-C stops it at the same moments, whether or not `progress` is
@@ -202,13 +210,11 @@ a weight $w_n$ of its own, so the node's contribution
 $\sum_n w_n\,|e_n\rangle\langle e_n|$ depends on the basis the eigensolver
 happened to return, unless the $w_n$ of the group agree. The projected
 results (the projected DOS, the supercell Green's matrix, the delta
-weights) inherit that dependence; the traces, and so the DOS, do not. On
-the simple-cubic test crystal of the library's tests, with every band on
-its own, a random choice of basis at the degenerate nodes moves the
-one-cell Green's matrix by up to 4.5 % of its largest entry.
+weights) inherit that dependence, by up to a few per cent of the largest
+entry of the one-cell Green's matrix; the traces, and so the DOS, do not.
 
-With `average_degenerate=True` each such weight is replaced by its mean
-over the band's degenerate group at the node. The node's contribution is
+By default (`average_degenerate=True`) each such weight is replaced by its
+mean over the band's degenerate group at the node. The node's contribution is
 then the mean times the projector onto the degenerate subspace, the same in
 every basis, and the group's total weight, hence the DOS, is unchanged.
 Bands integrated jointly (a touching pair, the acoustic block, the acoustic
@@ -218,28 +224,24 @@ group is a run of consecutive bands whose $W$ differ by at most
 grid; degeneracies required by symmetry come out of an eigensolver split
 only by rounding, far inside it.
 
-```python
-m = phonon_greens_matrix(grid, W_query, (2, 2, 2), average_degenerate=True)
-```
+The single bands' weights are held apart until their means are taken,
+which takes about a third more memory for the node weights in three
+dimensions and twice as much in one and two (within
+`projected_memory_mb`). With the option off, the weights are those of
+each band in the eigensolver's basis:
 
-The option is off by default, and off it changes nothing. On, the single
-bands' weights are held apart until their means are taken, which takes
-about a third more memory for the node weights in three dimensions and
-twice as much in one and two (within `projected_memory_mb`).
+```python
+m = phonon_greens_matrix(grid, W_query, (2, 2, 2), average_degenerate=False)
+```
 
 What the averaging cannot reach is a degenerate group that straddles two
 jointly treated pairs. In silicon, bands 3 and 4 (LO and TO) are
 degenerate at some nodes while the plan treats the pairs (2, 3) and
 (4, 5) jointly: a change of basis within {3, 4} mixes a band of one pair
-with a band of the other, and both pairs' frames change with it. On
-silicon's 6³ grid (pairs on, no model at $\Gamma$) a random basis at the
-degenerate nodes moves the one-cell Green's matrix by about 1 % ($\Gamma^\delta$)
-and 3 % ($\Gamma^{PV}$) of its largest entry without the option, and by
-$1.5 \times 10^{-5}$ and $8.5 \times 10^{-5}$ with it, all of it from those
-12 nodes. The acoustic model at $\Gamma$ keeps a smaller dependence of its
-principal-value part on a large change of basis of the acoustic bands, of
-the order of $10^{-10}$ of the largest entry on the simple-cubic test
-crystal.
+with a band of the other, and both pairs' frames change with it. The
+dependence left is small (of the order of $10^{-4}$ of the largest entry
+of the one-cell Green's matrix in silicon); with the pairs off
+(`allowed_pairs=()`) only rounding remains.
 
 ## Velocity-weighted DOS
 
@@ -281,38 +283,23 @@ of a cubic crystal shows that treatment's error directly. Two of the
   bands ($g$ their gap), is below `alpha` grid cells. A cube is paired
   when one of its corners is flagged as part of an extended contact (the
   article describes the detection). The default, 1, pairs every cube that a
-  conical contact passes through. It also pairs some neighbouring cubes
-  that hold no contact; per-band patches would integrate those just as
-  well. Where contacts are dense (CsCl's bands 3 and 4 at $N = 16$), only
-  about a quarter of the paired cubes contain one.
+  conical contact passes through, and some neighbouring cubes that hold
+  none, which per-band patches would integrate just as well.
 - `pair_max_depth` sets how finely the pair quadrature resolves leaves in
   which neither sheet is monotone along any axis. There some lines touch
-  the isosurface tangentially and the transverse quadrature loses weight:
-  at depth 1, $\int g\,d\omega$ over CsCl's pair cubes comes out 1–2 %
-  short. Depth 3 brings that to about 0.4 % and cuts CsCl's anisotropy
-  about tenfold, but costs about 20× in the pair cubes. It changes
-  silicon's $g$ and $\operatorname{Re} G$ by under 0.1 points. Depth 2
-  is the middle ground: at $N = 12$, against depth 3, it cuts the
-  quadrature error of $g$ and $\operatorname{Re} G$ about threefold in
-  silicon, BAs and TiNiSn (silicon's $g$ 0.30 → 0.06 %, relative L2 over
-  energies), for 31 % (DOS path) to 48 % (Green's path) more time in
-  silicon. It is not better everywhere: BAs's $\operatorname{Re} G$ gets
-  worse (0.12 → 0.19 %), where cubes related by symmetry near the top of
-  a band pair err with the same sign at depth 2 and no longer cancel. At
-  such grids the interpolation error usually dominates anyway (silicon
-  0.5 % against the tetrahedron method on $64^3$, BAs and TiNiSn several
-  per cent), which is why the default stays at 1.
+  the isosurface tangentially and the transverse quadrature loses weight,
+  of the order of a per cent of the pair cubes' $\int g\,d\omega$ at the
+  default depth, 1. Depth 3 reduces that loss severalfold and the
+  tensor's anisotropy error about tenfold, at about 20 times the cost of
+  the pair cubes; depth 2 lies in between. On grids of $12^3$ or so the
+  interpolation error usually dominates the quadrature's, so the default
+  is the cheapest depth.
 
-Typical errors in CsCl (σ = 0.05 smearing, against a brute-force sum), with
-the default plan at depth 1 → 3: in the trace, 1.4 → 0.6 % at $N = 16$ and
-0.9 → 0.5 % at $N = 24$; in the anisotropy, $1.4 \to 0.5 \cdot 10^{-3}$
-and $0.8 \to 0.2 \cdot 10^{-3}$. To check a material, compare against
-`blocks=BlockOptions(pair_max_depth=3)`, and against `allowed_pairs=()`, which integrates every
-band on its own. The defaults are the best compromise for $g$ and
-$\operatorname{Re} G$ in silicon. Pairing only the cubes that actually
-contain a contact makes CsCl's tensor 2–3× more accurate, but silicon's $g$
-and $\operatorname{Re} G$ less accurate (0.6 → 0.8 % and 0.7 → 1.5 % at
-$N = 12$). For that reason no criterion is used beyond `alpha`.
+To check a material, compare the results against
+`blocks=BlockOptions(pair_max_depth=3)`, and against `allowed_pairs=()`,
+which integrates every band on its own. A large difference from the first
+points to the quadrature in the pair cubes, one from the second to the
+pairs themselves; refining the grid reduces both.
 
 ## Three-phonon processes
 
@@ -400,11 +387,10 @@ patches lose accuracy while $S$ and $\mathbf v$ stay smooth. A cube can
 need two pairs that share a band, bands $b, b+1$ and $b+1, b+2$. By
 default (`BlockOptions(resolve_conflicts=True)`, three dimensions only) it
 keeps the pair with the smaller gap at its corners and integrates the
-third band on its own. With `resolve_conflicts=False` it integrates all
-three on their own. On $12^3$ grids, against $24^3$, the default halves the
-error of boron arsenide's $g$ and $\operatorname{Re} G$ over the acoustic
-bands' range (0.87 → 0.61 % and 1.41 → 0.66 %), improves TiNiSn by 1–3 %
-and leaves silicon unchanged, at no cost in runtime.
+third band on its own, at no extra cost. With `resolve_conflicts=False` it
+integrates all three on their own, which is usually less accurate where
+three bands crowd together (in boron arsenide's acoustic range, for
+instance).
 
 (phonons-acoustic-gamma)=
 

@@ -530,6 +530,18 @@ BandCall2D band_call_2d(const tsrls_band_grid_2d* bands,
     return call;
 }
 
+// "2 h 05 min", "4 min 10 s", "12 s" (tsrls_progress_stderr; outside the
+// extern "C" blocks, since it returns a C++ type)
+std::string duration(double s)
+{
+    const long t = std::lround(std::max(s, 0.0));
+    if (t >= 3600)
+        return fmt::format("{} h {:02} min", t / 3600, t % 3600 / 60);
+    if (t >= 60)
+        return fmt::format("{} min {:02} s", t / 60, t % 60);
+    return fmt::format("{} s", t);
+}
+
 } // namespace
 
 extern "C" {
@@ -733,22 +745,6 @@ void tsrls_phonon_options_default(tsrls_phonon_options* options)
     options->average_degenerate = d.average_degenerate ? 1 : 0;
     options->degenerate_tolerance = d.degenerate_tolerance;
 }
-
-namespace
-{
-
-// "2 h 05 min", "4 min 10 s", "12 s"
-std::string duration(double s)
-{
-    const long t = std::lround(std::max(s, 0.0));
-    if (t >= 3600)
-        return fmt::format("{} h {:02} min", t / 3600, t % 3600 / 60);
-    if (t >= 60)
-        return fmt::format("{} min {:02} s", t / 60, t % 60);
-    return fmt::format("{} s", t);
-}
-
-} // namespace
 
 int tsrls_progress_stderr(const tsrls_phonon_progress* p, void*)
 {

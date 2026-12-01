@@ -3,7 +3,7 @@ project(tres_serols VERSION 1.0.0 LANGUAGES C CXX)
 # During the 1.0.0 betas: the pre-release suffix (PEP 440, as the Python
 # package's version), which CMake's numeric VERSION cannot carry; the
 # library and its interfaces report the full version
-set(TRES_SEROLS_VERSION_SUFFIX "b8")
+set(TRES_SEROLS_VERSION_SUFFIX "b16")
 set(TRES_SEROLS_VERSION_FULL "${PROJECT_VERSION}${TRES_SEROLS_VERSION_SUFFIX}")
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -35,6 +35,17 @@ if(TRES_SEROLS_BUILD_PYTHON)
     set(TRES_SEROLS_BUILD_TESTS OFF)
     set(TRES_SEROLS_BUILD_FORTRAN OFF)
 endif()
+
+# Intel's compilers (icx, icpx, ifx) default to fast floating point
+# (reassociation, no NaN or infinity, denormals flushed to zero), under
+# which the root finders and quadratures miss their tolerances (by up to
+# 5e-7 in the tests); their precise model rounds as GCC and clang do. Every
+# target here, and OpenBLAS (cmake/Dependencies.cmake).
+set(TRES_SEROLS_INTEL_PRECISE "-fp-model=precise")
+add_compile_options(
+    "$<$<COMPILE_LANG_AND_ID:C,IntelLLVM>:${TRES_SEROLS_INTEL_PRECISE}>"
+    "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>:${TRES_SEROLS_INTEL_PRECISE}>"
+    "$<$<COMPILE_LANG_AND_ID:Fortran,IntelLLVM>:${TRES_SEROLS_INTEL_PRECISE}>")
 
 find_package(OpenMP COMPONENTS C CXX)
 include(GNUInstallDirs)

@@ -247,9 +247,11 @@ def block_velocity_matrices(
         gap = np.abs(
             data.values[bands][:, None] - data.values[rest][None, :]
         ).min(axis=(0, 1))
-        isolated = gap > 1e-8 * max(np.abs(data.values).max(), 1e-300)
+        isolated = gap > 1e-8 * max(
+            np.abs(data.values).max(), np.finfo(float).tiny
+        )
     mismatch = np.abs(trace - data.gradients[bands].sum(axis=0)).max(axis=-1)
-    bad = mismatch[isolated] > check_tol * max(scale, 1e-300)
+    bad = mismatch[isolated] > check_tol * max(scale, np.finfo(float).tiny)
     if bad.size and bad.mean() > max_bad_fraction:
         raise ValueError(
             f"velocity_matrices do not match grad_W (Tr V_a != sum_n dW_n/du_a over the block "
@@ -374,12 +376,15 @@ def warn_if_not_periodic(gauge) -> None:
     :math:`q_i = 0` planes are special.)"""
     import warnings
 
+    from .exceptions import TresSerolsWarning
+
     across, inside = gauge
     if np.isfinite(across) and across < inside - 0.2:
         warnings.warn(
             f"the eigenvectors do not look periodic in reduced coordinates "
             f"(median subspace overlap {across:.2f} across the cell edge vs "
-            f"{inside:.2f} inside); see PairGridData / remove_position_phases"
+            f"{inside:.2f} inside); see PairGridData / remove_position_phases",
+            TresSerolsWarning,
         )
 
 

@@ -98,9 +98,9 @@ def main():
 
     # the acoustic bands, in the run's numbering (by sector: TA and LA
     # first, modelled jointly, ZA first among the odd bands)
-    bands = [m["band"] for m in model.acoustic_models]
-    if model.acoustic_joint:
-        bands += list(model.acoustic_joint["bands"])
+    bands = [m.band for m in model.lowdim.acoustic_models]
+    if model.lowdim.acoustic_joint:
+        bands += list(model.lowdim.acoustic_joint.bands)
 
     def acoustic(r):
         return channels_N(r, bands)

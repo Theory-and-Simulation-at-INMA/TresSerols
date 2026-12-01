@@ -18,11 +18,7 @@ import time
 
 import numpy as np
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "conflict_rule"))
-from harness import LOADERS  # noqa: E402
-
-from tres_serols import (  # noqa: E402
+from tres_serols import (
     phonon_dos,
     phonon_greens,
     phonon_greens_matrix,
@@ -30,6 +26,59 @@ from tres_serols import (  # noqa: E402
     phonon_velocity_dos,
     phonopy_grid,
 )
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+
+
+def load_silicon():
+    import phonopy
+
+    data = os.path.join(ROOT, "data", "silicon")
+    return phonopy.load(
+        unitcell_filename=os.path.join(data, "POSCAR-unitcell"),
+        supercell_matrix=[2, 2, 2],
+        primitive_matrix="auto",
+        force_sets_filename=os.path.join(data, "FORCE_SETS"),
+        is_nac=False,
+        log_level=0,
+    )
+
+
+def load_bas():
+    """Pristine cubic BAs (data/bas: Fava et al. 2021, 5x5x5 supercell),
+    force constants symmetrized by phonopy."""
+    import phonopy
+    from phonopy.interface.calculator import read_crystal_structure
+
+    data = os.path.join(ROOT, "data", "bas")
+    cell, _ = read_crystal_structure(os.path.join(data, "POSCAR"))
+    # the POSCAR cell is the primitive one: keep its basis
+    ph = phonopy.Phonopy(
+        cell,
+        supercell_matrix=np.diag([5, 5, 5]),
+        primitive_matrix="P",
+        log_level=0,
+    )
+    ph.force_constants = np.load(os.path.join(data, "FORCE_CONSTANTS.npz"))[
+        "force_constants"
+    ]
+    ph.symmetrize_force_constants()
+    return ph
+
+
+def load_tinisn():
+    """TiNiSn (PhononDB, data/tinisn, not distributed), as in
+    validation/phonopy_tinisn_demo.py (no non-analytic correction)."""
+    import phonopy
+
+    return phonopy.load(
+        os.path.join(ROOT, "data", "tinisn", "phonopy_params.yaml.xz"),
+        is_nac=False,
+        log_level=0,
+    )
+
+
+LOADERS = {"silicon": load_silicon, "bas": load_bas, "tinisn": load_tinisn}
 
 
 def run(name, N, path, n_W=400):

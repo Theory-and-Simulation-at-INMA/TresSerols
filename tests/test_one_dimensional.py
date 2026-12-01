@@ -16,6 +16,7 @@ from tres_serols import (
     BandGrid,
     InvalidInput,
     PhononGrid,
+    TresSerolsWarning,
     band_dos,
     band_greens,
     phonon_delta_weights,
@@ -77,6 +78,23 @@ def test_chain_against_exact():
     np.testing.assert_allclose(g.im_g.total, -np.pi * d.dos.total, atol=1e-12)
 
 
+def test_chain_at_node_values():
+    # an energy equal to a node's value (here the values at u and 1 - u
+    # differ by rounding) crosses there in exactly one segment: g and Re G
+    # as at the energies beside it
+    E, dE = chain(32)
+    grid = BandGrid(E, dE)
+    for k in range(1, 8):
+        e = E[0, k] + np.array([-1e-9, 0.0, 1e-9])
+        g = band_greens(grid, e)
+        im, re = g.im_g.total, g.re_g.total
+        assert abs(im[1] - 0.5 * (im[0] + im[2])) < 1e-6 * abs(im[1])
+        assert abs(re[1] - 0.5 * (re[0] + re[2])) < 1e-6 * abs(im[1])
+        d = band_dos(grid, e)
+        dos = d.dos.total
+        assert abs(dos[1] - 0.5 * (dos[0] + dos[2])) < 1e-6 * dos[1]
+
+
 def test_layouts_options_and_mask():
     E, dE = chain(32, n_bands=2)
     e = np.array([1.0, 3.5, 6.5])
@@ -120,9 +138,9 @@ def test_phonons_acoustic_model():
     d = phonon_dos(grid, np.sqrt(W), gamma_acoustic_radius=2)
     g = phonon_greens(grid, W, gamma_acoustic_radius=2)
     assert d.report is None and d.channels == ((0,), (1,), (2,))
-    bands = [m["band"] for m in d.acoustic_models]
+    bands = [m.band for m in d.lowdim.acoustic_models]
     assert bands == [0, 1]
-    assert abs(d.acoustic_models[0]["a"][0]) < 1e-3
+    assert abs(d.lowdim.acoustic_models[0].coefficients[0]) < 1e-3
     exact = np.arccos(1 - np.sqrt(2 * W)) / np.pi
     np.testing.assert_allclose(d.N.per_channel[0], exact, rtol=1e-3)
     assert abs(plain.N.per_channel[0][0] - exact[0]) > 0.2 * exact[0]
@@ -131,8 +149,10 @@ def test_phonons_acoustic_model():
         d.dos.per_channel,
         rtol=1e-10,
     )
-    with pytest.warns(UserWarning, match="rotational invariance"):
-        phonon_dos(wire(48, eps=0.05), np.sqrt(W), gamma_acoustic_radius=2)
+    # the broken model also leaves the window's model non-monotonic
+    with pytest.warns(TresSerolsWarning, match="not monotonic"):
+        with pytest.warns(TresSerolsWarning, match="rotational invariance"):
+            phonon_dos(wire(48, eps=0.05), np.sqrt(W), gamma_acoustic_radius=2)
     with pytest.raises(InvalidInput, match="eigenvectors"):
         phonon_pdos(grid, np.sqrt(W))
 
@@ -147,8 +167,8 @@ def test_flexural_bands():
         grid, np.sqrt(W), gamma_acoustic_radius=3, flexural_bands=[0]
     )
     assert not d.warnings
-    assert [m["flexural"] for m in d.acoustic_models] == [True, False]
-    assert d.acoustic_models[0]["a"][0] == 0.0
+    assert [m.flexural for m in d.lowdim.acoustic_models] == [True, False]
+    assert d.lowdim.acoustic_models[0].coefficients[0] == 0.0
     np.testing.assert_allclose(d.N.per_channel[0], exact, rtol=2e-3)
     assert abs(free.N.per_channel[0][0] / exact[0] - 1) > 0.1
     with pytest.raises(InvalidInput, match="out of range"):
@@ -157,7 +177,7 @@ def test_flexural_bands():
     chosen = phonon_dos(
         grid, np.sqrt(W), gamma_acoustic_radius=3, n_flexural=1
     )
-    assert [m["flexural"] for m in chosen.acoustic_models] == [True, False]
+    assert [m.flexural for m in chosen.lowdim.acoustic_models] == [True, False]
     np.testing.assert_array_equal(chosen.N.per_channel, d.N.per_channel)
     # no flexural branches in a bulk crystal
     bulk = PhononGrid(np.zeros((1, 4, 4, 4)), np.zeros((1, 4, 4, 4, 3)))
@@ -202,7 +222,7 @@ def test_ws2_nanotube_against_dense_sampling():
     grid = PhononGrid(np.array(W).T, np.array(dW).T)
     omega = np.linspace(0.005, 0.2, 12)  # THz: the four acoustic branches
     d = phonon_dos(grid, omega, gamma_acoustic_radius=2)
-    assert [m["band"] for m in d.acoustic_models] == [0, 1, 2, 3]
+    assert [m.band for m in d.lowdim.acoustic_models] == [0, 1, 2, 3]
     # dense reference: the four lowest branches on u in [0, 1/2], doubled
     u = (np.arange(4000) + 0.5) / 8000
     low = np.array([np.linalg.eigvalsh(dyn(x))[:4] for x in u])
@@ -210,7 +230,7 @@ def test_ws2_nanotube_against_dense_sampling():
     assert np.abs(d.N.total - ref).max() < 3e-4
     # the two flexural branches (like u^4) found among the four acoustic ones
     f = phonon_dos(grid, omega, gamma_acoustic_radius=2, n_flexural=2)
-    flexural = [m["band"] for m in f.acoustic_models if m["flexural"]]
+    flexural = [m.band for m in f.lowdim.acoustic_models if m.flexural]
     assert flexural == [0, 1]
     assert np.abs(f.N.total - ref).max() < 3e-4
 

@@ -39,11 +39,15 @@ from .exceptions import (
     IntegrationError,
     InvalidInput,
     TresSerolsError,
+    TresSerolsWarning,
 )
 from .grid import BandGrid, PhononGrid
 from .phonons import (
+    AcousticModel,
     BlockOptions,
     ChannelResolved,
+    JointAcousticModel,
+    LowDimRun,
     PhononDeltaWeights,
     PhononDos,
     PhononGreens,
@@ -108,6 +112,9 @@ __all__ = [
     "PhononGrid",
     "BlockOptions",
     "PhononRun",
+    "LowDimRun",
+    "AcousticModel",
+    "JointAcousticModel",
     "PhononDos",
     "PhononGreens",
     "PhononPdos",
@@ -134,9 +141,10 @@ __all__ = [
     "section_vectors",
     "GammaIsolationError",
     "TresSerolsError",
+    "TresSerolsWarning",
     "InvalidInput",
     "GridShapeError",
     "IntegrationError",
 ]
 
-__version__ = "1.0.0b8"
+__version__ = "1.0.0b16"

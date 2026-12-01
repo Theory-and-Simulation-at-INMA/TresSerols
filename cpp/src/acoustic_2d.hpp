@@ -20,6 +20,7 @@
 // (smooth through Gamma, so interpolated by a polynomial).
 #pragma once
 
+#include "patch_2d.hpp"
 #include "phase_moments.hpp"
 #include "tres_serols/phonons_2d.hpp"
 
@@ -123,9 +124,10 @@ Sums integrals(const Model& mo, double W, bool want_re_g,
 
 // The intervals in t on which `integrals` evaluates its rule on a side
 // (cut where the isocontour meets the side, refined as for N, g and Re
-// G): the projected paths' weights use the same.
-std::vector<std::array<double, 2>> intervals(const Model& mo, int side,
-                                             double W, bool want_re_g);
+// G, with the isocontour's turning points beyond the cuts for
+// patch_2d::transverse_rule): the projected paths' weights use the same.
+std::vector<patch_2d::Interval> intervals(const Model& mo, int side,
+                                          double W, bool want_re_g);
 
 // Checks before a joint model: the acoustic bands are the lowest K, K <= 3,
 // and isolated in the window (the next band above all of them at every

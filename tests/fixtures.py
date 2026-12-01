@@ -27,7 +27,7 @@ def band_both(data, energies, **options):
     one result with N, dos, re_g and im_g."""
     d = band_dos(data, energies, **options)
     g = band_greens(data, energies, **options)
-    scale = max(np.abs(d.dos.per_band).max(), 1e-300)
+    scale = max(np.abs(d.dos.per_band).max(), np.finfo(float).tiny)
     assert np.abs(d.dos.per_band + g.im_g.per_band / np.pi).max() < (
         1e-11 * scale
     )
@@ -61,7 +61,7 @@ def phonon_both(grid, W, **options):
     d = phonon_dos(grid, omega, **options)
     assert d.channels == g.channels
     g_W = -g.im_g.per_channel / np.pi
-    scale = max(np.abs(d.dos.per_channel).max(), 1e-300)
+    scale = max(np.abs(d.dos.per_channel).max(), np.finfo(float).tiny)
     assert np.abs(d.dos.per_channel - 2 * np.abs(omega) * g_W).max() < (
         1e-10 * scale
     )

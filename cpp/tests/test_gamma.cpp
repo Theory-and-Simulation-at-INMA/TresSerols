@@ -6,7 +6,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <complex>
 #include <vector>
 
 using namespace tres_serols;
@@ -183,6 +185,26 @@ TEST(GammaQuadrature, ScansDoNotDependOnTheThreads)
                 << threads << " threads, output " << i;
     }
     EXPECT_GT(ref[2], 0.0); // in range: some volume
+    // and the projected moments (a few lattice phases), delta and PV
+    const std::vector<std::array<double, 3>> theta{
+        {0.0, 0.0, 0.0}, {0.7, 0.0, 0.0}, {0.3, -0.5, 1.1}};
+    std::vector<std::complex<double>> ref_pv, ref_delta;
+    for (int threads : {1, 4}) {
+        std::vector<std::complex<double>> pv, delta;
+        scan_gamma_moments({coeffs.data(), 2}, signs, 8, W, nw, 24, 2,
+                           theta, threads, pv, delta, nullptr, true);
+        if (ref_pv.empty()) {
+            ref_pv = pv;
+            ref_delta = delta;
+            continue;
+        }
+        ASSERT_EQ(pv.size(), ref_pv.size());
+        bool same = true;
+        for (std::size_t i = 0; i < pv.size(); ++i)
+            same =
+                same && pv[i] == ref_pv[i] && delta[i] == ref_delta[i];
+        EXPECT_TRUE(same) << threads << " threads: moments";
+    }
 }
 
 TEST(GammaQuadrature, VelocityOfSphericalSheets)

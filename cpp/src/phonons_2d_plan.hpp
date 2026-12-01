@@ -9,6 +9,7 @@
 #include "sectors_2d.hpp"
 #include "tres_serols/phonons_2d.hpp"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -23,6 +24,12 @@ Index gamma_node(Index n, double offset);
 
 // A per-band acoustic model's W at x (offsets from Gamma over u_max).
 double model_value(const AcousticModel2D& mo, double x1, double x2);
+
+// A per-band acoustic model's N (area below W), g and PV int d^2u / (W -
+// model) over its window, in reduced coordinates (the paths' own
+// integrals of the model; for tests).
+std::array<double, 3> model_window_integrals(const AcousticModel2D& mo,
+                                             double W, bool want_re_g);
 
 struct Plan2D
 {

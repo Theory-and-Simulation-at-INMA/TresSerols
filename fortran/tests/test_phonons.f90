@@ -2,12 +2,41 @@
 ! atom, nearest- and next-nearest-neighbour springs) on a 6^3 grid, against
 ! the C interface on the same data in C order; options, results and
 ! errors.
+
+! The progress callback is a module procedure, not an internal one: the C
+! address of an internal procedure is a trampoline, which some compilers
+! (flang) build on the stack, where it cannot run.
+module test_phonons_callbacks
+    use, intrinsic :: iso_c_binding, only: c_int, c_ptr, c_f_pointer
+    use tres_serols_c, only: tsrls_phonon_progress
+    implicit none
+    private
+    public :: stop_after_setup
+
+contains
+
+    ! A progress callback counting its calls (in user_data) and stopping at
+    ! the first stage after the setup.
+    integer(c_int) function stop_after_setup(progress, user_data) bind(c)
+        type(c_ptr), value :: progress, user_data
+        type(tsrls_phonon_progress), pointer :: p
+        integer, pointer :: calls
+
+        call c_f_pointer(progress, p)
+        call c_f_pointer(user_data, calls)
+        calls = calls + 1
+        stop_after_setup = merge(1_c_int, 0_c_int, p%n_chunks > 0)
+    end function stop_after_setup
+
+end module test_phonons_callbacks
+
 program test_phonons
     use, intrinsic :: iso_c_binding, only: c_double, c_double_complex, &
                                                                               c_int, c_int64_t, c_loc, c_ptr, c_null_ptr
-    use, intrinsic :: iso_c_binding, only: c_associated, c_funloc, c_f_pointer
+    use, intrinsic :: iso_c_binding, only: c_associated, c_funloc
     use tres_serols
-    use tres_serols_c, only: tsrls_phonon_grid, tsrls_phonon_options, tsrls_phonon_progress, &
+    use test_phonons_callbacks, only: stop_after_setup
+    use tres_serols_c, only: tsrls_phonon_grid, tsrls_phonon_options, &
                              tsrls_phonon_options_default, tsrls_phonon_dos, tsrls_phonon_greens, &
                              tsrls_phonon_pdos, tsrls_phonon_greens_matrix, tsrls_phonon_result_free, &
                              tsrls_phonon_result_dos, tsrls_phonon_result_greens, &
@@ -331,19 +360,6 @@ program test_phonons
                "progress callback")
 
 contains
-
-    ! A progress callback counting its calls (in user_data) and stopping at
-    ! the first stage after the setup.
-    integer(c_int) function stop_after_setup(progress, user_data) bind(c)
-        type(c_ptr), value :: progress, user_data
-        type(tsrls_phonon_progress), pointer :: p
-        integer, pointer :: calls
-
-        call c_f_pointer(progress, p)
-        call c_f_pointer(user_data, calls)
-        calls = calls + 1
-        stop_after_setup = merge(1_c_int, 0_c_int, p%n_chunks > 0)
-    end function stop_after_setup
 
     ! The grid data: W, its gradients, the eigenvectors U and velocity
     ! matrices U^T dD/dx_a U of D(x) = sum_R k_R (1 - cos 2 pi x.R) R^ R^T.

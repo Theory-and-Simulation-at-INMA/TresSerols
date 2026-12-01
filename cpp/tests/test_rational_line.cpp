@@ -322,11 +322,13 @@ TEST(RationalLine, RealCrossingsAgreeWithPoles)
         for (int i = 0; i < real.n_cross; ++i) {
             // the root of the rounded P by Newton in long double, and
             // the root's condition: sum |a_k t^k| / |P'(t)|
-            long double t = ref[i], p = 0.0L, dp = 0.0L;
+            long double t = ref[i], p = 0.0L, dp = 0.0L, ddp = 0.0L;
             for (int it = 0; it < 8; ++it) {
                 p = P[deg];
                 dp = 0.0L;
+                ddp = 0.0L;
                 for (int k = deg - 1; k >= 0; --k) {
+                    ddp = ddp * t + dp;
                     dp = dp * t + p;
                     p = p * t + P[k];
                 }
@@ -343,11 +345,13 @@ TEST(RationalLine, RealCrossingsAgreeWithPoles)
             const double eps = std::numeric_limits<double>::epsilon();
             const double cond = size / std::abs(double(dp));
             // (Newton stops at a bracket 4 eps wide, or 4 eps |t|)
-            EXPECT_NEAR(real.cross[i], double(t),
-                        64.0 * eps * cond + 8.0 * eps)
-                << deg;
+            const double tol_t = 64.0 * eps * cond + 8.0 * eps;
+            EXPECT_NEAR(real.cross[i], double(t), tol_t) << deg;
+            // P' at a root off by up to tol_t moves by P'' tol_t (ddp is
+            // P''/2), besides the rounding of P' itself
             EXPECT_NEAR(real.dP_cross[i], double(dp),
-                        256.0 * eps * dsize * (1.0 + cond))
+                        256.0 * eps * dsize * (1.0 + cond) +
+                            2.0 * std::abs(double(ddp)) * tol_t)
                 << deg;
         }
     };

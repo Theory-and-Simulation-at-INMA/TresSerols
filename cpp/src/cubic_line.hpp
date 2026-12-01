@@ -233,7 +233,7 @@ inline void dos_moments(const double A[4], double W, double lo_k,
         return;
     const double deriv =
         std::abs(A[1] + r * (2.0 * A[2] + 3.0 * r * A[3]));
-    if (deriv > 1e-300) {
+    if (deriv > std::numeric_limits<double>::min()) {
         d0 = 1.0 / deriv;
         d1 = r / deriv;
     }
@@ -295,8 +295,8 @@ inline void pv_phase_moments(C z1, C z2, C z3, double A3,
 // or nearly: then Cardano's formula divides by ~0 and loses every digit).
 // The roots of A(x) - W are then those of the lower degree, solved exactly,
 // and the integrals below take the degree into account; the missing roots
-// are placed far off the real axis, where every consumer's filter (real,
-// inside the line) ignores them.
+// are placed at infinity on the imaginary axis, where every consumer's
+// filter (real, inside the line) ignores them.
 
 // The roots of A3 x^3 + A2 x^2 + A1 x + A0: n of them (3, 2, 1, or 0 for a
 // constant), A - W = lead * prod (x - z_r) over r < n.
@@ -312,7 +312,7 @@ inline LineRoots line_roots(double A3, double A2, double A1, double A0)
     // Cardano's formula unless the cubic coefficient is negligible next to
     // the others: then the third root lies beyond 1e10 of the line's scale
     constexpr double TOL = 1e-10;
-    const C far(0.0, 1e300);
+    const C far(0.0, std::numeric_limits<double>::infinity());
     const double scale =
         std::max({std::abs(A2), std::abs(A1), std::abs(A0)});
     if (std::abs(A3) > TOL * scale) {
@@ -471,7 +471,7 @@ public:
     bool add(double W, double span, double node_w, double& vol,
              double& regf, bool want_re_g)
     {
-        if (!enabled_ || (W >= lo_ && W <= hi_))
+        if (!enabled_ || within(W))
             return false;
         if (!want_re_g) { // g = 0 and N a step: no rule needed
             if (W > hi_)
@@ -498,7 +498,7 @@ public:
     bool moments(double W, bool want_re_g, double& s0, double& s1)
     {
         s0 = s1 = 0.0;
-        if (!enabled_ || (W >= lo_ && W <= hi_))
+        if (!enabled_ || within(W))
             return false;
         if (!want_re_g)
             return true;
@@ -523,7 +523,7 @@ public:
                        bool want_re_g, C& s0, C& s1)
     {
         s0 = s1 = 0.0;
-        if (!enabled_ || (W >= lo_ && W <= hi_))
+        if (!enabled_ || within(W))
             return false;
         if (!want_re_g)
             return true;
@@ -543,6 +543,15 @@ public:
 
 private:
     bool enabled_ = true; // false: never applies (tests)
+    // Whether W is within the line's range, or within rounding of it: an
+    // energy equal to the value at an end, up to rounding, must reach the
+    // crossings (segment_1d::crossings puts such a root on the end), or
+    // the node's crossing is counted by neither of the lines it ends.
+    bool within(double W) const
+    {
+        const double tol = 1e-12 * (std::abs(lo_) + std::abs(hi_));
+        return W >= lo_ - tol && W <= hi_ + tol;
+    }
     // The smallest Gauss rule within tolerance at W (outside the range),
     // or -1 if none is.
     int pick_rule(double W) const
@@ -556,7 +565,7 @@ private:
         else {
             const double ratio =
                 G / R_; // pole outside E_r for r^3 < ratio
-            double n_needed = 1e300;
+            double n_needed = std::numeric_limits<double>::infinity();
             for (double frac : {0.25, 0.5, 0.8}) {
                 const double r3 = frac * ratio;
                 if (!(r3 > 1.01))

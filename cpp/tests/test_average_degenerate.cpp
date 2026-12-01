@@ -118,6 +118,7 @@ TEST(AverageDegenerate, MakesTheResultsIndependentOfTheBasis)
         o.allowed_pairs = std::set<BandPair>{};
         if (gamma)
             o.gamma_acoustic_radius = 1;
+        o.average_degenerate = false;
         const PhononGreensMatrix off_a =
             phonon_greens_matrix(c.grid(), W, {1, 1, 1}, o);
         const PhononGreensMatrix off_b =
@@ -160,6 +161,7 @@ TEST(AverageDegenerate, MakesTheResultsIndependentOfTheBasis2D)
             o.gamma_acoustic_radius = 2;
             o.n_flexural = 1;
         }
+        o.average_degenerate = false;
         const PhononGreensMatrix2D off_a =
             phonon_greens_matrix(l.grid(), W, {1, 1}, o);
         const PhononGreensMatrix2D off_b =
@@ -214,12 +216,12 @@ TEST(AverageDegenerate, GammaBlockFitIndependentOfTheBasis2D)
     }
 }
 
-// Off by default; the tolerance checked.
-TEST(AverageDegenerate, OffByDefaultAndChecked)
+// On by default; the tolerance checked.
+TEST(AverageDegenerate, OnByDefaultAndChecked)
 {
     const SimpleCubic c(4);
     PhononOptions o;
-    EXPECT_FALSE(o.average_degenerate);
+    EXPECT_TRUE(o.average_degenerate);
     EXPECT_EQ(o.degenerate_tolerance, 1e-8);
     o.degenerate_tolerance = -1.0;
     EXPECT_THROW(
@@ -251,10 +253,9 @@ bool identical(const std::vector<Eigen::MatrixXcd>& a,
 // The averaging runs after the threads are done with each node plane (3D)
 // or chunk (2D), in a fixed order: the results do not depend on the number
 // of threads, bit for bit, with the option as without it (3D with pairs,
-// 2D with the model at Gamma; a small memory bound for several chunks of
-// energies). The 3D model at Gamma sums its rays' moments per thread, in
-// an order that depends on the scheduling (making it fixed was tried and
-// set aside): there, agreement to rounding only.
+// with and without the model at Gamma, whose rays' moments are added in a
+// fixed order; 2D with its model at Gamma; a small memory bound for
+// several chunks of energies).
 TEST(AverageDegenerate, ResultsDoNotDependOnTheThreads)
 {
     const SimpleCubic c(6);
@@ -275,18 +276,10 @@ TEST(AverageDegenerate, ResultsDoNotDependOnTheThreads)
             o.num_threads = 5;
             const PhononGreensMatrix many =
                 phonon_greens_matrix(c.grid(), W, {2, 1, 1}, o);
-            if (gamma) {
-                EXPECT_LT(largest_change(one.delta, many.delta), 1e-13)
-                    << "average " << average;
-                EXPECT_LT(largest_change(one.pv, many.pv), 1e-13)
-                    << "average " << average;
-            }
-            else {
-                EXPECT_TRUE(identical(one.delta, many.delta))
-                    << "average " << average;
-                EXPECT_TRUE(identical(one.pv, many.pv))
-                    << "average " << average;
-            }
+            EXPECT_TRUE(identical(one.delta, many.delta))
+                << "average " << average << ", gamma " << gamma;
+            EXPECT_TRUE(identical(one.pv, many.pv))
+                << "average " << average << ", gamma " << gamma;
         }
     const SquareLayer l(8);
     const double top = *std::max_element(l.W.begin(), l.W.end());

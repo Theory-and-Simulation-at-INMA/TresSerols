@@ -13,6 +13,7 @@
 #include "phase_moments.hpp"
 #include "poly_interval.hpp"
 #include "poly_roots.hpp"
+#include "threads.hpp"
 #include "tres_serols/errors.hpp"
 
 #include <Eigen/Dense>
@@ -27,9 +28,6 @@
 #include <set>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -186,8 +184,8 @@ AcousticModel2D fit_model(const BandGrid2D& bands, Index b, Index g0,
         const double r = model_value(out, v[0], v[1]) - v[2];
         sum += r * r;
     }
-    out.misfit =
-        std::sqrt(sum / double(values.size())) / std::max(edge, 1e-300);
+    out.misfit = std::sqrt(sum / double(values.size())) /
+                 std::max(edge, std::numeric_limits<double>::min());
     return out;
 }
 
@@ -257,15 +255,18 @@ Sums ray(const AcousticModel2D& mo, int side, double t, double W,
     return s;
 }
 
-Sums across(const AcousticModel2D& mo, int side, double t0, double t1,
-            double W, bool want_re_g, bool want_velocity = false)
+// the rays across the interval by patch_2d::transverse_rule (graded towards
+// a turning point of the isocontour just beyond an end)
+Sums across(const AcousticModel2D& mo, int side,
+            const patch_2d::Interval& iv, double W, bool want_re_g,
+            bool want_velocity = false)
 {
     Sums s;
-    const double h = t1 - t0;
-    for (int i = 0; i < 6; ++i) {
-        const double t = 0.5 * (line::GL6_X[i] + 1.0);
-        const double x = t0 + h * t * t * (3.0 - 2.0 * t);
-        const double w = 0.5 * line::GL6_W[i] * h * 6.0 * t * (1.0 - t);
+    double xs[patch_2d::MAX_TRANSVERSE_NODES],
+        ws[patch_2d::MAX_TRANSVERSE_NODES];
+    const int nq = patch_2d::transverse_rule(iv, xs, ws);
+    for (int i = 0; i < nq; ++i) {
+        const double x = xs[i], w = ws[i];
         const Sums r = ray(mo, side, x, W, want_re_g, want_velocity);
         s.n += w * r.n;
         s.g += w * r.g;
@@ -282,20 +283,21 @@ Sums across(const AcousticModel2D& mo, int side, double t0, double t1,
 // over the window by the anisotropy of the band and (Re G)
 // logarithmically where the isocontour meets the window's edge.
 // The final intervals are appended to `intervals` if given (the projected
-// paths integrate their weights on the same ones).
+// paths integrate their weights on the same ones); the halves keep the
+// interval's turning points at its own ends.
 Sums across_adaptive(
-    const AcousticModel2D& mo, int side, double t0, double t1, double W,
-    bool want_re_g, const Sums& whole, double tol, int depth,
-    std::vector<std::array<double, 2>>* intervals = nullptr,
+    const AcousticModel2D& mo, int side, const patch_2d::Interval& iv,
+    double W, bool want_re_g, const Sums& whole, double tol, int depth,
+    std::vector<patch_2d::Interval>* intervals = nullptr,
     bool want_velocity = false)
 {
     // (refined by N, g and Re G only: the velocity tensor rides on the
     // points of g)
-    const double tm = 0.5 * (t0 + t1);
-    const Sums l = across(mo, side, t0, tm, W, want_re_g,
-                          want_velocity),
-               r = across(mo, side, tm, t1, W, want_re_g,
-                          want_velocity);
+    const double tm = 0.5 * (iv.t0 + iv.t1);
+    const patch_2d::Interval lo{iv.t0, tm, iv.below},
+        hi{tm, iv.t1, patch_2d::Interval{}.below, iv.above};
+    const Sums l = across(mo, side, lo, W, want_re_g, want_velocity),
+               r = across(mo, side, hi, W, want_re_g, want_velocity);
     const Sums s = sum(l, r);
     auto close = [tol](double a, double b) {
         return std::abs(a - b) <=
@@ -304,17 +306,15 @@ Sums across_adaptive(
     if (depth <= 0 || (close(s.n, whole.n) && close(s.g, whole.g) &&
                        (!want_re_g || close(s.re, whole.re)))) {
         if (intervals) {
-            intervals->push_back({t0, tm});
-            intervals->push_back({tm, t1});
+            intervals->push_back(lo);
+            intervals->push_back(hi);
         }
         return s;
     }
-    const Sums a = across_adaptive(mo, side, t0, tm, W, want_re_g, l,
-                                   tol, depth - 1, intervals,
-                                   want_velocity),
-               b = across_adaptive(mo, side, tm, t1, W, want_re_g, r,
-                                   tol, depth - 1, intervals,
-                                   want_velocity);
+    const Sums a = across_adaptive(mo, side, lo, W, want_re_g, l, tol,
+                                   depth - 1, intervals, want_velocity),
+               b = across_adaptive(mo, side, hi, W, want_re_g, r, tol,
+                                   depth - 1, intervals, want_velocity);
     return sum(a, b);
 }
 
@@ -336,6 +336,55 @@ std::vector<double> side_crossings(const AcousticModel2D& mo, int side,
     return out;
 }
 
+// The model's intervals in t on a side at W: between the window's corners
+// (t = -1, 1) and where the model equals W on the side, each with how far
+// beyond its ends the isocontour turns, i.e. reaches dW/ds = 0 along the
+// rays (patch_2d::ray_turning_point; the coefficients' t-derivatives by
+// central differences). At a side crossing the ray's root is its end, s =
+// 1; at a corner, the ray's crossings.
+std::vector<patch_2d::Interval> model_cuts(const AcousticModel2D& mo,
+                                           int side, double W)
+{
+    std::vector<double> cuts = side_crossings(mo, side, W);
+    cuts.push_back(-1.0);
+    cuts.push_back(1.0);
+    std::sort(cuts.begin(), cuts.end());
+    const int n = mo.degree / 2 + 1;
+    const double inf = std::numeric_limits<double>::infinity(),
+                 dt = 1e-5;
+    std::vector<double> below(cuts.size(), inf),
+        above(cuts.size(), inf);
+    for (std::size_t k = 0; k < cuts.size(); ++k) {
+        const double t = cuts[k];
+        double H[poly_interval::MAX_DEGREE +
+                 1] = {},
+                 Hp[poly_interval::MAX_DEGREE + 1] = {},
+                 Hm[poly_interval::MAX_DEGREE + 1] = {},
+                 dH[poly_interval::MAX_DEGREE + 1] = {};
+        side_coefficients(mo, side, t, H);
+        side_coefficients(mo, side, t + dt, Hp);
+        side_coefficients(mo, side, t - dt, Hm);
+        for (int j = 0; j < n; ++j)
+            dH[j] = (Hp[j] - Hm[j]) / (2.0 * dt);
+        if (std::abs(t) < 1.0) {
+            patch_2d::ray_turning_point(H, dH, n, 1.0, below[k],
+                                        above[k]);
+            continue;
+        }
+        std::vector<double> xs, wts;
+        poly_interval::crossings(H, n - 1, 1.0, W, xs, wts);
+        for (double s : xs)
+            patch_2d::ray_turning_point(H, dH, n, s, below[k],
+                                        above[k]);
+    }
+    std::vector<patch_2d::Interval> out;
+    for (std::size_t k = 0; k + 1 < cuts.size(); ++k)
+        if (cuts[k + 1] - cuts[k] > 1e-14)
+            out.push_back(
+                {cuts[k], cuts[k + 1], below[k], above[k + 1]});
+    return out;
+}
+
 // The model's N, g and PV int d^2u / (W - model) over its window.
 Sums model_integrals(const AcousticModel2D& mo, double W,
                      bool want_re_g, bool want_velocity = false)
@@ -348,23 +397,14 @@ Sums model_integrals(const AcousticModel2D& mo, double W,
             out.re = -std::numeric_limits<double>::infinity();
         return out;
     }
-    for (int side = 0; side < 2; ++side) {
-        // the cuts: where the model equals W on the side
-        std::vector<double> cuts = side_crossings(mo, side, W);
-        cuts.push_back(-1.0);
-        cuts.push_back(1.0);
-        std::sort(cuts.begin(), cuts.end());
-        for (std::size_t k = 0; k + 1 < cuts.size(); ++k) {
-            const double t0 = cuts[k], t1 = cuts[k + 1];
-            if (t1 - t0 <= 1e-14)
-                continue;
+    for (int side = 0; side < 2; ++side)
+        for (const patch_2d::Interval& iv : model_cuts(mo, side, W)) {
             const Sums s = across_adaptive(
-                mo, side, t0, t1, W, want_re_g,
-                across(mo, side, t0, t1, W, want_re_g, want_velocity),
+                mo, side, iv, W, want_re_g,
+                across(mo, side, iv, W, want_re_g, want_velocity),
                 MODEL_TOL, MODEL_MAX_REFINE, nullptr, want_velocity);
             out = sum(out, s);
         }
-    }
     // the two sides' rays cover half the window, d^2x = ds dt / 2, and the
     // other half is the same by evenness (W and so v_a v_b are even);
     // d^2u = u_max,1 u_max,2 d^2x
@@ -375,43 +415,68 @@ Sums model_integrals(const AcousticModel2D& mo, double W,
     return scaled;
 }
 
+std::array<double, 3> model_window_integrals(const AcousticModel2D& mo,
+                                             double W, bool want_re_g)
+{
+    const Sums s = model_integrals(mo, W, want_re_g);
+    return {s.n, s.g, s.re};
+}
+
 // --- the plan ------------------------------------------------------------
 
-Plan2D plan_gamma(const PhononGrid2D& grid,
-                  const PhononOptions& options, bool projected)
+namespace
 {
-    const BandGrid2D& bands = grid.bands;
-    const Index nb = bands.n_bands(), na = bands.n_a(),
-                nbb = bands.n_b();
-    Plan2D p;
-    p.mask.assign(nb * na * nbb, 1);
-    flexural::check_options(options, nb);
-    p.g0 = gamma_node(na, grid.offset[0]);
-    p.g1 = gamma_node(nbb, grid.offset[1]);
-    if (p.g0 < 0 || p.g1 < 0) {
-        if (options.gamma_acoustic_radius)
-            p.warnings.push_back(
-                "Gamma is not a node of the grid: no acoustic model");
-        return p;
+
+// The node index of Gamma's neighbours, and the mask entry of a square.
+struct GammaFrame
+{
+    const BandGrid2D& bands;
+    Index nb, na, nbb, g0, g1;
+
+    Index at0(Index i) const
+    {
+        return wrap(g0 + i, na);
     }
+    Index at1(Index j) const
+    {
+        return wrap(g1 + j, nbb);
+    }
+    double value(Index b, Index i, Index j) const
+    {
+        return bands.value(b, at0(i), at1(j));
+    }
+    // the squares within m steps of Gamma, left to the band's model
+    void unmask(Plan2D& p, Index b, Index m) const
+    {
+        for (Index i = -m; i < m; ++i)
+            for (Index j = -m; j < m; ++j)
+                p.mask[(b * na + at0(i)) * nbb + at1(j)] = 0;
+    }
+};
+
+// The largest |W| on the grid.
+double largest_value(const BandGrid2D& bands)
+{
     double scale = 0.0;
-    for (Index b = 0; b < nb; ++b)
-        for (Index i = 0; i < na; ++i)
-            for (Index j = 0; j < nbb; ++j)
+    for (Index b = 0; b < bands.n_bands(); ++b)
+        for (Index i = 0; i < bands.n_a(); ++i)
+            for (Index j = 0; j < bands.n_b(); ++j)
                 scale = std::max(scale, std::abs(bands.value(b, i, j)));
-    const double tol = 1e-6 * scale;
-    std::vector<Index> acoustic;
-    for (Index b = 0; b < nb; ++b)
-        if (std::abs(bands.value(b, p.g0, p.g1)) <= tol)
-            acoustic.push_back(b);
-    // imaginary acoustic frequencies near Gamma in the data itself
-    const Index reach = std::min<Index>(3, std::min(na, nbb) / 2);
+    return scale;
+}
+
+// A warning for each acoustic band negative (imaginary frequencies) on
+// the nodes next to Gamma.
+void warn_negative_near_gamma(const GammaFrame& f,
+                              const std::vector<Index>& acoustic,
+                              double tol, Plan2D& p)
+{
+    const Index reach = std::min<Index>(3, std::min(f.na, f.nbb) / 2);
     for (Index b : acoustic) {
         bool negative = false;
         for (Index i = -reach; i <= reach && !negative; ++i)
             for (Index j = -reach; j <= reach && !negative; ++j)
-                negative = bands.value(b, wrap(p.g0 + i, na),
-                                       wrap(p.g1 + j, nbb)) < -tol;
+                negative = f.value(b, i, j) < -tol;
         if (negative)
             p.warnings.push_back(fmt::format(
                 "band {} is negative (imaginary frequencies) next to "
@@ -420,46 +485,49 @@ Plan2D plan_gamma(const PhononGrid2D& grid,
                 "invariances); correct them before integrating",
                 b));
     }
-    if (!options.gamma_acoustic_radius) {
-        // the plain patches around Gamma: negative somewhere?
-        for (Index b : acoustic) {
-            bool negative = false;
-            for (Index i : {p.g0, wrap(p.g0 - 1, na)})
-                for (Index j : {p.g1, wrap(p.g1 - 1, nbb)}) {
-                    const patch_2d::Coeffs c =
-                        patch_2d::square_patch(bands, b, i, j);
-                    double corner = 0.0, lo = 0.0;
-                    for (int a = 0; a < 2; ++a)
-                        for (int d = 0; d < 2; ++d)
-                            corner = std::max(corner,
-                                              std::abs(bands.value(
-                                                  b, wrap(i + a, na),
-                                                  wrap(j + d, nbb))));
-                    for (int s = 0; s <= 32; ++s)
-                        for (int t = 0; t <= 32; ++t)
-                            lo = std::min(
-                                lo,
-                                patch_2d::value(c, s / 32.0, t / 32.0));
-                    negative = negative ||
-                               lo < -(1e-3 * corner + 1e-12 * scale);
-                }
-            if (negative)
-                p.warnings.push_back(fmt::format(
-                    "band {}'s bicubic patches next to Gamma go "
-                    "negative (a "
-                    "branch like q^4, which no cubic can follow): set "
-                    "gamma_acoustic_radius",
-                    b));
-        }
-        return p;
+}
+
+// Without a model: a warning for each acoustic band whose bicubic patches
+// around Gamma go negative.
+void warn_negative_patches(const GammaFrame& f,
+                           const std::vector<Index>& acoustic,
+                           double scale, Plan2D& p)
+{
+    for (Index b : acoustic) {
+        bool negative = false;
+        for (Index i : {f.g0, wrap(f.g0 - 1, f.na)})
+            for (Index j : {f.g1, wrap(f.g1 - 1, f.nbb)}) {
+                const patch_2d::Coeffs c =
+                    patch_2d::square_patch(f.bands, b, i, j);
+                double corner = 0.0, lo = 0.0;
+                for (int a = 0; a < 2; ++a)
+                    for (int d = 0; d < 2; ++d)
+                        corner =
+                            std::max(corner, std::abs(f.bands.value(
+                                                 b, wrap(i + a, f.na),
+                                                 wrap(j + d, f.nbb))));
+                for (int s = 0; s <= 32; ++s)
+                    for (int t = 0; t <= 32; ++t)
+                        lo = std::min(
+                            lo, patch_2d::value(c, s / 32.0, t / 32.0));
+                negative =
+                    negative || lo < -(1e-3 * corner + 1e-12 * scale);
+            }
+        if (negative)
+            p.warnings.push_back(fmt::format(
+                "band {}'s bicubic patches next to Gamma go negative "
+                "(a "
+                "branch like q^4, which no cubic can follow): set "
+                "gamma_acoustic_radius",
+                b));
     }
-    const Index m = *options.gamma_acoustic_radius;
-    if (m < 1 || 2 * m >= std::min(na, nbb))
-        throw InvalidInput(fmt::format(
-            "gamma_acoustic_radius must be between 1 and {}",
-            (std::min(na, nbb) - 1) / 2));
-    // each acoustic band's order at Gamma from the nodes next to it: x.grad
-    // W / W is 2 for a branch like q^2 and 4 for one like q^4 (Euler)
+}
+
+// Each acoustic band's order at Gamma from the nodes next to it: x.grad W
+// / W is 2 for a branch like q^2 and 4 for one like q^4 (Euler).
+std::vector<double> orders_at_gamma(const GammaFrame& f,
+                                    const std::vector<Index>& acoustic)
+{
     std::vector<double> order;
     for (Index b : acoustic) {
         double sum = 0.0;
@@ -468,33 +536,41 @@ Plan2D plan_gamma(const PhononGrid2D& grid,
             for (Index j = -1; j <= 1; ++j) {
                 if (i == 0 && j == 0)
                     continue;
-                const Index pi = wrap(p.g0 + i, na),
-                            pj = wrap(p.g1 + j, nbb);
-                const double w = bands.value(b, pi, pj);
+                const Index pi = f.at0(i), pj = f.at1(j);
+                const double w = f.bands.value(b, pi, pj);
                 if (!(w > 0.0))
                     continue;
-                sum += (double(i) / double(na) *
-                            bands.gradient(b, pi, pj, 0) +
-                        double(j) / double(nbb) *
-                            bands.gradient(b, pi, pj, 1)) /
+                sum += (double(i) / double(f.na) *
+                            f.bands.gradient(b, pi, pj, 0) +
+                        double(j) / double(f.nbb) *
+                            f.bands.gradient(b, pi, pj, 1)) /
                        w;
                 ++count;
             }
         order.push_back(count > 0 ? sum / count : 0.0);
     }
-    const std::set<Index> flex =
-        flexural::resolve(options, acoustic, order);
-    // the joint model: with the eigenvectors, the block of all the acoustic
-    // bands (which the projected paths need, for the polarizations' limit
-    // at Gamma); otherwise, for the scalar paths, the characteristic
-    // polynomial of the acoustic bands of order q^2 at Gamma. (With a
-    // flexural band among them the polynomial is ill-conditioned: its
-    // tiny eigenvalue is e_K / e_(K-1), with the relative error of e_K;
-    // the flexural bands, marked or growing like q^4 between the first
-    // two rings, are decoupled at leading order and stay per band.)
+    return order;
+}
+
+// The bands of the joint model, and whether it is their block. With the
+// eigenvectors, the block of all the acoustic bands (which the projected
+// paths need, for the polarizations' limit at Gamma); otherwise, for the
+// scalar paths, the characteristic polynomial of the acoustic bands of
+// order q^2 at Gamma. (With a flexural band among them the polynomial is
+// ill-conditioned: its tiny eigenvalue is e_K / e_(K-1), with the
+// relative error of e_K; the flexural bands, marked or growing like q^4
+// between the first two rings, are decoupled at leading order and stay
+// per band.) With sectors, the block is the one of the sector that holds
+// most acoustic bands (a layer's in-plane TA and LA, its ZA alone in the
+// other).
+std::vector<Index> joint_group(const PhononGrid2D& grid,
+                               const GammaFrame& f,
+                               const std::vector<Index>& acoustic,
+                               const std::vector<double>& order,
+                               const std::set<Index>& flex, Index m,
+                               bool projected, bool& block, Plan2D& p)
+{
     const bool have_vectors = bool(grid.eigenvectors);
-    // with sectors, the block of the sector that holds most acoustic bands
-    // (a layer's in-plane TA and LA, its ZA alone in the other)
     std::vector<Index> candidates = acoustic;
     if (!grid.sectors.empty()) {
         std::map<Index, std::vector<Index>> by_sector;
@@ -507,21 +583,21 @@ Plan2D plan_gamma(const PhononGrid2D& grid,
     }
     const std::string why_block =
         have_vectors
-            ? acoustic2d::usable(grid, candidates, p.g0, p.g1, m, true)
+            ? acoustic2d::usable(grid, candidates, f.g0, f.g1, m, true)
             : "no eigenvectors";
-    std::vector<Index> group;
-    bool block = false;
+    block = false;
     if (have_vectors && why_block.empty()) {
-        group = candidates;
         block = true;
+        return candidates;
     }
-    else if (!projected) {
+    std::vector<Index> group;
+    if (!projected) {
         for (std::size_t k = 0; k < acoustic.size(); ++k)
             if (!flex.count(acoustic[k]) && !(order[k] > 3.0))
                 group.push_back(acoustic[k]);
         if (group.size() >= 2) {
             const std::string why =
-                acoustic2d::usable(grid, group, p.g0, p.g1, m, false);
+                acoustic2d::usable(grid, group, f.g0, f.g1, m, false);
             if (!why.empty()) {
                 p.warnings.push_back(fmt::format(
                     "{}: the acoustic bands are modelled one by one "
@@ -543,169 +619,220 @@ Plan2D plan_gamma(const PhononGrid2D& grid,
         p.warnings.push_back(fmt::format(
             "{}: the acoustic bands are modelled one by one",
             why_block));
-    if (!block && !group.empty()) {
-        // the characteristic polynomial pays off where the bands are not
-        // polynomial one by one (anisotropic branches); where they are, its
-        // higher coefficients (products of the bands, with their
-        // higher-order terms compounded) are harder to fit than the bands
-        // themselves: keep whichever fits the window's nodes better
-        const acoustic2d::Model inv =
-            acoustic2d::fit_invariants(bands, group, p.g0, p.g1, m, {});
-        double num = 0.0, den = 0.0;
-        for (Index b : group) {
-            const AcousticModel2D one =
-                fit_model(bands, b, p.g0, p.g1, m, false);
-            for (Index i = 0; i <= m; ++i)
-                for (Index j = -m; j <= m; ++j) {
-                    if (i == 0 && j <= 0)
-                        continue;
-                    const double w =
-                        0.5 * (bands.value(b, wrap(p.g0 + i, na),
-                                           wrap(p.g1 + j, nbb)) +
-                               bands.value(b, wrap(p.g0 - i, na),
-                                           wrap(p.g1 - j, nbb)));
-                    const double f =
-                        model_value(one, double(i) / double(m),
-                                    double(j) / double(m));
-                    num += (f - w) * (f - w);
-                    den += w * w;
-                }
-        }
-        if (!(inv.misfit < std::sqrt(num / std::max(den, 1e-300))))
-            group.clear();
-    }
-    if (!group.empty()) {
-        const auto fit = [&](const std::set<Index>& flex) {
-            return block ? acoustic2d::fit_block(grid, group, p.g0,
-                                                 p.g1, m, flex)
-                         : acoustic2d::fit_invariants(
-                               bands, group, p.g0, p.g1, m, flex);
-        };
-        acoustic2d::Model mo = fit(flex);
-        // the lowest eigenvalue along rays near Gamma (sigma on a geometric
-        // scale), as the data have it (a free fit if some bands are
-        // flexural), against the largest at the window's edge
-        const acoustic2d::Model free = flex.empty() ? mo : fit({});
-        double edge = 0.0, lowest = 0.0;
-        bool complex = false;
-        for (int k = 0; k < 64; ++k) {
-            const double phi = 2.0 * M_PI * (k + 0.5) / 64.0;
-            const double d1 = std::cos(phi), d2 = std::sin(phi),
-                         sc =
-                             1.0 / std::max(std::abs(d1), std::abs(d2));
-            bool cx = false;
-            const auto le =
-                acoustic2d::eigenvalues(mo, sc * d1, sc * d2, &cx);
-            complex = complex || cx;
-            edge = std::max(edge, std::abs(le.back()));
-            for (int s = 0; s <= 64; ++s) {
-                const double sig = sc * std::pow(1e-8, 1.0 - s / 64.0);
-                lowest =
-                    std::min(lowest, acoustic2d::eigenvalues(
-                                         free, sig * d1, sig * d2)[0]);
+    return group;
+}
+
+// Whether the characteristic polynomial of the group fits the window's
+// nodes better than the bands' own models. It pays off where the bands are
+// not polynomial one by one (anisotropic branches); where they are, its
+// higher coefficients (products of the bands, with their higher-order
+// terms compounded) are harder to fit than the bands themselves.
+bool invariants_fit_better(const GammaFrame& f,
+                           const std::vector<Index>& group, Index m)
+{
+    const acoustic2d::Model inv =
+        acoustic2d::fit_invariants(f.bands, group, f.g0, f.g1, m, {});
+    double num = 0.0, den = 0.0;
+    for (Index b : group) {
+        const AcousticModel2D one =
+            fit_model(f.bands, b, f.g0, f.g1, m, false);
+        for (Index i = 0; i <= m; ++i)
+            for (Index j = -m; j <= m; ++j) {
+                if (i == 0 && j <= 0)
+                    continue;
+                const double w =
+                    0.5 * (f.value(b, i, j) + f.value(b, -i, -j));
+                const double v = model_value(one, double(i) / double(m),
+                                             double(j) / double(m));
+                num += (v - w) * (v - w);
+                den += w * w;
             }
-        }
-        if (lowest < -1e-4 * edge)
-            p.warnings.push_back(fmt::format(
-                "the acoustic bands' model goes negative near Gamma "
-                "(down "
-                "to {:.3g}): imaginary frequencies at small q, the "
-                "signature of force constants that break rotational "
-                "invariance",
-                lowest));
-        if (complex)
-            p.warnings.push_back("the acoustic bands' characteristic "
-                                 "polynomial has complex "
-                                 "roots within the window (nearly "
-                                 "degenerate branches the "
-                                 "fit does not resolve): reduce "
-                                 "gamma_acoustic_radius or "
-                                 "give the eigenvectors");
-        if (mo.misfit > 1e-2)
-            p.warnings.push_back(
-                fmt::format("the acoustic bands' model misfits the "
-                            "window's nodes by "
-                            "{:.2g}: reduce gamma_acoustic_radius",
-                            mo.misfit));
-        for (Index b : group)
-            for (Index i = -m; i < m; ++i)
-                for (Index j = -m; j < m; ++j)
-                    p.mask[(b * na + wrap(p.g0 + i, na)) * nbb +
-                           wrap(p.g1 + j, nbb)] = 0;
-        p.joint = std::move(mo);
     }
-    // the other acoustic bands, one by one
-    std::vector<Index> single;
-    for (Index b : acoustic)
-        if (std::find(group.begin(), group.end(), b) == group.end())
-            single.push_back(b);
-    // along each ray: a model's value at the window's edge, its lowest
-    // value (s on a geometric scale, down to where a small negative q^2
-    // term would show) and its monotonicity
-    auto survey = [](const AcousticModel2D& mo, double& edge,
-                     double& lowest, bool& non_monotone) {
-        edge = lowest = 0.0;
-        non_monotone = false;
-        for (int side = 0; side < 2; ++side)
-            for (int k = 0; k <= 32; ++k) {
-                double H[poly_interval::MAX_DEGREE + 1], v, dv;
-                side_coefficients(mo, side, -1.0 + k / 16.0, H);
-                poly_interval::eval(H, mo.degree / 2, 1.0, v, dv);
-                edge = std::max(edge, std::abs(v));
-                for (int s = 0; s <= 64; ++s) {
-                    poly_interval::eval(H, mo.degree / 2,
-                                        std::pow(1e-8, 1.0 - s / 64.0),
-                                        v, dv);
-                    lowest = std::min(lowest, v);
-                }
-                for (int s = 1; s <= 32 && !non_monotone; ++s) {
-                    poly_interval::eval(H, mo.degree / 2, s / 32.0, v,
-                                        dv);
-                    non_monotone = dv <= 0.0;
-                }
-            }
+    return inv.misfit <
+           std::sqrt(num /
+                     std::max(den, std::numeric_limits<double>::min()));
+}
+
+// The joint model of the group, with the warnings about it.
+acoustic2d::Model joint_model(const PhononGrid2D& grid,
+                              const GammaFrame& f,
+                              const std::vector<Index>& group,
+                              bool block, const std::set<Index>& flex,
+                              Index m, Plan2D& p)
+{
+    const auto fit = [&](const std::set<Index>& flexural) {
+        return block ? acoustic2d::fit_block(grid, group, f.g0, f.g1, m,
+                                             flexural)
+                     : acoustic2d::fit_invariants(f.bands, group, f.g0,
+                                                  f.g1, m, flexural);
     };
-    for (Index b : single) {
-        const bool is_flex = flex.count(b) > 0;
-        AcousticModel2D mo =
-            fit_model(bands, b, p.g0, p.g1, m, is_flex);
-        double edge, lowest;
-        bool non_monotone;
-        survey(mo, edge, lowest, non_monotone);
-        if (is_flex) {
-            // the q^2 terms as the data have them (the model has none)
-            double free_edge, free_lowest;
-            bool free_non_monotone;
-            survey(fit_model(bands, b, p.g0, p.g1, m, false), free_edge,
-                   free_lowest, free_non_monotone);
-            lowest = std::min(lowest, free_lowest);
+    acoustic2d::Model mo = fit(flex);
+    // the lowest eigenvalue along rays near Gamma (sigma on a geometric
+    // scale), as the data have it (a free fit if some bands are
+    // flexural), against the largest at the window's edge
+    const acoustic2d::Model free = flex.empty() ? mo : fit({});
+    double edge = 0.0, lowest = 0.0;
+    bool complex = false;
+    for (int k = 0; k < 64; ++k) {
+        const double phi = 2.0 * M_PI * (k + 0.5) / 64.0;
+        const double d1 = std::cos(phi), d2 = std::sin(phi),
+                     sc = 1.0 / std::max(std::abs(d1), std::abs(d2));
+        bool cx = false;
+        const auto le =
+            acoustic2d::eigenvalues(mo, sc * d1, sc * d2, &cx);
+        complex = complex || cx;
+        edge = std::max(edge, std::abs(le.back()));
+        for (int s = 0; s <= 64; ++s) {
+            const double sig = sc * std::pow(1e-8, 1.0 - s / 64.0);
+            lowest = std::min(lowest, acoustic2d::eigenvalues(
+                                          free, sig * d1, sig * d2)[0]);
         }
-        if (lowest < -1e-4 * edge)
-            p.warnings.push_back(fmt::format(
-                "band {}'s model goes negative near Gamma (down to "
-                "{:.3g}): "
-                "imaginary frequencies at small q, the signature of "
-                "force "
-                "constants that break rotational invariance",
-                b, lowest));
-        if (non_monotone)
-            p.warnings.push_back(fmt::format(
-                "band {}'s model is not monotonic along every ray "
-                "within the window: reduce gamma_acoustic_radius",
-                b));
-        if (mo.misfit > 1e-2)
-            p.warnings.push_back(fmt::format(
-                "band {}'s model misfits the window's nodes by {:.2g} "
-                "(a "
-                "band crossing, or an angular dependence the "
-                "polynomial "
-                "cannot follow?): reduce gamma_acoustic_radius",
-                b, mo.misfit));
-        for (Index i = -m; i < m; ++i)
-            for (Index j = -m; j < m; ++j)
-                p.mask[(b * na + wrap(p.g0 + i, na)) * nbb +
-                       wrap(p.g1 + j, nbb)] = 0;
-        p.models.push_back(std::move(mo));
+    }
+    if (lowest < -1e-4 * edge)
+        p.warnings.push_back(fmt::format(
+            "the acoustic bands' model goes negative near Gamma (down "
+            "to {:.3g}): imaginary frequencies at small q, the "
+            "signature of force constants that break rotational "
+            "invariance",
+            lowest));
+    if (complex)
+        p.warnings.push_back(
+            "the acoustic bands' characteristic polynomial has complex "
+            "roots within the window (nearly degenerate branches the "
+            "fit does not resolve): reduce gamma_acoustic_radius or "
+            "give the eigenvectors");
+    if (mo.misfit > 1e-2)
+        p.warnings.push_back(fmt::format(
+            "the acoustic bands' model misfits the window's "
+            "nodes by {:.2g}: reduce gamma_acoustic_radius",
+            mo.misfit));
+    return mo;
+}
+
+// Along each ray: a band model's value at the window's edge, its lowest
+// value (s on a geometric scale, down to where a small negative q^2 term
+// would show) and whether it is monotonic.
+struct Survey
+{
+    double edge = 0.0, lowest = 0.0;
+    bool non_monotone = false;
+};
+
+Survey survey(const AcousticModel2D& mo)
+{
+    Survey out;
+    for (int side = 0; side < 2; ++side)
+        for (int k = 0; k <= 32; ++k) {
+            double H[poly_interval::MAX_DEGREE + 1], v, dv;
+            side_coefficients(mo, side, -1.0 + k / 16.0, H);
+            poly_interval::eval(H, mo.degree / 2, 1.0, v, dv);
+            out.edge = std::max(out.edge, std::abs(v));
+            for (int s = 0; s <= 64; ++s) {
+                poly_interval::eval(H, mo.degree / 2,
+                                    std::pow(1e-8, 1.0 - s / 64.0), v,
+                                    dv);
+                out.lowest = std::min(out.lowest, v);
+            }
+            for (int s = 1; s <= 32 && !out.non_monotone; ++s) {
+                poly_interval::eval(H, mo.degree / 2, s / 32.0, v, dv);
+                out.non_monotone = dv <= 0.0;
+            }
+        }
+    return out;
+}
+
+// Band b's own model, with the warnings about it.
+AcousticModel2D band_model(const GammaFrame& f, Index b, bool is_flex,
+                           Index m, Plan2D& p)
+{
+    AcousticModel2D mo = fit_model(f.bands, b, f.g0, f.g1, m, is_flex);
+    const Survey s = survey(mo);
+    double lowest = s.lowest;
+    // a flexural band's model has no q^2 terms: take them as the data
+    // have them
+    if (is_flex)
+        lowest = std::min(
+            lowest,
+            survey(fit_model(f.bands, b, f.g0, f.g1, m, false)).lowest);
+    if (lowest < -1e-4 * s.edge)
+        p.warnings.push_back(fmt::format(
+            "band {}'s model goes negative near Gamma (down to "
+            "{:.3g}): "
+            "imaginary frequencies at small q, the signature of force "
+            "constants that break rotational invariance",
+            b, lowest));
+    if (s.non_monotone)
+        p.warnings.push_back(
+            fmt::format("band {}'s model is not monotonic along every "
+                        "ray within the "
+                        "window: reduce gamma_acoustic_radius",
+                        b));
+    if (mo.misfit > 1e-2)
+        p.warnings.push_back(fmt::format(
+            "band {}'s model misfits the window's nodes by {:.2g} (a "
+            "band crossing, or an angular dependence the polynomial "
+            "cannot follow?): reduce gamma_acoustic_radius",
+            b, mo.misfit));
+    return mo;
+}
+
+} // namespace
+
+Plan2D plan_gamma(const PhononGrid2D& grid,
+                  const PhononOptions& options, bool projected)
+{
+    const BandGrid2D& bands = grid.bands;
+    const Index nb = bands.n_bands(), na = bands.n_a(),
+                nbb = bands.n_b();
+    Plan2D p;
+    p.mask.assign(nb * na * nbb, 1);
+    flexural::check_options(options, nb);
+    p.g0 = gamma_node(na, grid.offset[0]);
+    p.g1 = gamma_node(nbb, grid.offset[1]);
+    if (p.g0 < 0 || p.g1 < 0) {
+        if (options.gamma_acoustic_radius)
+            p.warnings.push_back(
+                "Gamma is not a node of the grid: no acoustic model");
+        return p;
+    }
+    const GammaFrame f{bands, nb, na, nbb, p.g0, p.g1};
+    const double scale = largest_value(bands);
+    const double tol = 1e-6 * scale;
+    std::vector<Index> acoustic;
+    for (Index b = 0; b < nb; ++b)
+        if (std::abs(bands.value(b, p.g0, p.g1)) <= tol)
+            acoustic.push_back(b);
+    warn_negative_near_gamma(f, acoustic, tol, p);
+    if (!options.gamma_acoustic_radius) {
+        warn_negative_patches(f, acoustic, scale, p);
+        return p;
+    }
+    const Index m = *options.gamma_acoustic_radius;
+    if (m < 1 || 2 * m >= std::min(na, nbb))
+        throw InvalidInput(fmt::format(
+            "gamma_acoustic_radius must be between 1 and {}",
+            (std::min(na, nbb) - 1) / 2));
+    const std::vector<double> order = orders_at_gamma(f, acoustic);
+    const std::set<Index> flex =
+        flexural::resolve(options, acoustic, order);
+
+    bool block = false;
+    std::vector<Index> group = joint_group(
+        grid, f, acoustic, order, flex, m, projected, block, p);
+    if (!block && !group.empty() && !invariants_fit_better(f, group, m))
+        group.clear();
+    if (!group.empty()) {
+        p.joint = joint_model(grid, f, group, block, flex, m, p);
+        for (Index b : group)
+            f.unmask(p, b, m);
+    }
+
+    // the other acoustic bands, one by one
+    for (Index b : acoustic) {
+        if (std::find(group.begin(), group.end(), b) != group.end())
+            continue;
+        p.models.push_back(band_model(f, b, flex.count(b) > 0, m, p));
+        f.unmask(p, b, m);
         // the projected numerators are anchored at Gamma's node where its
         // eigenvector for the band is unique: the band alone at W = 0 in
         // its sector (a layer's flexural band in the odd sector)
@@ -819,8 +946,7 @@ void scan(const PhononGrid2D& grid, const Plan2D& p,
     for (const AcousticModel2D& mo : p.models) {
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(options.num_threads > 0 ? options.num_threads          \
-                                        : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w) {
             const Sums s = model_integrals(mo, W[w], want_re_g);
@@ -833,8 +959,7 @@ void scan(const PhononGrid2D& grid, const Plan2D& p,
         const Index b0 = joint_row(nb);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(options.num_threads > 0 ? options.num_threads          \
-                                        : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w) {
             const acoustic2d::Sums s =
@@ -850,8 +975,7 @@ void scan(const PhononGrid2D& grid, const Plan2D& p,
         const double area = 1.0 / double(bands.n_a() * bands.n_b());
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(options.num_threads > 0 ? options.num_threads          \
-                                        : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w)
             for (const PairSquare& ps : pairs) {
@@ -889,12 +1013,10 @@ void scan_velocity(const PhononGrid2D& grid, const Plan2D& p,
         for (int k = 0; k < 3; ++k)
             t[k].topRows(nb) = s.tensor[k];
     }
-    const int threads =
-        options.num_threads > 0 ? options.num_threads : 0;
     for (const AcousticModel2D& mo : p.models) {
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(threads > 0 ? threads : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w) {
             const Sums s = model_integrals(mo, W[w], false, true);
@@ -907,7 +1029,7 @@ void scan_velocity(const PhononGrid2D& grid, const Plan2D& p,
         const Index b0 = joint_row(nb);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(threads > 0 ? threads : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w) {
             const acoustic2d::Sums s =
@@ -927,7 +1049,7 @@ void scan_velocity(const PhononGrid2D& grid, const Plan2D& p,
         const double red[3] = {na * na, nbb * nbb, na * nbb};
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(threads > 0 ? threads : omp_get_max_threads())
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index w = 0; w < W.size(); ++w)
             for (const PairSquare& ps : pairs) {
@@ -1066,7 +1188,9 @@ void add_square(const SquarePatch& sq, Index i, Index j, Index b,
         // no crossing: g = 0, Re G along whole lines
         if (!want_re_g)
             return;
-        whole.push_back({0.0, 1.0, 0.0, 1.0, 0, true});
+        // (no isocontour: no turning point to grade towards)
+        whole.push_back({0.0, 1.0, 0.0, 1.0, 0, true,
+                         std::numeric_limits<double>::infinity()});
         leaves = &whole;
     }
     const std::size_t n_R = Rs.size();
@@ -1097,9 +1221,12 @@ void add_square(const SquarePatch& sq, Index i, Index j, Index b,
             lines.emplace_back(ll.lo_a, ll.lo_a + ll.L_a, kappa[r][a]);
         for (const auto& iv :
              patch_2d::leaf_intervals(sq.c, ll, W, want_re_g)) {
-            double xs[6], ws[6];
-            patch_2d::smoothstep6(iv[0], iv[1], xs, ws);
-            for (int q = 0; q < 6; ++q) {
+            // the rule of patch_2d::leaf_integrals and leaf_points, so
+            // that the weights add up to the DOS
+            double xs[patch_2d::MAX_TRANSVERSE_NODES],
+                ws[patch_2d::MAX_TRANSVERSE_NODES];
+            const int nq = patch_2d::transverse_rule(iv, xs, ws);
+            for (int q = 0; q < nq; ++q) {
                 double A[4];
                 patch_2d::line_cubic(sq.c, a, xs[q], 0.0, 1.0, A);
                 const phase_moments::Roots roots(A, 3, W);
@@ -1277,24 +1404,18 @@ void add_model(const AcousticModel2D& mo, bool anchored, Index g0,
     const PolarFit fit(m, anchored);
     const Index J = fit.orders(), j0 = fit.first;
     for (int side = 0; side < 2; ++side) {
-        // the cuts: the isocontour on the side
-        std::vector<double> cuts = side_crossings(mo, side, W);
-        cuts.push_back(-1.0);
-        cuts.push_back(1.0);
-        std::sort(cuts.begin(), cuts.end());
-        std::vector<std::array<double, 2>> intervals;
-        for (std::size_t k = 0; k + 1 < cuts.size(); ++k) {
-            const double t0 = cuts[k], t1 = cuts[k + 1];
-            if (t1 - t0 <= 1e-14)
-                continue;
-            across_adaptive(mo, side, t0, t1, W, want_re_g,
-                            across(mo, side, t0, t1, W, want_re_g),
+        // the intervals of model_integrals' rule (cut where the isocontour
+        // meets the side, graded towards turning points beyond the cuts)
+        std::vector<patch_2d::Interval> intervals;
+        for (const patch_2d::Interval& iv : model_cuts(mo, side, W))
+            across_adaptive(mo, side, iv, W, want_re_g,
+                            across(mo, side, iv, W, want_re_g),
                             MODEL_TOL, MODEL_MAX_REFINE, &intervals);
-        }
-        for (const auto& iv : intervals) {
-            double ts[6], ws[6];
-            patch_2d::smoothstep6(iv[0], iv[1], ts, ws);
-            for (int q = 0; q < 6; ++q) {
+        for (const patch_2d::Interval& iv : intervals) {
+            double ts[patch_2d::MAX_TRANSVERSE_NODES],
+                ws[patch_2d::MAX_TRANSVERSE_NODES];
+            const int nq = patch_2d::transverse_rule(iv, ts, ws);
+            for (int q = 0; q < nq; ++q) {
                 const double t = ts[q];
                 const double d[2] = {side == 0 ? 1.0 : t,
                                      side == 0 ? t : 1.0};
@@ -1441,9 +1562,12 @@ void add_block(const acoustic2d::Model& mo, const BlockWindow& bw,
     for (int side = 0; side < 2; ++side)
         for (const auto& iv :
              acoustic2d::intervals(mo, side, W, want_re_g)) {
-            double ts[6], ws[6];
-            patch_2d::smoothstep6(iv[0], iv[1], ts, ws);
-            for (int q = 0; q < 6; ++q) {
+            // the rule of acoustic2d::integrals on its intervals, so that
+            // the weights add up to its g
+            double ts[patch_2d::MAX_TRANSVERSE_NODES],
+                ws[patch_2d::MAX_TRANSVERSE_NODES];
+            const int nq = patch_2d::transverse_rule(iv, ts, ws);
+            for (int q = 0; q < nq; ++q) {
                 const double t = ts[q];
                 for (double eps : {1.0, -1.0}) {
                     const double d1 = eps * (side == 0 ? 1.0 : t),
@@ -1530,7 +1654,7 @@ lowdim::Fill<2> weights_2d(const PhononGrid2D& grid, const Plan2D& p,
                     nb = bands.n_bands();
         const std::array<Index, 2> shape{na, nbb};
         const bool want_re_g = nw.has(1);
-        const int threads = lowdim::thread_count(options.num_threads);
+        const int threads = thread_count(options.num_threads);
         // the acoustic block's window (frames and fit operator: LAPACK,
         // here, outside the parallel loops)
         std::optional<BlockWindow> bw;

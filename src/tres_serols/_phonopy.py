@@ -27,6 +27,25 @@ def _grid_qpoints(shape) -> np.ndarray:
     return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
 
 
+def _nearest_images(q, b) -> np.ndarray:
+    """Each q (reduced coordinates) moved by a reciprocal lattice vector to
+    its image nearest Gamma (Cartesian length, rows b_i of b the reciprocal
+    basis), as phonopy takes its meshes' points: its non-analytic
+    corrections are not periodic in q. Of equally near images, the one with
+    each coordinate in [-1/2, 1/2) comes first."""
+    q = q - np.floor(q + 0.5)
+    shifts = np.array(
+        [(0, 0, 0)] + [s for s in np.ndindex(3, 3, 3) if s != (1, 1, 1)]
+    )
+    shifts[1:] -= 1
+    d2 = np.sum(((q[:, None, :] - shifts[None]) @ b) ** 2, axis=-1)
+    best = np.argmin(d2, axis=1)
+    # within rounding of the first image's length, keep it
+    keep = d2[np.arange(len(q)), best] >= d2[:, 0] * (1.0 - 1e-12)
+    best[keep] = 0
+    return q - shifts[best]
+
+
 def _site_rotations(ph, q):
     """The Cartesian rotations of reciprocal space that leave q in place,
     or None without symmetry (phonopy's choice for its group
@@ -43,21 +62,35 @@ def _site_rotations(ph, q):
     ]
 
 
+def _degenerate_groups(W, tol):
+    """The runs of consecutive bands (W sorted) within tol of each other,
+    singletons included."""
+    groups, start = [], 0
+    for b in range(1, len(W) + 1):
+        if b == len(W) or W[b] - W[b - 1] > tol:
+            groups.append(list(range(start, b)))
+            start = b
+    return groups
+
+
 def _gradients(W, V, rotations):
     """The bands' Cartesian gradients (n, 3) at one node from the
-    eigenvalues W (n), the Cartesian velocity matrices V (3, n, n) and
-    the node's rotations: phonopy's group velocities without its division
-    by 2 omega and its zero below a cutoff frequency (where unstable modes
-    lie), i.e. degenerate bands in the basis fixed along (1, 2, 3)
-    (Cartesian), then the average over the rotations that leave q in
-    place."""
-    from phonopy.phonon.degeneracy import degenerate_sets
-
-    # phonopy's grouping of degenerate bands, on its signed frequencies
-    f = np.sign(W) * np.sqrt(np.abs(W)) / (2.0 * np.pi)
-    grad = band_gradients(V, degenerate_sets(f))
+    eigenvalues W (n), the Cartesian velocity matrices V (3, n, n) and the
+    node's rotations. Bands within 1e-8 of the node's largest |W| of each
+    other are a degenerate group, never looser than the library's grouping
+    (1e-8 of the grid's largest |W|): within a group the basis is the one
+    fixed along (1, 2, 3) (Cartesian). The gradients are then averaged over
+    the rotations that leave q in place, as phonopy symmetrizes its group
+    velocities, but only within each group: a group's sum stays the trace
+    of V over it, as the library requires, also where the data break the
+    symmetry slightly (a non-analytic correction does, by ~1e-5)."""
+    groups = _degenerate_groups(W, 1e-8 * np.abs(W).max())
+    grad = band_gradients(V, groups)
     if rotations:
-        grad = sum(grad @ r.T for r in rotations) / len(rotations)
+        avg = sum(grad @ r.T for r in rotations) / len(rotations)
+        for g in groups:
+            avg[g] += (grad[g].sum(axis=0) - avg[g].sum(axis=0)) / len(g)
+        grad = avg
     return grad
 
 
@@ -77,7 +110,7 @@ def _nodes(ph, shape, chunk: int, modes: bool):
     positions = ph.primitive.scaled_positions
     dm = ph.dynamical_matrix
     ddm = DerivativeOfDynamicalMatrix(dm)
-    q = _grid_qpoints(shape)
+    q = _nearest_images(_grid_qpoints(shape), b)
     n = 3 * len(ph.primitive)
     W = np.empty((len(q), n))
     grad = np.empty((len(q), n, 3))
@@ -119,6 +152,11 @@ def phonopy_grid(
     and, with ``modes``, the eigenvectors and velocity matrices in the
     periodic gauge, which the joint treatments of touching bands and of the
     acoustic bands at :math:`\Gamma` need.
+
+    Each node is evaluated at its image nearest :math:`\Gamma`, as phonopy
+    takes the points of its own meshes: its non-analytic corrections are
+    not periodic in :math:`\mathbf{q}` (Wang's far from it), so the
+    image matters.
 
     Parameters
     ----------

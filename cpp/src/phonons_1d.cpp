@@ -7,6 +7,7 @@
 #include "phase_moments.hpp"
 #include "poly_roots.hpp"
 #include "segment_1d.hpp"
+#include "threads.hpp"
 #include "tres_serols/errors.hpp"
 
 #include <Eigen/Dense>
@@ -137,9 +138,11 @@ AcousticModel1D fit_model(const BandGrid1D& bands, Index b, Index i0,
         const double r = model(out.a, double(i) * h) - w(i);
         sum += r * r;
     }
-    out.misfit = m > 1 ? std::sqrt(sum / double(m - 1)) /
-                             std::max(std::abs(w(m)), 1e-300)
-                       : 0.0;
+    out.misfit = m > 1
+                     ? std::sqrt(sum / double(m - 1)) /
+                           std::max(std::abs(w(m)),
+                                    std::numeric_limits<double>::min())
+                     : 0.0;
     return out;
 }
 
@@ -664,7 +667,7 @@ lowdim::Fill<1> weights_1d(const PhononGrid1D& grid, const Plan1D& p,
                          ((p.gamma + k) % n + n) % n] = 1;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic)                             \
-    num_threads(lowdim::thread_count(options.num_threads))
+    num_threads(thread_count(options.num_threads))
 #endif
         for (Index e = 0; e < W.size(); ++e) {
             if (nw.progress && nw.progress->stopped())

@@ -35,6 +35,13 @@ results), and calls OpenBLAS from several threads at once, which is why
 it is built with locking (see {doc}`parallelization`;
 `-DTRES_SEROLS_WITH_OPENBLAS=OFF` leaves Eigen on its own kernels).
 
+The library and its tests are checked with GCC, with clang and flang
+(LLVM's OpenMP runtime) and with Intel's oneAPI compilers (icx, icpx,
+ifx). Intel's compilers default to fast floating point (reassociation, no
+NaN or infinity), which costs the root finders accuracy, so the build
+gives them `-fp-model=precise`, for OpenBLAS too. A compiler's fast-math
+options (`-ffast-math`, `-Ofast`) do the same harm: do not add them.
+
 The editable install does not rebuild on import. After changing C++
 sources, run
 
@@ -77,7 +84,7 @@ it; C++ users of its headers need Eigen 5.0.1 on their include path.
 
 See {doc}`c_cpp` to use it from C or C++. With
 `-DTRES_SEROLS_BUILD_FORTRAN=ON` (needs a Fortran 2018 compiler, e.g.
-gfortran ≥ 13), the build also makes the Fortran interface: see
+gfortran ≥ 13, flang 21 or ifx), the build also makes the Fortran interface: see
 {doc}`fortran`.
 
 ## Tests

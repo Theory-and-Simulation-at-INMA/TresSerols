@@ -115,7 +115,7 @@ class DegeneracyReport:
     # point where bands n, n+1, n+2 all meet, from their spread
     # W_(n+2) - W_n.
     triple_distance: tuple[np.ndarray, ...] = field(default=(), repr=False)
-    summary_text: str = field(default="", repr=False)
+    _summary: str = field(default="", repr=False)
 
     @property
     def extended_pairs(self) -> tuple[tuple[int, int], ...]:
@@ -124,7 +124,7 @@ class DegeneracyReport:
 
     def summary(self) -> str:
         """The diagnosis, as text."""
-        return self.summary_text
+        return self._summary
 
     @classmethod
     def _from_core(cls, raw, shape, alpha, max_point_span):
@@ -159,7 +159,7 @@ class DegeneracyReport:
             max_point_span=int(max_point_span),
             contacts=contacts,
             triple_distance=tuple(triple),
-            summary_text=text,
+            _summary=text,
         )
 
 
@@ -271,11 +271,11 @@ class ChannelPlan:
     acoustic_rejected_cubes: np.ndarray | None = field(
         default=None, repr=False
     )
-    summary_text: str = field(default="", repr=False)
+    _summary: str = field(default="", repr=False)
 
     def summary(self) -> str:
         """The plan, as text."""
-        return self.summary_text
+        return self._summary
 
     @classmethod
     def _from_core(cls, raw):
@@ -288,7 +288,7 @@ class ChannelPlan:
             rejected_cubes=dict(rejected),
             acoustic_cubes=ac,
             acoustic_rejected_cubes=ac_rej,
-            summary_text=text,
+            _summary=text,
         )
 
 

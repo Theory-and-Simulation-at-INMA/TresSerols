@@ -23,5 +23,4 @@ uv run python validation/phonopy_silicon_demo.py
 | `almabte_line_crosscheck.py` | the one-dimensional path against almaBTE (driver: `almabte/`) | almaBTE |
 | `boltztrap2_si_dos.py` | Si's electronic DOS against BoltzTraP2 | BoltzTraP2 |
 | `shengbte_inas_isotopes.py` | InAs isotopic scattering rates against ShengBTE (`run_shengbte_inas.sh`) | ShengBTE |
-| `conflict_rule/` | `BlockOptions(resolve_conflicts)`: per-cube gains of the pairs (`harness.py`, `check_plan.py`), g and Re G with and without it against the tetrahedron method on 64³ (`compare.py`) and against 24³ (`compare24.py`) | phonopy; BAs and TiNiSn data under `data/` |
 | `benchmark_phonon_paths.py` | runtimes of every phonon path on 12³ grids, saved or compared against a saved run with the results' largest changes | phonopy; BAs and TiNiSn data for those crystals |

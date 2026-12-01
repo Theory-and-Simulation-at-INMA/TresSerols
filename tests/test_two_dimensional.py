@@ -20,6 +20,7 @@ from tres_serols import (
     InvalidInput,
     PhononGrid,
     ThreePhononIntegrator,
+    TresSerolsWarning,
     band_delta_weights,
     band_dos,
     band_greens,
@@ -91,6 +92,48 @@ def test_square_lattice():
     np.testing.assert_allclose(
         band_dos(gf, e).N.per_band, dos.N.per_band, atol=1e-13
     )
+
+
+def kinked(n):
+    """2 + |s|^2 + 1.5 |s| (s_x^2 + 0.3 s_y^2) / (s_x^2 + 1.5 s_y^2), with
+    s = sin(pi u): a cone at Gamma and, at u = (1/2, 0), a saddle of value
+    4.5 whose isolines turn sharply across x just above it."""
+    u = np.stack(np.meshgrid(*(np.arange(n) / n,) * 2, indexing="ij"), -1)
+    w, eps = np.array([1.0, 0.3]), np.array([1.0, 1.5])
+    s2 = np.sin(np.pi * u) ** 2
+    ds2 = np.pi * np.sin(2 * np.pi * u)
+    q = np.sqrt(s2.sum(-1))
+    num, den = s2 @ w, s2 @ eps
+    safe = np.where(den == 0, 1.0, den)
+    f = np.where(den == 0, 0.0, num / safe)
+    df = np.where(
+        den[..., None] == 0,
+        0.0,
+        (w * den[..., None] - eps * num[..., None])
+        / safe[..., None] ** 2
+        * ds2,
+    )
+    dq = np.where(
+        q[..., None] == 0,
+        0.0,
+        ds2 / (2 * np.where(q == 0, 1.0, q))[..., None],
+    )
+    E = 2.0 + s2.sum(-1) + 1.5 * q * f
+    dE = ds2 + 1.5 * (dq * f[..., None] + q[..., None] * df)
+    return BandGrid(E[None], dE[None])
+
+
+def test_dos_path_near_a_saddle_inside_a_square():
+    # on an odd grid the saddle falls inside a square; just above it g
+    # changes steeply across the lines, and the DOS path refines them
+    # until g converges, as the Green's path does for Re G
+    e = np.linspace(4.502, 4.51, 5)
+    ref = band_dos(kinked(192), e).dos.per_band[0]
+    grid = kinked(15)
+    g = band_dos(grid, e).dos.per_band[0]
+    g_green = -band_greens(grid, e).im_g.per_band[0] / np.pi
+    np.testing.assert_allclose(g, g_green, rtol=1e-6)
+    np.testing.assert_allclose(g, ref, rtol=1e-2)
 
 
 def test_mask():
@@ -173,9 +216,9 @@ def test_phonons_acoustic_model():
     # the flexural band (growing like q^4) and the single in-plane one,
     # modelled one by one: a channel each
     assert d.report is None and d.channels == ((0,), (1,), (2,))
-    assert d.acoustic_joint is None
-    assert [m["band"] for m in d.acoustic_models] == [0, 1]
-    assert d.acoustic_models[0]["degree"] == 8
+    assert d.lowdim.acoustic_joint is None
+    assert [m.band for m in d.lowdim.acoustic_models] == [0, 1]
+    assert d.lowdim.acoustic_models[0].degree == 8
     exact = np.array([square_N(np.sqrt(w / 0.3)) for w in W])
     np.testing.assert_allclose(d.N.per_channel[0], exact, rtol=1e-3)
     assert abs(plain.N.per_channel[0][0] - exact[0]) > 0.2 * exact[0]
@@ -184,8 +227,12 @@ def test_phonons_acoustic_model():
         d.dos.per_channel,
         rtol=1e-4,
     )
-    with pytest.warns(UserWarning, match="rotational invariance"):
-        phonon_dos(layer(16, eps=0.05), np.sqrt(W), gamma_acoustic_radius=2)
+    # the broken model also leaves the window's model non-monotonic
+    with pytest.warns(TresSerolsWarning, match="not monotonic"):
+        with pytest.warns(TresSerolsWarning, match="rotational invariance"):
+            phonon_dos(
+                layer(16, eps=0.05), np.sqrt(W), gamma_acoustic_radius=2
+            )
     with pytest.raises(InvalidInput, match="eigenvectors"):
         phonon_pdos(grid, np.sqrt(W))
 
@@ -200,15 +247,15 @@ def test_flexural_bands():
         grid, np.sqrt(W), gamma_acoustic_radius=2, flexural_bands=[0]
     )
     assert not d.warnings
-    assert [m["flexural"] for m in d.acoustic_models] == [True, False]
-    assert d.acoustic_models[0]["c"][:3] == (0.0, 0.0, 0.0)
+    assert [m.flexural for m in d.lowdim.acoustic_models] == [True, False]
+    assert d.lowdim.acoustic_models[0].coefficients[:3] == (0.0, 0.0, 0.0)
     np.testing.assert_allclose(d.N.per_channel[0], exact, rtol=3e-3)
     assert abs(free.N.per_channel[0][0] / exact[0] - 1) > 0.1
     # chosen rather than named: the band growing like q^4
     chosen = phonon_dos(
         grid, np.sqrt(W), gamma_acoustic_radius=2, n_flexural=1
     )
-    assert [m["flexural"] for m in chosen.acoustic_models] == [True, False]
+    assert [m.flexural for m in chosen.lowdim.acoustic_models] == [True, False]
     np.testing.assert_array_equal(chosen.N.per_channel, d.N.per_channel)
     g = phonon_greens(grid, W, gamma_acoustic_radius=2, flexural_bands=[0])
     np.testing.assert_allclose(
@@ -366,9 +413,14 @@ def test_operators_without_translations_vanish_as_they_should():
         mirror=mirror,
     )
     W = 0.02 * 4.0 ** -np.arange(4)
-    m = phonon_greens_matrix(grid, W, (1, 1), gamma_acoustic_radius=2)
-    assert m.acoustic_joint is not None and m.acoustic_joint["block"]
-    assert len(m.acoustic_models) == 1
+    # no velocity matrices: finite differences where the sectors' bands
+    # are degenerate
+    with pytest.warns(TresSerolsWarning, match="finite differences"):
+        m = phonon_greens_matrix(grid, W, (1, 1), gamma_acoustic_radius=2)
+    assert (
+        m.lowdim.acoustic_joint is not None and m.lowdim.acoustic_joint.block
+    )
+    assert len(m.lowdim.acoustic_models) == 1
     assert not any("anchored" in w for w in m.warnings)
     for axis in range(3):
         b = np.zeros(6)
@@ -394,17 +446,19 @@ def test_mirror_sectors():
     grid = layer_grid(dyn, 16, eigenvectors=True)
     W = np.array([1.0, 2.2, 3.4])
     plain = phonon_greens(grid, W)
-    sorted_ = phonon_greens(
-        PhononGrid(
-            grid.values,
-            grid.gradients,
-            eigenvectors=grid.eigenvectors,
-            velocity_matrices=grid.velocity_matrices,
-            mirror=M,
-        ),
-        W,
-    )
-    assert sorted_.sectors == (1,) and plain.sectors == ()
+    # the sectors' bands cross: finite differences there
+    with pytest.warns(TresSerolsWarning, match="finite differences"):
+        sorted_ = phonon_greens(
+            PhononGrid(
+                grid.values,
+                grid.gradients,
+                eigenvectors=grid.eigenvectors,
+                velocity_matrices=grid.velocity_matrices,
+                mirror=M,
+            ),
+            W,
+        )
+    assert sorted_.lowdim.sectors == (1,) and plain.lowdim.sectors == ()
     assert sorted_.channel_labels == ("even-0", "odd-0")
     np.testing.assert_allclose(sorted_.im_g.total, plain.im_g.total, rtol=1e-3)
     with pytest.raises(InvalidInput):
@@ -458,16 +512,16 @@ def test_touching_pair():
     W = np.array([3.0, 3.9, 4.05, 4.6])
     d = phonon_dos(grid, np.sqrt(W))
     assert d.channels == ((0,), (0, 1), (1,))
-    assert d.pair_squares[(0, 1)] > 0 and d.n_bands == 2
+    assert d.lowdim.pair_squares[(0, 1)] > 0 and d.n_bands == 2
     plain = phonon_dos(grid, np.sqrt(W), blocks=BlockOptions(alpha=0.0))
-    assert plain.channels == ((0,), (1,)) and not plain.pair_squares
+    assert plain.channels == ((0,), (1,)) and not plain.lowdim.pair_squares
     exact = np.array([dirac_N(w) for w in W])
     err = np.abs(d.N.total - exact).max()
     assert err < 1e-4
     assert err < 0.2 * np.abs(plain.N.total - exact).max()
     # without the eigenvectors: one by one, noted
     bands = phonon_dos(PhononGrid(grid.values, grid.gradients), np.sqrt(W))
-    assert any("touch" in n for n in bands.notes)
+    assert any("touch" in n for n in bands.lowdim.notes)
     assert "squares through their block" in d.summary()
 
 
@@ -490,7 +544,9 @@ def test_graphene_projected():
         p.pdos[:3], p.pdos[3:], rtol=1e-3, atol=1e-12 * p.pdos.max()
     )
     np.testing.assert_allclose(p.pdos[0, :3], p.pdos[1, :3], rtol=1e-2)
-    plain = phonon_pdos(grid, omega[:2])
+    # without the model at Gamma (and warned so)
+    with pytest.warns(TresSerolsWarning, match="go negative"):
+        plain = phonon_pdos(grid, omega[:2])
     assert np.abs(plain.pdos[0] / plain.pdos[1] - 1).max() > 0.05
 
 
@@ -530,7 +586,7 @@ def test_graphene_flexural_branch():
     # hexagonal warping makes each slightly non-polynomial, but their
     # product compounds the higher orders)
     assert d.channels[:3] == ((0,), (1,), (2,))
-    assert d.acoustic_joint is None
+    assert d.lowdim.acoustic_joint is None
     ref = np.array([ray_N(dyn, x) for x in omega])
     np.testing.assert_allclose(d.N.per_channel[0], ref, rtol=2e-3)
     ref_inplane = np.array([ray_N(dyn, x, bands=(1, 2)) for x in omega])
@@ -549,8 +605,10 @@ def test_mos2_rotational_invariance():
         pytest.skip("no MoS2 data")
     omega = np.array([0.1])
     raw = layer_grid(phonopy_layer(data, "FORCE_CONSTANTS.fixed", 7), 12)
-    with pytest.warns(UserWarning, match="rotational invariance"):
-        phonon_dos(raw, omega, gamma_acoustic_radius=2)
+    # the broken model also leaves the window's model non-monotonic
+    with pytest.warns(TresSerolsWarning, match="not monotonic"):
+        with pytest.warns(TresSerolsWarning, match="rotational invariance"):
+            phonon_dos(raw, omega, gamma_acoustic_radius=2)
     fixed = layer_grid(
         phonopy_layer(data, "FORCE_CONSTANTS.rotational", 7), 12
     )

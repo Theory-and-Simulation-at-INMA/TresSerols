@@ -65,6 +65,12 @@ if(TRES_SEROLS_WITH_OPENBLAS)
     include(ExternalProject)
     set(_ob_prefix ${CMAKE_BINARY_DIR}/_deps/openblas-install)
     set(_ob_lib ${_ob_prefix}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}openblas${CMAKE_STATIC_LIBRARY_SUFFIX})
+    # Intel's C compiler: the precise floating-point model, as for the
+    # library (CMakeLists.txt), after any flags of the caller's own
+    set(_ob_c_flags ${CMAKE_C_FLAGS})
+    if(CMAKE_C_COMPILER_ID STREQUAL "IntelLLVM")
+        string(APPEND _ob_c_flags " ${TRES_SEROLS_INTEL_PRECISE}")
+    endif()
     ExternalProject_Add(openblas_external
         # the release archive, and SourceForge's identical copy if GitHub
         # fails (tried in order; the hash holds for both)
@@ -81,6 +87,7 @@ if(TRES_SEROLS_WITH_OPENBLAS)
             -DCMAKE_INSTALL_LIBDIR=lib
             -DCMAKE_BUILD_TYPE=Release
             -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+            "-DCMAKE_C_FLAGS=${_ob_c_flags}"
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON
             -DBUILD_SHARED_LIBS=OFF
             -DBUILD_STATIC_LIBS=ON

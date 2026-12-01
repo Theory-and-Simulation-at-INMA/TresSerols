@@ -50,6 +50,7 @@ import numpy as np
 from . import _core
 from ._pairs import _WINDOW, block_velocity_matrices, warn_if_not_periodic
 from .exceptions import GammaIsolationError  # noqa: F401 (part of the API)
+from .exceptions import TresSerolsWarning
 from .grid import BandGrid
 
 ACOUSTIC_BANDS = (0, 1, 2)
@@ -133,7 +134,8 @@ def _check_gamma_location(data: BandGrid, region: np.ndarray) -> None:
     if not near[node]:
         warnings.warn(
             f"the smallest W_0 + W_1 + W_2 on the grid is at node {tuple(int(i) for i in node)}, "
-            f"outside the Gamma region: is grid_offset right?"
+            f"outside the Gamma region: is grid_offset right?",
+            TresSerolsWarning,
         )
 
 

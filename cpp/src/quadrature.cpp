@@ -117,7 +117,7 @@ void accumulate_line(const double A[4], double node_w, double W,
     if (has_root) {
         const double deriv =
             std::abs(A1 + root * (2.0 * A2 + 3.0 * root * A3));
-        if (deriv > 1e-300)
+        if (deriv > std::numeric_limits<double>::min())
             dos_out += node_w / deriv;
     }
 }
@@ -185,8 +185,7 @@ inline double distance(const Breakpoint& p)
 // the segment's integral. This also covers the near misses, energies just
 // outside the band's range on the leaf, whose face cubics have roots
 // slightly off the axis or past the ends: on E = (x - 1/2)^2 + 0.3 y +
-// 0.1 z at W 2 % below its minimum, Re G is right to 3e-7 with this
-// value, against 7e-3 with 0.1.
+// 0.1 z at W 2 % below its minimum, Re G is right to 3e-7.
 constexpr double NEAR_END = 0.25;
 
 // The Bernstein ellipse parameter of z on [lo, hi], and the one of a real
@@ -557,7 +556,7 @@ struct PointSink
         if (line_crossing(A, W, lo_k, hi_k, z, r)) {
             const double deriv =
                 std::abs(A[1] + 2.0 * A[2] * r + 3.0 * A[3] * r * r);
-            if (deriv <= 1e-300)
+            if (deriv <= std::numeric_limits<double>::min())
                 return;
             std::array<double, 3> x;
             x[axis] = r;
@@ -684,7 +683,7 @@ struct PhaseCornerSink
         if (line_crossing(A, W, lo_k, hi_k, z, r)) {
             const double deriv =
                 std::abs(A[1] + 2.0 * A[2] * r + 3.0 * A[3] * r * r);
-            if (deriv > 1e-300) {
+            if (deriv > std::numeric_limits<double>::min()) {
                 cr[n_cr] = r;
                 inv[n_cr++] = 1.0 / deriv;
             }
@@ -888,6 +887,209 @@ inline int segment_rule(const Breakpoint& a, const Breakpoint& b,
         w, a.c, b.c, inner ? line::GRADED_SHARE : 1.0, a.d, b.d);
 }
 
+// The tricubic at the cube-local point x: its value, its first and second
+// derivatives along axis r, its derivative along axis t and the mixed
+// one.
+struct AxisPartials
+{
+    double f = 0.0, fr = 0.0, frr = 0.0, ft = 0.0, frt = 0.0;
+};
+
+AxisPartials axis_partials(const double c[64], const double x[3], int r,
+                           int t)
+{
+    const int q = 3 - r - t;
+    // x^n along q; x^n, n x^(n-1), n (n-1) x^(n-2) along r; x^n, n
+    // x^(n-1) along t
+    auto powers = [](double v, double* pw) {
+        pw[0] = 1.0;
+        pw[1] = v;
+        pw[2] = v * v;
+        pw[3] = v * v * v;
+    };
+    double pq[4], pr[4], pt[4];
+    powers(x[q], pq);
+    powers(x[r], pr);
+    powers(x[t], pt);
+    const double dr[4] = {0.0, 1.0, 2.0 * pr[1], 3.0 * pr[2]},
+                 ddr[4] = {0.0, 0.0, 2.0, 6.0 * pr[1]},
+                 dt[4] = {0.0, 1.0, 2.0 * pt[1], 3.0 * pt[2]};
+    // the tricubic summed over q: M[n_r][n_t]
+    double M[4][4] = {};
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            for (int k = 0; k < 4; ++k) {
+                const int e[3] = {i, j, k};
+                M[e[r]][e[t]] += c[16 * i + 4 * j + k] * pq[e[q]];
+            }
+    AxisPartials out;
+    for (int a = 0; a < 4; ++a)
+        for (int b = 0; b < 4; ++b) {
+            out.f += M[a][b] * pr[a] * pt[b];
+            out.fr += M[a][b] * dr[a] * pt[b];
+            out.frr += M[a][b] * ddr[a] * pt[b];
+            out.ft += M[a][b] * pr[a] * dt[b];
+            out.frt += M[a][b] * dr[a] * dt[b];
+        }
+    return out;
+}
+
+// Where the isosurface, crossing W at p, turns along t, i.e. reaches dE/dr
+// = 0 with E = W (the third coordinate fixed): from the second-order
+// estimate t* - p[t] = E_r^2 / (2 E_rr E_t), r* - p[r] = -E_r / E_rr,
+// Newton on the tricubic itself. Returns t* - p[t], or 0 if Newton does
+// not settle within a few steps or lands on the other side of p: on a
+// cubic patch the estimate can point where nothing turns, and grading
+// towards such a point costs accuracy instead of gaining it. Also 0
+// without the Newton steps if the estimate lies more than 8 times `reach`
+// (the farthest shift the caller uses) from p, or a step does (the
+// estimate overshoots by up to ~4 times where the patch is far from
+// quadratic), or the estimate is within 1e-13 reach of p: rounding, as on
+// a mirror face of the band, where every crossing turns and Newton would
+// land ~1e-14 away instead of at p. (A real turning point 1e-13 beyond the
+// end still costs g ~1e-6 if ignored.)
+double turning_shift(const double c[64], const double p[3], int r,
+                     int t, double W, double reach)
+{
+    const AxisPartials d = axis_partials(c, p, r, t);
+    const double den = 2.0 * d.frr * d.ft;
+    if (!(den != 0.0))
+        return 0.0;
+    const double estimate = d.fr * d.fr / den, far = 8.0 * reach;
+    if (!(std::abs(estimate) > 1e-13 * reach &&
+          std::abs(estimate) < far))
+        return 0.0;
+    const double tol = 1e-15 + 1e-8 * std::abs(estimate);
+    double x[3] = {p[0], p[1], p[2]};
+    x[r] -= d.fr / d.frr;
+    x[t] += estimate;
+    for (int it = 0; it < 12; ++it) {
+        const AxisPartials e = axis_partials(c, x, r, t);
+        const double f1 = e.f - W, f2 = e.fr;
+        const double det = e.fr * e.frt - e.ft * e.frr;
+        if (!(det != 0.0))
+            return 0.0;
+        const double step_r = (f1 * e.frt - e.ft * f2) / det,
+                     step_t = (e.fr * f2 - e.frr * f1) / det;
+        x[r] -= step_r;
+        x[t] -= step_t;
+        if (!(std::abs(x[t] - p[t]) < far))
+            return 0.0;
+        if (std::abs(step_r) + std::abs(step_t) < tol) {
+            const double s = x[t] - p[t];
+            return s * estimate > 0.0 ? s : 0.0;
+        }
+    }
+    return 0.0;
+}
+
+// Where the isosurface crosses a face of the leaf's lines (r = lo_k or
+// hi_k) at the inner coordinate x of an inner line, it turns, i.e. reaches
+// dE/dr = 0 (turning_shift, t the inner axis): there the lines' 1 /
+// |dE/dr| has a square-root singularity. The face: the one whose inner
+// cubic (lo_cubic, hi_cubic: E on the faces along the inner line) is
+// closer to W at x. Returns t* - x (0 if not found; reach as for
+// turning_shift).
+double face_turning_shift(const double c[64], int axis, int inner_axis,
+                          int outer_axis, double outer, double x,
+                          double lo_k, double hi_k,
+                          const double lo_cubic[4],
+                          const double hi_cubic[4], double W,
+                          double reach)
+{
+    auto at = [x](const double* A) {
+        return ((A[3] * x + A[2]) * x + A[1]) * x + A[0];
+    };
+    double p[3];
+    p[inner_axis] = x;
+    p[outer_axis] = outer;
+    p[axis] = std::abs(at(lo_cubic) - W) <= std::abs(at(hi_cubic) - W)
+                  ? lo_k
+                  : hi_k;
+    return turning_shift(c, p, axis, inner_axis, W, reach);
+}
+
+// The share of a segment next to an end with a near miss that
+// near_miss_rule takes: on an inner line segment_rule's graded share; on
+// an outer segment half of it if the other end has a singularity of its
+// own (graded over the other half), all of it if not.
+double near_miss_share(const Breakpoint& a, const Breakpoint& b,
+                       bool inner, bool both)
+{
+    const double L = b.x - a.x;
+    if (inner)
+        return line::GRADED_SHARE * L;
+    return both || a.kind != BP_END || b.kind != BP_END ? 0.5 * L : L;
+}
+
+// The rule of a segment [a.x, b.x] (inner: of an inner line; else of the
+// outer axis) one of whose ends has the isosurface turning d_lo below a.x
+// or d_hi above b.x (0: none): its integrand has a square-root singularity
+// that distance beyond the end, besides the end's own singularity (on an
+// inner line Re G's logarithm at a face crossing, on the outer axis the
+// square root at a face curve's turning point), which segment_rule's
+// grading towards the end cannot both resolve. Next to such an end, over
+// near_miss_share of the segment: the piece of length d / 2 at the end
+// graded towards it (segment_rule's power), then pieces doubling in length
+// with the plain rule, each at least its own length from both
+// singularities (the 6-point rule's error there ~ 1e-9); the rest of the
+// segment as segment_rule would take it.
+void near_miss_rule(const Breakpoint& a, const Breakpoint& b,
+                    double d_lo, double d_hi, bool inner,
+                    std::vector<double>& x, std::vector<double>& w)
+{
+    const double L = b.x - a.x;
+    const double q =
+        near_miss_share(a, b, inner, d_lo > 0.0 && d_hi > 0.0);
+    double xs[line::MAX_RULE_NODES], ws[line::MAX_RULE_NODES];
+    auto add = [&](int n) {
+        x.insert(x.end(), xs, xs + n);
+        w.insert(w.end(), ws, ws + n);
+    };
+    // from the end `e` inwards (sign +1 at a, -1 at b) over q
+    auto graded_end = [&](double e, double sign, double d) {
+        // (at least a few ulps of the end, so that the piece has a length)
+        double u = std::min(
+            std::max(0.5 * d,
+                     64.0 * std::numeric_limits<double>::epsilon() *
+                         (1.0 + std::abs(e))),
+            q);
+        line::graded_piece(e, e + sign * u, e,
+                           inner ? INNER_LOG_POWER : 2, xs, ws);
+        add(6);
+        while (u < q) {
+            const double next = std::min(2.0 * u, q);
+            line::plain_piece(std::min(e + sign * u, e + sign * next),
+                              std::max(e + sign * u, e + sign * next),
+                              xs, ws);
+            add(6);
+            u = next;
+        }
+    };
+    const bool lo_near = d_lo > 0.0, hi_near = d_hi > 0.0;
+    double lo = a.x, hi = b.x;
+    if (lo_near) {
+        graded_end(a.x, 1.0, d_lo);
+        lo = a.x + q;
+    }
+    if (hi_near) {
+        graded_end(b.x, -1.0, d_hi);
+        hi = b.x - q;
+    }
+    if (!(hi - lo > 1e-15 * L))
+        return;
+    // the rest: plain next to a replaced end, as segment_rule at the other
+    // (on an inner line its graded share the same length q, on the outer
+    // axis all of the rest)
+    const int k_a = lo_near ? 0 : end_power(a.kind, inner),
+              k_b = hi_near ? 0 : end_power(b.kind, inner);
+    const int n = line::endpoint_rule(
+        lo, hi, k_a, k_b, xs, ws, lo_near ? lo : a.c,
+        hi_near ? hi : b.c, inner ? q / (hi - lo) : 1.0,
+        lo_near ? 0.0 : a.d, hi_near ? 0.0 : b.d);
+    add(n);
+}
+
 // A certified leaf's transverse frame: the reduction axis, the outer and
 // inner transverse axes (the outer one split first), their extents, and
 // the four outer-axis boundary cubics (wtilde_lo/hi at the leaf's two
@@ -949,6 +1151,56 @@ struct LeafFrame
                             outer, hi_cubic);
     }
 };
+
+// Where a face curve turns at the outer coordinate o (a BP_TURNING
+// breakpoint of the outer axis), how far beyond o along the outer axis the
+// isosurface itself turns (dE/dr = 0; turning_shift from the face curve's
+// point there): the outer integrand's square-root singularity. The
+// point: on the face (lo_k or hi_k) whose inner cubic at o touches W
+// best, where its derivative vanishes. 0 if none is found (reach as for
+// turning_shift).
+double outer_turning_shift(const double c[64], const LeafFrame& f,
+                           int axis, double o, double lo_k, double hi_k,
+                           double W, double reach)
+{
+    double cubics[2][4];
+    f.inner_cubics(o, cubics[0], cubics[1]);
+    double best = HUGE_VAL, t_best = 0.0, face = lo_k;
+    for (int k = 0; k < 2; ++k) {
+        const double* A = cubics[k];
+        // A'(t) = A1 + 2 A2 t + 3 A3 t^2 = 0
+        const double qa = 3.0 * A[3], qb = 2.0 * A[2], qc = A[1];
+        double ts[2];
+        int nt = 0;
+        if (qa != 0.0) {
+            const double disc = qb * qb - 4.0 * qa * qc;
+            if (disc >= 0.0) {
+                const double sq = std::sqrt(disc);
+                ts[nt++] = (-qb - sq) / (2.0 * qa);
+                ts[nt++] = (-qb + sq) / (2.0 * qa);
+            }
+        }
+        else if (qb != 0.0)
+            ts[nt++] = -qc / qb;
+        for (int i = 0; i < nt; ++i) {
+            const double t = ts[i];
+            const double r =
+                std::abs(((A[3] * t + A[2]) * t + A[1]) * t + A[0] - W);
+            if (r < best) {
+                best = r;
+                t_best = t;
+                face = k == 0 ? lo_k : hi_k;
+            }
+        }
+    }
+    if (!(best < HUGE_VAL))
+        return 0.0;
+    double p[3];
+    p[axis] = face;
+    p[f.inner_global()] = t_best;
+    p[f.outer_global()] = o;
+    return turning_shift(c, p, axis, f.outer_global(), W, reach);
+}
 
 // The lines of the energies without a transverse breakpoint (almost
 // all): the same 6 x 6 Gauss nodes, one segment per transverse axis, so
@@ -1206,12 +1458,38 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
             outer_breakpoints(f, turning, W);
         const int n_obp = static_cast<int>(outer_bp.size());
 
+        // the outer rule: where the isosurface turns just beyond a face
+        // curve's turning point (outer_turning_shift), a square root in
+        // the outer integrand there
+        std::vector<double> oshift(n_obp, 0.0);
+        // (used up to the length of the segment next to the breakpoint)
+        for (int k = 0; k < n_obp; ++k)
+            if (outer_bp[k].kind == BP_TURNING &&
+                outer_bp[k].d == 0.0) {
+                const double reach = std::max(
+                    k > 0 ? outer_bp[k].x - outer_bp[k - 1].x : 0.0,
+                    k + 1 < n_obp ? outer_bp[k + 1].x - outer_bp[k].x
+                                  : 0.0);
+                oshift[k] = outer_turning_shift(
+                    c, f, axis, outer_bp[k].x, lo_k, hi_k, W, reach);
+            }
         // inner breakpoints at every outer node
         std::vector<double> xo_all, wo_all;
         for (int oseg = 0; oseg + 1 < n_obp; ++oseg) {
+            const Breakpoint &a = outer_bp[oseg],
+                             &b = outer_bp[oseg + 1];
+            auto near = [&](double d) {
+                return d > 1e-13 * (b.x - a.x) && d < b.x - a.x ? d
+                                                                : 0.0;
+            };
+            const double d_lo = near(-oshift[oseg]),
+                         d_hi = near(oshift[oseg + 1]);
+            if (d_lo > 0.0 || d_hi > 0.0) {
+                near_miss_rule(a, b, d_lo, d_hi, false, xo_all, wo_all);
+                continue;
+            }
             double x[line::MAX_RULE_NODES], w[line::MAX_RULE_NODES];
-            const int n = segment_rule(outer_bp[oseg],
-                                       outer_bp[oseg + 1], false, x, w);
+            const int n = segment_rule(a, b, false, x, w);
             xo_all.insert(xo_all.end(), x, x + n);
             wo_all.insert(wo_all.end(), w, w + n);
         }
@@ -1236,15 +1514,63 @@ void leaf_contribution_exact(const double c[64], const Leaf& leaf,
             continue;
         }
         // the inner breakpoints are face crossings: a kink in N, a jump in
-        // g, a log in Re G
+        // g, a log in Re G; and where the isosurface turns just beyond one
+        // (face_turning_shift), a square root in g there; not at a
+        // conjugate pair (d > 0), where the face does not reach W
+        std::vector<double> xi, wi, shift;
         for (int node = 0; node < n_nodes; ++node) {
             const Breakpoint* breakpoints = bp_all[node].data();
-            for (int seg = 0; seg + 1 < n_bp_all[node]; ++seg) {
-                double xi[line::MAX_RULE_NODES],
-                    wi[line::MAX_RULE_NODES];
-                const int n =
-                    segment_rule(breakpoints[seg], breakpoints[seg + 1],
-                                 true, xi, wi);
+            const int nb = n_bp_all[node];
+            shift.assign(nb, 0.0);
+            double lo_cubic[4], hi_cubic[4];
+            bool have_cubics = false;
+            for (int k = 0; k < nb; ++k)
+                if (breakpoints[k].kind == BP_EDGE &&
+                    breakpoints[k].d == 0.0) {
+                    if (!have_cubics) {
+                        f.inner_cubics(xo_all[node], lo_cubic,
+                                       hi_cubic);
+                        have_cubics = true;
+                    }
+                    // (used up to twice the graded share of the segment
+                    // next to the breakpoint)
+                    const double reach =
+                        2.0 * line::GRADED_SHARE *
+                        std::max(k > 0 ? breakpoints[k].x -
+                                             breakpoints[k - 1].x
+                                       : 0.0,
+                                 k + 1 < nb ? breakpoints[k + 1].x -
+                                                  breakpoints[k].x
+                                            : 0.0);
+                    shift[k] = face_turning_shift(
+                        c, axis, f.inner_global(), f.outer_global(),
+                        xo_all[node], breakpoints[k].x, lo_k, hi_k,
+                        lo_cubic, hi_cubic, W, reach);
+                }
+            for (int seg = 0; seg + 1 < nb; ++seg) {
+                const Breakpoint &a = breakpoints[seg],
+                                 &b = breakpoints[seg + 1];
+                const double q = line::GRADED_SHARE * (b.x - a.x);
+                // beyond the segment's ends, and near: between rounding
+                // and twice the graded share
+                auto near = [&](double d) {
+                    return d > 1e-13 * (b.x - a.x) && d < 2.0 * q ? d
+                                                                  : 0.0;
+                };
+                const double d_lo = near(-shift[seg]),
+                             d_hi = near(shift[seg + 1]);
+                xi.clear();
+                wi.clear();
+                if (d_lo > 0.0 || d_hi > 0.0)
+                    near_miss_rule(a, b, d_lo, d_hi, true, xi, wi);
+                else {
+                    double xs[line::MAX_RULE_NODES],
+                        ws[line::MAX_RULE_NODES];
+                    const int n = segment_rule(a, b, true, xs, ws);
+                    xi.assign(xs, xs + n);
+                    wi.assign(ws, ws + n);
+                }
+                const int n = static_cast<int>(xi.size());
                 for (int ii = 0; ii < n; ++ii) {
                     double va, vb, A[4];
                     f.transverse(xo_all[node], xi[ii], va, vb);
@@ -1668,7 +1994,7 @@ int box_far_rule(double lo, double hi, double W,
     const double G = std::abs(W - c);
     const double tol =
         1e-15 / std::max(std::abs(W - lo), std::abs(W - hi));
-    double n_needed = 1e300;
+    double n_needed = std::numeric_limits<double>::infinity();
     for (double r : {1.25, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0,
                      12.0, 16.0, 32.0}) {
         const double a = 0.5 * (r + 1.0 / r), im = 0.25 * (r - 1.0 / r);

@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "tres_serols"
-version = "1.0.0b8"
+version = "1.0.0b16"
 description = "Brillouin-zone integration of densities of states and Green's functions of band structures (phonons, electrons, ...) from tricubic interpolation on a periodic grid"
 readme = "README.md"
 license = "Apache-2.0"
@@ -65,3 +65,8 @@ line_length = 79
 
 [tool.black]
 line_length = 79
+
+[tool.pytest.ini_options]
+# a warning of the library's own that no test expects (pytest.warns) fails
+# the test; other packages' warnings are only reported
+filterwarnings = ["error::tres_serols.TresSerolsWarning"]

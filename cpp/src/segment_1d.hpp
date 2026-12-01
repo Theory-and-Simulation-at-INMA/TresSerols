@@ -40,15 +40,20 @@ inline int roots(const double A[4], double W, std::complex<double> z[3])
 }
 
 // The crossings in [0, 1) (a crossing at a node belongs to the segment it
-// starts), ascending; returns their number.
+// starts), ascending; returns their number. A root within rounding of an
+// end is on it: at an energy equal to a node's value, the segment that
+// starts there has its root at 0 up to rounding (kept, at 0), and the one
+// that ends there at 1 up to rounding (left to the next): each node's
+// crossing in exactly one segment.
 inline int crossings(const std::complex<double>* z, int n_roots,
                      double x[3])
 {
+    constexpr double EPS = 1e-12;
     int n = 0;
     for (int k = 0; k < n_roots; ++k)
-        if (std::abs(z[k].imag()) < 1e-9 && z[k].real() >= 0.0 &&
-            z[k].real() < 1.0)
-            x[n++] = z[k].real();
+        if (std::abs(z[k].imag()) < 1e-9 && z[k].real() >= -EPS &&
+            z[k].real() < 1.0 - EPS)
+            x[n++] = std::max(z[k].real(), 0.0);
     std::sort(x, x + n);
     return n;
 }

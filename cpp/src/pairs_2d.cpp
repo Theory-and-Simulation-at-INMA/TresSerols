@@ -112,11 +112,14 @@ int count_below(const LineCubics& l, double x, double W)
 }
 
 // A piece of a square's rule: lines along `axis` over [s0, s1], at the
-// transverse values in [t0, t1] (the square's coordinates).
+// transverse values in [t0, t1] (the square's coordinates), and how far
+// below t0 and above t1 the isocontour turns (patch_2d::Interval).
 struct Piece
 {
     int axis;
     double s0, s1, t0, t1;
+    double below = std::numeric_limits<double>::infinity(),
+           above = std::numeric_limits<double>::infinity();
 };
 
 // value and gradient of the bicubic sum c[i][j] x^i y^j
@@ -152,7 +155,8 @@ void line_velocity(const Patch& p, int axis, double tau,
     for (double c : cross) {
         const double d = roots.derivative(c);
         const double pw = phase_moments::eval_real(PW, c);
-        if (!(std::abs(d) > 1e-300) || pw == 0.0)
+        if (!(std::abs(d) > std::numeric_limits<double>::min()) ||
+            pw == 0.0)
             continue;
         const double weight = std::abs(pw) / std::abs(d);
         const double x = axis == 0 ? c : tau, y = axis == 0 ? tau : c;
@@ -195,7 +199,7 @@ Sums line_integrals(const LineCubics& l, double W, bool want_re_g,
     }
     for (double c : cross) {
         const double d = roots.derivative(c);
-        if (std::abs(d) > 1e-300)
+        if (std::abs(d) > std::numeric_limits<double>::min())
             s.g +=
                 std::abs(phase_moments::eval_real(PW, c)) / std::abs(d);
     }
@@ -311,7 +315,7 @@ double margin(const Poly2& p)
         for (int i = 0; i <= p.mx; ++i)
             tmp[i][j] = b[i];
     }
-    double lo = 1e300, hi = 0.0;
+    double lo = std::numeric_limits<double>::infinity(), hi = 0.0;
     bool pos = true, neg = true;
     for (int i = 0; i <= p.mx; ++i) {
         double b[7];
@@ -387,13 +391,18 @@ void decompose(const Poly2& P, double x0, double x1, double y0,
 constexpr double TOL = 1e-7;
 constexpr int MAX_REFINE = 10;
 
+// the lines across [t0, t1] by patch_2d::transverse_rule (graded towards
+// a turning point of the isocontour just below t0 or above t1)
 Sums across(const Patch& p, const Piece& pc, double t0, double t1,
-            double W, bool want_re_g, bool want_velocity = false)
+            double below, double above, double W, bool want_re_g,
+            bool want_velocity = false)
 {
     Sums s;
-    double ts[6], ws[6];
-    patch_2d::smoothstep6(t0, t1, ts, ws);
-    for (int q = 0; q < 6; ++q) {
+    double ts[patch_2d::MAX_TRANSVERSE_NODES],
+        ws[patch_2d::MAX_TRANSVERSE_NODES];
+    const int nq =
+        patch_2d::transverse_rule({t0, t1, below, above}, ts, ws);
+    for (int q = 0; q < nq; ++q) {
         const Sums r = line_integrals(
             line(p, pc.axis, ts[q]), W, want_re_g, pc.s0, pc.s1,
             want_velocity ? &p : nullptr, pc.axis, ts[q]);
@@ -415,16 +424,20 @@ Sums sum(const Sums& a, const Sums& b)
 }
 
 // (refined by N, g and Re G only: the velocity tensor rides on the same
-// points as g)
+// points as g; the halves keep the turning points at the interval's own
+// ends, a midpoint has none)
 Sums across_adaptive(const Patch& p, const Piece& pc, double t0,
-                     double t1, double W, bool want_re_g,
-                     const Sums& whole, int depth,
+                     double t1, double below, double above, double W,
+                     bool want_re_g, const Sums& whole, int depth,
                      std::vector<Piece>* pieces,
                      bool want_velocity = false)
 {
-    const double tm = 0.5 * (t0 + t1);
-    const Sums l = across(p, pc, t0, tm, W, want_re_g, want_velocity),
-               r = across(p, pc, tm, t1, W, want_re_g, want_velocity);
+    const double tm = 0.5 * (t0 + t1),
+                 none = std::numeric_limits<double>::infinity();
+    const Sums l = across(p, pc, t0, tm, below, none, W, want_re_g,
+                          want_velocity),
+               r = across(p, pc, tm, t1, none, above, W, want_re_g,
+                          want_velocity);
     const Sums s = sum(l, r);
     auto close = [](double a, double b) {
         return std::abs(a - b) <=
@@ -433,16 +446,55 @@ Sums across_adaptive(const Patch& p, const Piece& pc, double t0,
     if (depth <= 0 || (close(s.n, whole.n) && close(s.g, whole.g) &&
                        (!want_re_g || close(s.re, whole.re)))) {
         if (pieces) {
-            pieces->push_back({pc.axis, pc.s0, pc.s1, t0, tm});
-            pieces->push_back({pc.axis, pc.s0, pc.s1, tm, t1});
+            pieces->push_back(
+                {pc.axis, pc.s0, pc.s1, t0, tm, below, none});
+            pieces->push_back(
+                {pc.axis, pc.s0, pc.s1, tm, t1, none, above});
         }
         return s;
     }
-    const Sums a = across_adaptive(p, pc, t0, tm, W, want_re_g, l,
-                                   depth - 1, pieces, want_velocity),
-               b = across_adaptive(p, pc, tm, t1, W, want_re_g, r,
-                                   depth - 1, pieces, want_velocity);
+    const Sums a = across_adaptive(p, pc, t0, tm, below, none, W,
+                                   want_re_g, l, depth - 1, pieces,
+                                   want_velocity),
+               b = across_adaptive(p, pc, tm, t1, none, above, W,
+                                   want_re_g, r, depth - 1, pieces,
+                                   want_velocity);
     return sum(a, b);
+}
+
+double eval(const Poly2& p, double x, double y)
+{
+    double s = 0.0;
+    for (int i = p.mx; i >= 0; --i) {
+        double t = 0.0;
+        for (int j = p.my; j >= 0; --j)
+            t = t * y + p.c[i][j];
+        s = s * x + t;
+    }
+    return s;
+}
+
+// The isocontour det(W - H) = 0 through (along, t) on a line along `axis`
+// turns where d det / d(along) = 0, by its second-order expansion at t* = t
+// + D_a^2 / (2 D_aa D_t) (patch_2d::turning_point, for D = det(W - H)):
+// |t* - t| folded into below or above.
+struct DetDerivatives
+{
+    Poly2 a, aa, t;
+};
+
+void turning_point(const DetDerivatives& d, int axis, double along,
+                   double t, double& below, double& above)
+{
+    const double x = axis == 0 ? along : t, y = axis == 0 ? t : along;
+    const double den = 2.0 * eval(d.aa, x, y) * eval(d.t, x, y);
+    if (!(den != 0.0))
+        return;
+    const double da = eval(d.a, x, y), shift = da * da / den;
+    if (shift >= 0.0)
+        above = std::min(above, shift);
+    if (shift <= 0.0)
+        below = std::min(below, -shift);
 }
 
 // The square's integrals and (if given) the pieces of its rule: per leaf,
@@ -452,7 +504,16 @@ Sums integrate(const Patch& p, double W, bool want_re_g,
                std::vector<Piece>* pieces, bool want_velocity = false)
 {
     std::vector<Leaf> leaves;
-    decompose(det_poly(p, W), 0.0, 1.0, 0.0, 1.0, 0, leaves);
+    const Poly2 D = det_poly(p, W);
+    decompose(D, 0.0, 1.0, 0.0, 1.0, 0, leaves);
+    // D's derivatives along and across each axis
+    const DetDerivatives dd[2] = {
+        {derivative(D, 0), derivative(derivative(D, 0), 0),
+         derivative(D, 1)},
+        {derivative(D, 1), derivative(derivative(D, 1), 1),
+         derivative(D, 0)}};
+    const double inf = std::numeric_limits<double>::infinity(),
+                 none = std::numeric_limits<double>::quiet_NaN();
     Sums out;
     for (const Leaf& leaf : leaves) {
         const int a = leaf.axis;
@@ -467,7 +528,9 @@ Sums integrate(const Patch& p, double W, bool want_re_g,
                      (pc.s1 - pc.s0) * (pc.t1 - pc.t0);
             continue;
         }
-        std::vector<double> cuts{pc.t0, pc.t1};
+        // the cuts, each with the face it lies on (NaN: an end of the leaf)
+        std::vector<std::array<double, 2>> cuts{{pc.t0, none},
+                                                {pc.t1, none}};
         if (!leaf.empty)
             for (double face : {pc.s0, pc.s1}) {
                 std::vector<double> P, PW;
@@ -476,17 +539,41 @@ Sums integrate(const Patch& p, double W, bool want_re_g,
                 for (double c :
                      phase_moments::crossings(roots, pc.t0, pc.t1))
                     if (c > pc.t0 + 1e-12 && c < pc.t1 - 1e-12)
-                        cuts.push_back(c);
+                        cuts.push_back({c, face});
             }
-        std::sort(cuts.begin(), cuts.end());
+        std::sort(
+            cuts.begin(), cuts.end(),
+            [](const auto& u, const auto& v) { return u[0] < v[0]; });
+        // the isocontour's turning points beyond each cut: at a face
+        // crossing its point is known, at an end of the leaf the line's
+        // roots there
+        std::vector<double> below(cuts.size(), inf),
+            above(cuts.size(), inf);
+        if (!leaf.empty)
+            for (std::size_t k = 0; k < cuts.size(); ++k) {
+                const double t = cuts[k][0];
+                if (!std::isnan(cuts[k][1])) {
+                    turning_point(dd[a], a, cuts[k][1], t, below[k],
+                                  above[k]);
+                    continue;
+                }
+                std::vector<double> P, PW;
+                dets(line(p, a, t), W, P, PW);
+                const phase_moments::BlockRoots roots(P);
+                for (double c :
+                     phase_moments::crossings(roots, pc.s0, pc.s1))
+                    turning_point(dd[a], a, c, t, below[k], above[k]);
+            }
         for (std::size_t k = 0; k + 1 < cuts.size(); ++k) {
-            const double t0 = cuts[k], t1 = cuts[k + 1];
+            const double t0 = cuts[k][0], t1 = cuts[k + 1][0];
             if (t1 - t0 <= 1e-14)
                 continue;
-            const Sums s = across_adaptive(
-                p, pc, t0, t1, W, want_re_g,
-                across(p, pc, t0, t1, W, want_re_g, want_velocity),
-                MAX_REFINE, pieces, want_velocity);
+            const double lo = below[k], hi = above[k + 1];
+            const Sums s =
+                across_adaptive(p, pc, t0, t1, lo, hi, W, want_re_g,
+                                across(p, pc, t0, t1, lo, hi, W,
+                                       want_re_g, want_velocity),
+                                MAX_REFINE, pieces, want_velocity);
             out = sum(out, s);
         }
     }
@@ -504,7 +591,7 @@ Plan plan(const PhononGrid2D& grid,
     const Index na = bands.n_a(), nb = bands.n_b(), n = bands.n_bands();
     const double ha = 1.0 / double(na), hb = 1.0 / double(nb);
     Plan out;
-    double scale = 1e-300;
+    double scale = std::numeric_limits<double>::min();
     for (Index b = 0; b < n; ++b)
         for (Index i = 0; i < na; ++i)
             for (Index j = 0; j < nb; ++j)
@@ -528,9 +615,12 @@ Plan plan(const PhononGrid2D& grid,
                              gy = hb * (bands.gradient(b + 1, i, j, 1) -
                                         bands.gradient(b, i, j, 1));
                 const double grad = std::hypot(gx, gy);
-                const double d = g <= 1e-12 * scale
-                                     ? 0.0
-                                     : (grad > 0.0 ? g / grad : 1e300);
+                const double d =
+                    g <= 1e-12 * scale
+                        ? 0.0
+                        : (grad > 0.0 ? g / grad
+                                      : std::numeric_limits<
+                                            double>::infinity());
                 if (d < alpha) {
                     flagged[i * nb + j] = 1;
                     ++n_flagged;
@@ -760,9 +850,13 @@ void add_square_weights(const Patch& p, Index b, Index i, Index j,
         lines.clear();
         for (std::size_t r = 0; r < n_R; ++r)
             lines.emplace_back(pc.s0, pc.s1, kappa[r][a]);
-        double ts[6], ws[6];
-        patch_2d::smoothstep6(pc.t0, pc.t1, ts, ws);
-        for (int q = 0; q < 6; ++q) {
+        // the rule of the pair's g (across), so that the weights add up
+        // to it
+        double ts[patch_2d::MAX_TRANSVERSE_NODES],
+            ws[patch_2d::MAX_TRANSVERSE_NODES];
+        const int nq = patch_2d::transverse_rule(
+            {pc.t0, pc.t1, pc.below, pc.above}, ts, ws);
+        for (int q = 0; q < nq; ++q) {
             const LineCubics l = line(p, a, ts[q]);
             std::vector<double> P, PW;
             dets(l, W, P, PW);

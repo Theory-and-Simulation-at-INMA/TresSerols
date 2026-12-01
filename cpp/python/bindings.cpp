@@ -2433,7 +2433,7 @@ PYBIND11_MODULE(_core, m)
             py::arg("projected_memory_mb") = 512.0,
             py::arg("progress") = py::none(),
             py::arg("progress_interval") = 10.0,
-            py::arg("average_degenerate") = false,
+            py::arg("average_degenerate") = true,
             py::arg("degenerate_tolerance") = 1e-8, paths[k].second);
     }
     const std::pair<PhononPath, const char*> low_dim_paths[] = {
@@ -2476,7 +2476,7 @@ PYBIND11_MODULE(_core, m)
             py::arg("projected_memory_mb") = 512.0,
             py::arg("progress") = py::none(),
             py::arg("progress_interval") = 10.0,
-            py::arg("average_degenerate") = false,
+            py::arg("average_degenerate") = true,
             py::arg("degenerate_tolerance") = 1e-8,
             "A one-dimensional phonon path (see phonons_1d.hpp).");
         m.def(
@@ -2523,7 +2523,7 @@ PYBIND11_MODULE(_core, m)
             py::arg("mirror") = py::none(),
             py::arg("progress") = py::none(),
             py::arg("progress_interval") = 10.0,
-            py::arg("average_degenerate") = false,
+            py::arg("average_degenerate") = true,
             py::arg("degenerate_tolerance") = 1e-8,
             "A two-dimensional phonon path (see phonons_2d.hpp).");
     }

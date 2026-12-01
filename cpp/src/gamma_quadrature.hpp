@@ -70,8 +70,10 @@ std::vector<std::array<int, 3>> gamma_moment_monomials(int degree);
 // want_re_g), P = det(W - H). With a polynomial A~(u) = sum_beta a_beta
 // u^beta (3 x 3), int Tr[A~ (W - H)^-1] is sum_beta sum_ij (a_beta)_ij
 // M[beta][ji]; beta = 0, theta = 0 and the trace give g and Re G of
-// scan_gamma_cubes. Outputs are resized and overwritten; each thread
-// keeps a copy of them, so callers split long energy lists into chunks.
+// scan_gamma_cubes. Outputs are resized and overwritten. The rays'
+// moments are added in a fixed order, so the results do not depend on the
+// threads; besides the outputs, the scan holds about 256 MB of rays'
+// moments at a time.
 void scan_gamma_moments(const GammaModel& model, const int* cube_signs,
                         int n_cubes, const double* W_query, int n_W,
                         int n_panels, int degree,

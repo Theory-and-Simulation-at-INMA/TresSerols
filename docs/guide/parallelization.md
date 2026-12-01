@@ -70,8 +70,9 @@ how the dynamic schedule distributed the work, so the last digits can
 change from run to run or with the number of threads. Near a van Hove
 singularity (where $g$ diverges) a value evaluated exactly at the
 singular energy is large and its last digits are correspondingly
-uncertain. The node weights and the one- and two-dimensional models are
-combined in a fixed order and do not vary.
+uncertain. The node weights, the one- and two-dimensional models and
+the moments of the three-dimensional model at Γ are combined in a fixed
+order and do not vary.
 
 ## Calling from several threads
 

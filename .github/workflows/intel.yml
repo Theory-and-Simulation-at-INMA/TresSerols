@@ -1,0 +1,48 @@
+name: intel
+
+# By hand only ("Run workflow", or `gh workflow run intel.yml`): the C++
+# and Fortran tests with Intel's oneAPI compilers (icx, icpx,
+# ifx), installed from Intel's apt repository on each run (a few minutes;
+# the build gives them -fp-model=precise, CMakeLists.txt).
+on:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: tests (intel)
+    runs-on: ubuntu-24.04
+    env:
+      # the dependencies' archives (cmake/Dependencies.cmake), shared with
+      # the other workflows
+      TRES_SEROLS_DOWNLOAD_DIR: ${{ github.workspace }}/.deps
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Intel oneAPI compilers and build tools
+        run: |
+          wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
+            | gpg --dearmor \
+            | sudo tee /usr/share/keyrings/oneapi-archive-keyring.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
+            | sudo tee /etc/apt/sources.list.d/oneAPI.list
+          sudo apt-get update
+          sudo apt-get install -y ninja-build \
+            intel-oneapi-compiler-dpcpp-cpp intel-oneapi-compiler-fortran
+
+      - uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-tests-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      # the compilers' environment (setvars.sh) holds only within a step,
+      # so the build and the tests share one
+      - name: C++ library, Fortran interface and their tests
+        run: |
+          source /opt/intel/oneapi/setvars.sh > /dev/null
+          export CC=icx CXX=icpx FC=ifx
+          icpx --version
+          ifx --version
+          cmake -S . -B build/intel -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DTRES_SEROLS_BUILD_FORTRAN=ON
+          cmake --build build/intel
+          ctest --test-dir build/intel --output-on-failure

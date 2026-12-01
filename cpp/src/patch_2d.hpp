@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <vector>
 
 namespace tres_serols
@@ -201,7 +202,7 @@ inline double monotone_margin(const Coeffs& r, int axis)
                 d[i][j] = (j + 1) * r[i][j + 1];
     const std::vector<double> b =
         axis == 0 ? bernstein_2d(d, 2, 3) : bernstein_2d(d, 3, 2);
-    double lo = 1e300, hi = 0.0;
+    double lo = std::numeric_limits<double>::infinity(), hi = 0.0;
     bool pos = true, neg = true;
     for (double x : b) {
         pos = pos && x > 0.0;
@@ -217,7 +218,57 @@ struct Leaf
     double x0, x1, y0, y1;
     int axis;       // the integration axis (0: x, 1: y)
     bool certified; // false: at max_depth, best-effort axis
+    // a lower bound, in leaf widths across the axis, on how far beyond a
+    // transverse interval's end an isocontour can turn (turning_bound); 0:
+    // unknown, every end is checked
+    double turning = 0.0;
 };
+
+// A lower bound on E_a^2 / (2 |E_aa E_t|) over the restricted patch r
+// (along `axis`, across the other; r's own unit coordinates), from the
+// Bernstein coefficients of its derivatives: how far, in units of the
+// rectangle across the axis, beyond any point of it the isocontour through
+// that point can turn by its second-order expansion (turning_beyond). 0
+// when E_a can vanish.
+inline double turning_bound(const Coeffs& r, int axis)
+{
+    double da[4][4] = {}, daa[4][4] = {}, dt[4][4] = {};
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) {
+            // r[i][j] multiplies s^i t^j; k along the axis, l across
+            const int k = axis == 0 ? i : j, l = axis == 0 ? j : i;
+            const double v = r[i][j];
+            auto at = [&](double (&d)[4][4], int kk,
+                          int ll) -> double& {
+                return axis == 0 ? d[kk][ll] : d[ll][kk];
+            };
+            if (k >= 1)
+                at(da, k - 1, l) += k * v;
+            if (k >= 2)
+                at(daa, k - 2, l) += k * (k - 1) * v;
+            if (l >= 1)
+                at(dt, k, l - 1) += l * v;
+        }
+    auto bounds = [](const double (&d)[4][4]) {
+        const std::vector<double> b = bernstein_2d(d, 3, 3);
+        double lo = std::numeric_limits<double>::infinity(), hi = 0.0;
+        bool pos = true, neg = true;
+        for (double x : b) {
+            pos = pos && x > 0.0;
+            neg = neg && x < 0.0;
+            lo = std::min(lo, std::abs(x));
+            hi = std::max(hi, std::abs(x));
+        }
+        return std::array<double, 2>{pos || neg ? lo : 0.0, hi};
+    };
+    const double a_min = bounds(da)[0], aa_max = bounds(daa)[1],
+                 t_max = bounds(dt)[1];
+    if (!(a_min > 0.0))
+        return 0.0;
+    if (!(aa_max * t_max > 0.0))
+        return std::numeric_limits<double>::infinity();
+    return a_min * a_min / (2.0 * aa_max * t_max);
+}
 
 // The quadtree of leaves of the patch c on [0, 1]^2: a rectangle whose
 // patch is certified monotone along an axis is a leaf (the firmer axis);
@@ -229,7 +280,9 @@ inline void decompose(const Coeffs& c, double x0, double x1, double y0,
     const Coeffs r = restrict_2d(c, x0, x1 - x0, y0, y1 - y0);
     const double mx = monotone_margin(r, 0), my = monotone_margin(r, 1);
     if (mx > 1e-9 || my > 1e-9) {
-        out.push_back({x0, x1, y0, y1, mx >= my ? 0 : 1, true});
+        const int axis = mx >= my ? 0 : 1;
+        out.push_back(
+            {x0, x1, y0, y1, axis, true, turning_bound(r, axis)});
         return;
     }
     if (depth >= max_depth) {
@@ -271,10 +324,139 @@ inline void smoothstep6(double a, double b, double x[6], double w[6])
     }
 }
 
+// The patch's derivative along `axis`, its second derivative along it and
+// its derivative across it, at (x, y).
+struct AxisDerivatives
+{
+    double along = 0.0, along2 = 0.0, across = 0.0;
+};
+
+inline AxisDerivatives axis_derivatives(const Coeffs& c, int axis,
+                                        double x, double y)
+{
+    const double px[4] = {1.0, x, x * x, x * x * x},
+                 py[4] = {1.0, y, y * y, y * y * y};
+    // powers along and across the axis
+    const double* pal = axis == 0 ? px : py;
+    const double* pac = axis == 0 ? py : px;
+    AxisDerivatives d;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) {
+            // the monomial x^i y^j as (along)^k (across)^l
+            const int k = axis == 0 ? i : j, l = axis == 0 ? j : i;
+            const double v = c[i][j];
+            if (k >= 1)
+                d.along += k * v * pal[k - 1] * pac[l];
+            if (k >= 2)
+                d.along2 += k * (k - 1) * v * pal[k - 2] * pac[l];
+            if (l >= 1)
+                d.across += l * v * pal[k] * pac[l - 1];
+        }
+    return d;
+}
+
+// Where the isocontour through (along, t) on a line along `axis` turns,
+// i.e. reaches dE/d(along) = 0, by the patch's second-order expansion
+// there: at t* = t + E_a^2 / (2 E_aa E_t). There the lines' 1 /
+// |dE/d(along)| has a square-root singularity. The distance |t* - t| is
+// folded into `below` (t* < t) or `above` (t* > t), keeping the smaller.
+inline void turning_point(const Coeffs& c, int axis, double along,
+                          double t, double& below, double& above)
+{
+    const AxisDerivatives d = axis == 0
+                                  ? axis_derivatives(c, 0, along, t)
+                                  : axis_derivatives(c, 1, t, along);
+    const double den = 2.0 * d.along2 * d.across;
+    if (!(den != 0.0))
+        return;
+    const double shift = d.along * d.along / den;
+    if (shift >= 0.0)
+        above = std::min(above, shift);
+    if (shift <= 0.0)
+        below = std::min(below, -shift);
+}
+
+// The same for rays (the Gamma models): the isocontour F(r, t) = 0, F =
+// sum_j p_j(t) r^j along a ray labelled by t, through its root (r, t), with
+// dp the coefficients' derivatives in t (n coefficients each).
+inline void ray_turning_point(const double* p, const double* dp, int n,
+                              double r, double& below, double& above)
+{
+    // r^j, r^(j - 1), r^(j - 2) as j runs
+    double fr = 0.0, frr = 0.0, ft = 0.0, r0 = 1.0, r1 = 0.0, r2 = 0.0;
+    for (int j = 0; j < n; ++j) {
+        ft += dp[j] * r0;
+        fr += j * p[j] * r1;
+        frr += j * (j - 1) * p[j] * r2;
+        r2 = j == 0 ? 0.0 : (j == 1 ? 1.0 : r2 * r);
+        r1 = j == 0 ? 1.0 : r1 * r;
+        r0 *= r;
+    }
+    const double den = 2.0 * frr * ft;
+    if (!(den != 0.0))
+        return;
+    const double shift = fr * fr / den;
+    if (shift >= 0.0)
+        above = std::min(above, shift);
+    if (shift <= 0.0)
+        below = std::min(below, -shift);
+}
+
+// A transverse interval [t0, t1] of a leaf's lines, with how far below t0
+// and above t1 the isocontour turns (turning_point; infinity: not near).
+struct Interval
+{
+    double t0, t1;
+    double below = std::numeric_limits<double>::infinity(),
+           above = std::numeric_limits<double>::infinity();
+};
+
+// The most nodes transverse_rule returns.
+constexpr int MAX_TRANSVERSE_NODES = 12;
+
+// The transverse rule of a leaf's lines on the interval: the smoothstep
+// rule, unless the isocontour turns just beyond an end (between 1e-13 and
+// 2 times the interval's length), where the lines' integrand 1 /
+// |dE/d(along)| has a square-root singularity just outside the interval,
+// which the smoothstep cannot resolve and no subdivision of the leaf
+// removes. Then the half next to each such end takes the 6-point rule
+// graded (power 2) towards that turning point, and the half next to an end
+// without one the plain rule (an end where the isocontour turns exactly is
+// graded towards the end itself). Returns the number of nodes (6 or 12);
+// the weights include the interval's length.
+inline int transverse_rule(const Interval& iv,
+                           double x[MAX_TRANSVERSE_NODES],
+                           double w[MAX_TRANSVERSE_NODES])
+{
+    const double h = iv.t1 - iv.t0;
+    const double d0 = iv.below / h, d1 = iv.above / h;
+    auto near_miss = [](double d) { return d > 1e-13 && d < 2.0; };
+    if (!near_miss(d0) && !near_miss(d1)) {
+        smoothstep6(iv.t0, iv.t1, x, w);
+        return 6;
+    }
+    const double m = 0.5 * (iv.t0 + iv.t1);
+    auto half = [&](double end, double d, double sign, double* xh,
+                    double* wh) {
+        if (d < 2.0)
+            line::graded_piece(end, m,
+                               end + sign * (d > 1e-13 ? d * h : 0.0),
+                               2, xh, wh);
+        else
+            line::plain_piece(std::min(end, m), std::max(end, m), xh,
+                              wh);
+    };
+    half(iv.t0, d0, -1.0, x, w);
+    half(iv.t1, d1, 1.0, x + 6, w + 6);
+    return 12;
+}
+
 // The Re G refinement's default tolerance per unit (patch-local) area and
 // its maximum number of bisections (on the square lattice, tighter values
 // change Re G by less than its interpolation error at 32 x 32 nodes).
 constexpr double RE_TOL = 1e-6;
+// The DOS path's tolerance on g across a leaf's lines, per unit width.
+constexpr double G_TOL = 1e-6;
 constexpr int MAX_REFINE = 6;
 
 struct Sums
@@ -282,15 +464,15 @@ struct Sums
     double n = 0.0, g = 0.0, re = 0.0;
 };
 
-// The lines along `axis` (over [lo_a, lo_a + L_a]) integrated across
-// [t0, t1] by the smoothstep rule.
+// The lines along `axis` (over [lo_a, lo_a + L_a]) integrated across the
+// interval by transverse_rule.
 inline Sums across(const Coeffs& c, int axis, double lo_a, double L_a,
-                   double t0, double t1, double W, bool want_re_g)
+                   const Interval& iv, double W, bool want_re_g)
 {
     Sums s;
-    double xs[6], ws[6];
-    smoothstep6(t0, t1, xs, ws);
-    for (int q = 0; q < 6; ++q) {
+    double xs[MAX_TRANSVERSE_NODES], ws[MAX_TRANSVERSE_NODES];
+    const int nq = transverse_rule(iv, xs, ws);
+    for (int q = 0; q < nq; ++q) {
         double B[4];
         line_cubic(c, axis, xs[q], lo_a, L_a, B);
         cubic_line::FarLine far(B, 0.0, 1.0);
@@ -303,42 +485,75 @@ inline Sums across(const Coeffs& c, int axis, double lo_a, double L_a,
     return s;
 }
 
-// Re G across [t0, t1] is integrable but can be nearly singular (log-like
-// where the isocontour passes just outside the leaf, or meets a face at a
-// cut), so the rule is refined by bisection until the halves agree with
-// the whole.
-// The final intervals are appended to `intervals` if given (the projected
-// paths integrate their weights on the same ones).
-inline Sums across_adaptive(
-    const Coeffs& c, int axis, double lo_a, double L_a, double t0,
-    double t1, double W, const Sums& whole, double tol, int depth,
-    std::vector<std::array<double, 2>>* intervals = nullptr)
+// Re G across the interval is integrable but can be nearly singular
+// (log-like where the isocontour passes just outside the leaf, or meets a
+// face at a cut), so the rule is refined by bisection until the halves
+// agree with the whole; the halves keep the interval's turning points at
+// its own ends (a midpoint has none). The final intervals are appended to
+// `intervals` if given (the projected paths integrate their weights on
+// the same ones).
+inline Sums across_adaptive(const Coeffs& c, int axis, double lo_a,
+                            double L_a, const Interval& iv, double W,
+                            const Sums& whole, double tol, int depth,
+                            std::vector<Interval>* intervals = nullptr)
 {
-    const double tm = 0.5 * (t0 + t1);
-    const Sums l = across(c, axis, lo_a, L_a, t0, tm, W, true),
-               r = across(c, axis, lo_a, L_a, tm, t1, W, true);
+    const double tm = 0.5 * (iv.t0 + iv.t1);
+    const Interval lo{iv.t0, tm, iv.below},
+        hi{tm, iv.t1, Interval{}.below, iv.above};
+    const Sums l = across(c, axis, lo_a, L_a, lo, W, true),
+               r = across(c, axis, lo_a, L_a, hi, W, true);
     const Sums s{l.n + r.n, l.g + r.g, l.re + r.re};
     if (depth <= 0 || std::abs(s.re - whole.re) <= tol) {
         if (intervals) {
-            intervals->push_back({t0, tm});
-            intervals->push_back({tm, t1});
+            intervals->push_back(lo);
+            intervals->push_back(hi);
         }
         return s;
     }
-    const Sums a = across_adaptive(c, axis, lo_a, L_a, t0, tm, W, l,
+    const Sums a = across_adaptive(c, axis, lo_a, L_a, lo, W, l,
                                    0.5 * tol, depth - 1, intervals),
-               b = across_adaptive(c, axis, lo_a, L_a, tm, t1, W, r,
+               b = across_adaptive(c, axis, lo_a, L_a, hi, W, r,
                                    0.5 * tol, depth - 1, intervals);
     return {a.n + b.n, a.g + b.g, a.re + b.re};
 }
 
-// The leaf's line axis and extent along it, and its transverse breakpoints:
-// its ends and where the isocontour W meets its two faces across the axis.
+// As across_adaptive, for the DOS path: N and g alone, bisected until g
+// (which a saddle inside the square makes steep across the lines, a log
+// or a square root) agrees with the coarser estimate to tol.
+inline Sums across_adaptive_g(
+    const Coeffs& c, int axis, double lo_a, double L_a,
+    const Interval& iv, double W, const Sums& whole, double tol,
+    int depth, std::vector<Interval>* intervals = nullptr)
+{
+    const double tm = 0.5 * (iv.t0 + iv.t1);
+    const Interval lo{iv.t0, tm, iv.below},
+        hi{tm, iv.t1, Interval{}.below, iv.above};
+    const Sums l = across(c, axis, lo_a, L_a, lo, W, false),
+               r = across(c, axis, lo_a, L_a, hi, W, false);
+    const Sums s{l.n + r.n, l.g + r.g, 0.0};
+    if (depth <= 0 || std::abs(s.g - whole.g) <= tol) {
+        if (intervals) {
+            intervals->push_back(lo);
+            intervals->push_back(hi);
+        }
+        return s;
+    }
+    const Sums a = across_adaptive_g(c, axis, lo_a, L_a, lo, W, l,
+                                     0.5 * tol, depth - 1, intervals),
+               b = across_adaptive_g(c, axis, lo_a, L_a, hi, W, r,
+                                     0.5 * tol, depth - 1, intervals);
+    return {a.n + b.n, a.g + b.g, 0.0};
+}
+
+// The leaf's line axis and extent along it, and its transverse intervals:
+// between its ends and where the isocontour W meets its two faces across
+// the axis, each with the isocontour's turning points just beyond its ends
+// (where the leaf's turning bound does not rule them out).
 struct LeafLines
 {
     int axis;
     double lo_a, L_a, lo_t, hi_t;
-    std::vector<double> cuts;
+    std::vector<Interval> intervals;
 };
 
 inline LeafLines leaf_lines(const Coeffs& c, const Leaf& leaf, double W)
@@ -349,7 +564,10 @@ inline LeafLines leaf_lines(const Coeffs& c, const Leaf& leaf, double W)
     out.L_a = (a == 0 ? leaf.x1 : leaf.y1) - out.lo_a;
     out.lo_t = a == 0 ? leaf.y0 : leaf.x0;
     out.hi_t = a == 0 ? leaf.y1 : leaf.x1;
-    out.cuts.push_back(out.lo_t);
+    // the cuts, each with the face it lies on (NaN: an end of the leaf)
+    const double none = std::numeric_limits<double>::quiet_NaN();
+    std::vector<std::array<double, 2>> cuts{{out.lo_t, none},
+                                            {out.hi_t, none}};
     for (double face : {out.lo_a, out.lo_a + out.L_a}) {
         // the cubic in the transverse coordinate on this face
         double B[4];
@@ -360,33 +578,61 @@ inline LeafLines leaf_lines(const Coeffs& c, const Leaf& leaf, double W)
         const int nx = segment_1d::crossings(z, nz, x);
         for (int k = 0; k < nx; ++k)
             if (x[k] > 1e-12 && x[k] < 1.0 - 1e-12)
-                out.cuts.push_back(out.lo_t +
-                                   (out.hi_t - out.lo_t) * x[k]);
+                cuts.push_back(
+                    {out.lo_t + (out.hi_t - out.lo_t) * x[k], face});
     }
-    out.cuts.push_back(out.hi_t);
-    std::sort(out.cuts.begin(), out.cuts.end());
+    std::sort(cuts.begin(), cuts.end(),
+              [](const auto& p, const auto& q) { return p[0] < q[0]; });
+    // the turning points beyond each cut, unless the bound rules them out
+    const double inf = std::numeric_limits<double>::infinity();
+    std::vector<double> below(cuts.size(), inf),
+        above(cuts.size(), inf);
+    if (!(leaf.turning >= 2.0))
+        for (std::size_t k = 0; k < cuts.size(); ++k) {
+            const double t = cuts[k][0];
+            if (!std::isnan(cuts[k][1])) {
+                // a face crossing: its point is known
+                turning_point(c, a, cuts[k][1], t, below[k], above[k]);
+                continue;
+            }
+            // an end of the leaf: the lines' roots there
+            double B[4];
+            line_cubic(c, a, t, out.lo_a, out.L_a, B);
+            std::complex<double> z[3];
+            const int nz = segment_1d::roots(B, W, z);
+            for (int r = 0; r < nz; ++r)
+                if (std::abs(z[r].imag()) < 1e-9 &&
+                    z[r].real() >= 0.0 && z[r].real() <= 1.0)
+                    turning_point(c, a,
+                                  out.lo_a + out.L_a * z[r].real(), t,
+                                  below[k], above[k]);
+        }
+    for (std::size_t k = 0; k + 1 < cuts.size(); ++k)
+        if (cuts[k + 1][0] - cuts[k][0] > 0.0)
+            out.intervals.push_back(
+                {cuts[k][0], cuts[k + 1][0], below[k], above[k + 1]});
     return out;
 }
 
 // The transverse intervals on which leaf_integrals evaluates its rule at
-// W (refined as for Re G with want_re_g).
-inline std::vector<std::array<double, 2>> leaf_intervals(
-    const Coeffs& c, const LeafLines& ll, double W, bool want_re_g,
-    double re_tol = RE_TOL)
+// W (refined as for Re G with want_re_g, as for g without).
+inline std::vector<Interval> leaf_intervals(const Coeffs& c,
+                                            const LeafLines& ll,
+                                            double W, bool want_re_g,
+                                            double re_tol = RE_TOL)
 {
-    std::vector<std::array<double, 2>> out;
-    for (std::size_t k = 0; k + 1 < ll.cuts.size(); ++k) {
-        const double t0 = ll.cuts[k], t1 = ll.cuts[k + 1];
-        if (t1 - t0 <= 0.0)
-            continue;
-        if (!want_re_g) {
-            out.push_back({t0, t1});
-            continue;
-        }
+    std::vector<Interval> out;
+    for (const Interval& iv : ll.intervals) {
         const Sums s =
-            across(c, ll.axis, ll.lo_a, ll.L_a, t0, t1, W, true);
-        across_adaptive(c, ll.axis, ll.lo_a, ll.L_a, t0, t1, W, s,
-                        re_tol * (t1 - t0) * ll.L_a, MAX_REFINE, &out);
+            across(c, ll.axis, ll.lo_a, ll.L_a, iv, W, want_re_g);
+        if (want_re_g)
+            across_adaptive(c, ll.axis, ll.lo_a, ll.L_a, iv, W, s,
+                            re_tol * (iv.t1 - iv.t0) * ll.L_a,
+                            MAX_REFINE, &out);
+        else
+            across_adaptive_g(c, ll.axis, ll.lo_a, ll.L_a, iv, W, s,
+                              G_TOL * (iv.t1 - iv.t0) * ll.L_a,
+                              MAX_REFINE, &out);
     }
     return out;
 }
@@ -404,15 +650,16 @@ inline void leaf_integrals(const Coeffs& c, const Leaf& leaf, double W,
     n = g = re = 0.0;
     const LeafLines ll = leaf_lines(c, leaf, W);
     const int a = ll.axis;
-    for (std::size_t k = 0; k + 1 < ll.cuts.size(); ++k) {
-        const double t0 = ll.cuts[k], t1 = ll.cuts[k + 1];
-        if (t1 - t0 <= 0.0)
-            continue;
-        Sums s = across(c, a, ll.lo_a, ll.L_a, t0, t1, W, want_re_g);
+    for (const Interval& iv : ll.intervals) {
+        Sums s = across(c, a, ll.lo_a, ll.L_a, iv, W, want_re_g);
         if (want_re_g)
-            s = across_adaptive(c, a, ll.lo_a, ll.L_a, t0, t1, W, s,
-                                re_tol * (t1 - t0) * ll.L_a,
+            s = across_adaptive(c, a, ll.lo_a, ll.L_a, iv, W, s,
+                                re_tol * (iv.t1 - iv.t0) * ll.L_a,
                                 MAX_REFINE);
+        else
+            s = across_adaptive_g(c, a, ll.lo_a, ll.L_a, iv, W, s,
+                                  G_TOL * (iv.t1 - iv.t0) * ll.L_a,
+                                  MAX_REFINE);
         n += s.n;
         g += s.g;
         re += s.re;
@@ -431,13 +678,10 @@ inline void leaf_points(const Coeffs& c, const Leaf& leaf, double W,
 {
     const LeafLines ll = leaf_lines(c, leaf, W);
     const int a = ll.axis;
-    for (std::size_t k = 0; k + 1 < ll.cuts.size(); ++k) {
-        const double t0 = ll.cuts[k], t1 = ll.cuts[k + 1];
-        if (t1 - t0 <= 0.0)
-            continue;
-        double ts[6], ws[6];
-        smoothstep6(t0, t1, ts, ws);
-        for (int q = 0; q < 6; ++q) {
+    for (const Interval& iv : leaf_intervals(c, ll, W, false)) {
+        double ts[MAX_TRANSVERSE_NODES], ws[MAX_TRANSVERSE_NODES];
+        const int nq = transverse_rule(iv, ts, ws);
+        for (int q = 0; q < nq; ++q) {
             double A[4];
             line_cubic(c, a, ts[q], ll.lo_a, ll.L_a, A);
             std::complex<double> z[3];

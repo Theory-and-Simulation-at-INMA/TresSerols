@@ -89,6 +89,12 @@ for phonopy and for subperiodic systems, and the exceptions.
 .. autoclass:: PhononRun
    :members:
 
+.. autoclass:: LowDimRun
+
+.. autoclass:: AcousticModel
+
+.. autoclass:: JointAcousticModel
+
 .. autoclass:: ChannelResolved
    :members:
 

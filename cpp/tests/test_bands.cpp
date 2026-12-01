@@ -9,6 +9,7 @@
 #include "tres_serols/errors.hpp"
 #include "tres_serols/tres_serols.h"
 
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -520,6 +521,59 @@ TEST(Quadrature, LinesOfLowerDegree)
     close(a.ppv, b.ppv, "phase pv");
     close(a.pdelta, b.pdelta, "phase delta");
     close(a.points, b.points, "points");
+}
+
+TEST(Quadrature, DeltaMeasureNearAnExteriorTurningPoint)
+{
+    // E = alpha ((b + L u)^2 + v^2 + w^2), L = 1 - b, on the unit cube (u
+    // along `axis`, u -> 1 - u with `high`): at W = alpha R^2 a sphere
+    // centred b / L outside the face u = 0, so the isosurface turns (dE/du
+    // = 0) just beyond the face, where the lines' 1 / |dE/du| has a
+    // square-root singularity just past the transverse segments' ends. g =
+    // pi (R - b) / (4 alpha L): the octant of the zone X = b + L u in [b,
+    // R] of the sphere, over |grad| = 2 alpha R and L. The delta points
+    // alike.
+    constexpr double alpha = 1.3, R = 0.2;
+    double worst = 0.0;
+    for (double ratio : {0.5, 0.2, 0.05, 0.01, 1e-3, 1e-4, 1e-6})
+        for (int axis : {0, 1, 2})
+            for (bool high : {false, true}) {
+                const double b = ratio * R, L = 1.0 - b;
+                double a[3] = {alpha * b * b, 2.0 * alpha * b * L,
+                               alpha * L * L};
+                if (high) {
+                    a[0] = alpha;
+                    a[1] = -2.0 * alpha * L;
+                }
+                std::array<double, 64> c{};
+                auto at = [&](int ax, int p) -> double& {
+                    return c[16 * (ax == 0 ? p : 0) +
+                             4 * (ax == 1 ? p : 0) + (ax == 2 ? p : 0)];
+                };
+                for (int p = 0; p < 3; ++p)
+                    at(axis, p) += a[p];
+                for (int other = 0; other < 3; ++other)
+                    if (other != axis)
+                        at(other, 2) += alpha;
+                const std::vector<double> W{alpha * R * R};
+                const double exact = M_PI * (R - b) / (4.0 * alpha * L);
+                const std::vector<Leaf> leaves =
+                    build_leaf_decomposition(c.data(), 6);
+                std::vector<double> vol(1), regf(1), dos(1);
+                cube_scan(c.data(), leaves, W, vol, regf, dos, false);
+                double points = 0.0;
+                cube_scan_points(
+                    c.data(), leaves, W,
+                    [&](std::size_t, const std::array<double, 3>&,
+                        double weight) { points += weight; });
+                EXPECT_NEAR(points, dos[0], 1e-12 * exact);
+                const double err = std::abs(dos[0] / exact - 1.0);
+                EXPECT_LT(err, 1e-6)
+                    << fmt::format("b/R {:g}, axis {}, {} face", ratio,
+                                   axis, high ? "high" : "low");
+                worst = std::max(worst, err);
+            }
+    fmt::print("largest relative error of g: {:.2e}\n", worst);
 }
 
 TEST(Quadrature, FarRuleOfBoxes)

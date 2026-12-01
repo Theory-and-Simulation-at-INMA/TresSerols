@@ -4,16 +4,15 @@
 #include "corner_weights.hpp"
 #include "phase_line.hpp"
 #include "rational_line.hpp"
+#include "threads.hpp"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <limits>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace tres_serols
 {
@@ -350,7 +349,7 @@ private:
             const double r = G / K; // poles outside E_rho for rho^3 < r
             // n needed on E_rho: rho^(2n) >= c / tol, i.e.
             // n >= ln(c / tol) / (2 ln rho), ln rho = ln(rho^3) / 3
-            double n_needed = 1e300;
+            double n_needed = std::numeric_limits<double>::infinity();
             for (double frac : {0.25, 0.5, 0.8}) {
                 const double rho3 = frac * r;
                 if (!(rho3 > 1.01))
@@ -409,7 +408,7 @@ struct PairTotalSink
 };
 
 // The pair's trilinear corner weights, as for the per-band engine
-// (quadrature.hpp's cube_scan_phase_corners), now 2x2: with the numerator
+// (quadrature.hpp's cube_scan_phase_corners), here 2x2: with the numerator
 // Tr[A adj(W - H)] of a projected quantity and adj(W - H) = (W - S/2) 1 +
 // (1/2) v.sigma, corner c gets the four moments
 //   m_c[k] = e^{-i theta.b_c} int phi_c e^{i theta.x} n_k K,
@@ -809,7 +808,7 @@ void decompose(const PairCertifier& cert,
                int max_depth, std::vector<PairLeaf>& out)
 {
     int best_axis = 0;
-    double best = -1e300;
+    double best = -std::numeric_limits<double>::infinity();
     for (int a = 0; a < 3; ++a) {
         const double m = cert.margin(a, lo.data(), hi.data());
         if (m > best) {
@@ -827,7 +826,7 @@ void decompose(const PairCertifier& cert,
     // over a whole cube do not resolve Re G.
     if (depth >= 1) {
         int opp_axis = best_axis;
-        double opp = -1e300;
+        double opp = -std::numeric_limits<double>::infinity();
         for (int a = 0; a < 3; ++a) {
             const double m =
                 cert.opposite_margin(a, lo.data(), hi.data());
@@ -952,13 +951,7 @@ void scan_pair_patches(const std::vector<PairPatch>& patches,
     std::fill(dos_out, dos_out + nw, 0.0);
     const std::vector<double> W_query(W_query_ptr, W_query_ptr + n_W);
 
-#ifdef _OPENMP
-    const int nthreads =
-        num_threads > 0 ? num_threads : omp_get_max_threads();
-#else
-    const int nthreads = 1;
-    (void)num_threads;
-#endif
+    const int nthreads = thread_count(num_threads);
 
     std::vector<std::vector<double>> t_N(nthreads,
                                          std::vector<double>(nw, 0.0));
@@ -972,11 +965,7 @@ void scan_pair_patches(const std::vector<PairPatch>& patches,
 #pragma omp parallel num_threads(nthreads)
 #endif
     {
-#ifdef _OPENMP
-        const int tid = omp_get_thread_num();
-#else
-        const int tid = 0;
-#endif
+        const int tid = thread_id();
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic)
 #endif
@@ -1029,9 +1018,7 @@ void scan_pair_velocity(const std::vector<PairPatch>& patches,
     const std::vector<double> W_query(W_query_ptr, W_query_ptr + n_W);
     std::vector<double> tensor(6 * nw, 0.0), dos(nw, 0.0);
 #ifdef _OPENMP
-    const int nthreads =
-        num_threads > 0 ? num_threads : omp_get_max_threads();
-#pragma omp parallel num_threads(nthreads)
+#pragma omp parallel num_threads(thread_count(num_threads))
 #else
     (void)num_threads;
 #endif

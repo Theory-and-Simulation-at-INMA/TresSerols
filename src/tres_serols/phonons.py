@@ -35,7 +35,7 @@ import numpy as np
 
 from . import _core
 from ._degeneracy import ChannelPlan, DegeneracyReport
-from .exceptions import InvalidInput
+from .exceptions import InvalidInput, TresSerolsWarning
 from .grid import PhononGrid
 from .spectra import _append_doc
 
@@ -53,6 +53,67 @@ class ChannelResolved:
         return self.per_channel.sum(axis=0)
 
 
+@dataclass(frozen=True)
+class AcousticModel:
+    r"""The model of one acoustic band near :math:`\Gamma` (one and two
+    dimensions), on the window :math:`|u_a - u_{\Gamma,a}| \le u_{\max,a}`.
+
+    In one dimension :math:`W(u) = a_1 u^2 + a_2 u^4 + a_3 u^6 + a_4 u^8`
+    and ``coefficients`` is :math:`(a_1, a_2, a_3, a_4)` (``degree`` 8).
+    In two, :math:`W = \sum_k c_k\, x_1^{p_k} x_2^{d_k - p_k}` with
+    :math:`x_a = (u_a - u_{\Gamma,a}) / u_{\max,a}`, the terms ordered by
+    degree :math:`d = 2, 4, \ldots`, ``degree`` (4 or 8), and within a
+    degree by decreasing :math:`p`; ``coefficients`` is :math:`(c_k)`.
+    A flexural band has no terms of degree 2. ``misfit``: the
+    root-mean-square misfit at the window's nodes, relative to :math:`W`
+    at the window's edge (in two dimensions, its largest :math:`|W|`
+    there).
+    """
+
+    band: int
+    flexural: bool
+    degree: int
+    coefficients: tuple[float, ...]
+    u_max: tuple[float, ...]
+    misfit: float
+
+
+@dataclass(frozen=True)
+class JointAcousticModel:
+    r"""The acoustic bands' joint model near :math:`\Gamma` (two
+    dimensions): with the eigenvectors (``block``), their effective
+    dynamical matrix; otherwise the coefficients of
+    :math:`\det(W - H)`. ``degree``: the degree of :math:`\det(W -
+    H)` along a ray; ``misfit`` as in :class:`AcousticModel`."""
+
+    bands: tuple[int, ...]
+    block: bool
+    degree: int
+    u_max: tuple[float, float]
+    misfit: float
+
+
+@dataclass(frozen=True)
+class LowDimRun:
+    """What the plan of a one- or two-dimensional run did.
+
+    ``acoustic_models``: the per-band models at Gamma; ``acoustic_joint``:
+    the acoustic bands' joint model (two dimensions), or None if they are
+    modelled one by one; ``pair_squares``: the number of squares
+    integrated through each touching pair's block, by pair (b, b + 1);
+    ``notes``: what the pairs' plan found and left per band; ``sectors``:
+    with a mirror (``PhononGrid.mirror``), where each sector after the
+    first starts (the bands are numbered even sector first, each sector
+    sorted by energy, labels ``even-k`` and ``odd-k``).
+    """
+
+    acoustic_models: tuple[AcousticModel, ...] = ()
+    acoustic_joint: JointAcousticModel | None = None
+    pair_squares: dict[tuple[int, int], int] = field(default_factory=dict)
+    notes: tuple[str, ...] = ()
+    sectors: tuple[int, ...] = ()
+
+
 @dataclass(frozen=True, kw_only=True)
 class PhononRun:
     r"""What a run of either path did.
@@ -60,15 +121,14 @@ class PhononRun:
     ``channels``: a band on its own (in the cubes where it was integrated
     alone), a pair (in its block's cubes) or the acoustic bands (0, 1, 2)
     (in the :math:`\Gamma` treatment's cubes), sorted by (lowest band,
-    size); the per-channel rows are partial and add up to the totals. In
-    one and two dimensions ``report`` and ``plan`` are None; the channels
-    are the bands, and in two dimensions also the acoustic bands in their
-    joint model's window at :math:`\Gamma` (``acoustic_joint``) and each
-    pair of bands that touch in its block's squares (``pair_squares``);
-    ``acoustic_models`` describes the per-band models at :math:`\Gamma`.
-    ``stats`` holds
-    the integration statistics of each block channel; ``summary()``
-    describes what was detected and done.
+    size); the per-channel rows are partial and add up to the totals.
+    ``stats`` holds the integration statistics of each block channel;
+    ``summary()`` describes what was detected and done. In one and two
+    dimensions ``report`` and ``plan`` are None and ``lowdim`` describes
+    the plan (:class:`LowDimRun`); the channels are the bands, and in two
+    dimensions also the acoustic bands in their joint model's window at
+    :math:`\Gamma` and each pair of bands that touch in its block's
+    squares. In three dimensions ``lowdim`` is None.
     """
 
     channels: tuple[tuple[int, ...], ...]
@@ -77,26 +137,8 @@ class PhononRun:
     plan: ChannelPlan | None
     stats: dict = field(repr=False)
     warnings: tuple[str, ...] = ()
-    summary_text: str = field(default="", repr=False)
-    #: one and two dimensions: the acoustic models at Gamma, dicts with the
-    #: band, the window u_max and the misfit, and in one dimension the
-    #: coefficients a of W(u) = a1 u^2 + a2 u^4 + a3 u^6 + a4 u^8, in two the
-    #: degree and the coefficients c (see phonons_2d.hpp)
-    acoustic_models: tuple[dict, ...] = ()
-    #: two dimensions: the acoustic bands' joint model at Gamma, a dict with
-    #: the bands, whether it is their block (from the eigenvectors) or the
-    #: coefficients of det(W - H), the window u_max, the degree of det(W -
-    #: H) along a ray and the misfit; None if they are modelled one by one
-    acoustic_joint: dict | None = None
-    #: two dimensions: the number of squares integrated through each
-    #: touching pair's block, by pair (b, b + 1)
-    pair_squares: dict = field(default_factory=dict)
-    #: two dimensions: what the pairs' plan found and left per band
-    notes: tuple[str, ...] = ()
-    #: two dimensions, with a mirror (``PhononGrid.mirror``): where the odd
-    #: sector's bands start; the bands are numbered even sector first, each
-    #: sector sorted by energy (labels ``even-k``, ``odd-k``)
-    sectors: tuple[int, ...] = ()
+    lowdim: LowDimRun | None = None
+    _summary: str = field(default="", repr=False)
 
     @property
     def n_bands(self) -> int:
@@ -106,7 +148,7 @@ class PhononRun:
     def summary(self) -> str:
         """What was detected and done: the diagnosis, the plan and any
         warnings."""
-        return self.summary_text
+        return self._summary
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -428,6 +470,33 @@ _OPTIONS_DOC = r"""
 """
 
 
+def _acoustic_model(m):
+    """An acoustic model from the core's dict (a in one dimension, c and
+    the degree in two)."""
+    one = "a" in m
+    return AcousticModel(
+        band=int(m["band"]),
+        flexural=bool(m["flexural"]),
+        degree=8 if one else int(m["degree"]),
+        coefficients=tuple(float(c) for c in (m["a"] if one else m["c"])),
+        u_max=tuple(float(u) for u in np.atleast_1d(m["u_max"])),
+        misfit=float(m["misfit"]),
+    )
+
+
+def _joint_model(m):
+    """The joint acoustic model from the core's dict, or None."""
+    if m is None:
+        return None
+    return JointAcousticModel(
+        bands=tuple(int(b) for b in m["bands"]),
+        block=bool(m["block"]),
+        degree=int(m["degree"]),
+        u_max=tuple(float(u) for u in m["u_max"]),
+        misfit=float(m["misfit"]),
+    )
+
+
 def _low_supercell(supercell, dim):
     """The supercell of a one- or two-dimensional path: dim sizes (an int
     in one dimension); the three-dimensional default (1, 1, 1) means a
@@ -461,7 +530,7 @@ def _run_low(
     allowed_pairs,
     progress,
     progress_interval,
-    average_degenerate=False,
+    average_degenerate=True,
     degenerate_tolerance=1e-8,
 ):
     """The one- and two-dimensional paths (phonons_1d.hpp,
@@ -532,17 +601,19 @@ def _run_low(
         plan=None,
         stats={},
         warnings=tuple(r["warnings"]),
-        summary_text=r["summary"],
-        acoustic_models=tuple(dict(m) for m in r["acoustic_models"]),
-        acoustic_joint=(
-            None if r["acoustic_joint"] is None else dict(r["acoustic_joint"])
+        _summary=r["summary"],
+        lowdim=LowDimRun(
+            acoustic_models=tuple(
+                _acoustic_model(m) for m in r["acoustic_models"]
+            ),
+            acoustic_joint=_joint_model(r["acoustic_joint"]),
+            pair_squares={
+                (int(p[0]), int(p[1])): int(n)
+                for p, n in r["pair_squares"].items()
+            },
+            notes=tuple(r["notes"]),
+            sectors=sectors,
         ),
-        pair_squares={
-            (int(p[0]), int(p[1])): int(n)
-            for p, n in r["pair_squares"].items()
-        },
-        notes=tuple(r["notes"]),
-        sectors=sectors,
     )
     return r, shared
 
@@ -558,7 +629,7 @@ def _run(
     progress_interval=10.0,
     flexural_bands=(),
     n_flexural=0,
-    average_degenerate=False,
+    average_degenerate=True,
     degenerate_tolerance=1e-8,
     gamma_acoustic_radius,
     volume_prefactor,
@@ -600,7 +671,7 @@ def _run(
             degenerate_tolerance,
         )
         for w in r["warnings"]:
-            warnings.warn(w, stacklevel=3)
+            warnings.warn(w, TresSerolsWarning, stacklevel=3)
         return _result(path, r, shared, points, grid.shape, supercell)
     if len(flexural_bands) > 0 or n_flexural != 0:
         raise InvalidInput(
@@ -638,7 +709,7 @@ def _run(
         degenerate_tolerance=float(degenerate_tolerance),
     )
     for w in r["warnings"]:
-        warnings.warn(w, stacklevel=3)
+        warnings.warn(w, TresSerolsWarning, stacklevel=3)
     channels = tuple(tuple(int(b) for b in c) for c in r["channels"])
     labels = grid.labels or tuple(f"band-{b}" for b in range(grid.n_bands))
     stats = {p: dict(s) for p, s in r["pair_stats"].items()}
@@ -655,7 +726,7 @@ def _run(
         plan=ChannelPlan._from_core(r["plan"]),
         stats=stats,
         warnings=tuple(r["warnings"]),
-        summary_text=r["summary"],
+        _summary=r["summary"],
     )
     return _result(
         path, r, shared, points, grid.shape, tuple(int(s) for s in supercell)
@@ -885,7 +956,7 @@ def phonon_pdos(
     projected_memory_mb: float = 512.0,
     progress=None,
     progress_interval: float = 10.0,
-    average_degenerate: bool = False,
+    average_degenerate: bool = True,
     degenerate_tolerance: float = 1e-8,
 ) -> PhononPdos:
     r"""The projected DOS path: per mode :math:`a` (a row of the
@@ -934,7 +1005,7 @@ def phonon_greens_matrix(
     projected_memory_mb: float = 512.0,
     progress=None,
     progress_interval: float = 10.0,
-    average_degenerate: bool = False,
+    average_degenerate: bool = True,
     degenerate_tolerance: float = 1e-8,
 ) -> PhononGreensMatrix:
     r"""The supercell Green's matrix path: :math:`G = (W - D)^{-1}` of the
@@ -991,7 +1062,7 @@ def phonon_delta_weights(
     projected_memory_mb: float = 512.0,
     progress=None,
     progress_interval: float = 10.0,
-    average_degenerate: bool = False,
+    average_degenerate: bool = True,
     degenerate_tolerance: float = 1e-8,
 ) -> PhononDeltaWeights:
     r"""The delta-function weights path at the values ``W`` (1-D) of
@@ -1045,7 +1116,7 @@ _DEGENERATE_DOC = r"""    average_degenerate : bool
         basis of the degenerate subspace, and the weights of the bands
         integrated one by one depend on that basis; True replaces each by
         its mean over the band's degenerate group, so that the results do
-        not depend on the eigensolver's choice (default False). Bands
+        not depend on the eigensolver's choice (default True). Bands
         integrated jointly (pairs, the acoustic block) are independent of
         it already. See docs/guide/phonons.md.
     degenerate_tolerance : float

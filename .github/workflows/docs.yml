@@ -2,11 +2,9 @@ name: docs
 
 # Builds the documentation (the user guide, the gallery, whose examples run
 # here, and the API reference) as a check. Nothing is published: a
-# deployment to GitHub Pages is for when the repository is public. Runs
-# when a release tag is pushed, or by hand ("Run workflow").
+# deployment to GitHub Pages is for when the repository is public. By hand
+# only ("Run workflow", or `gh workflow run docs.yml`).
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -16,9 +14,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      # the dependencies' archives, kept between runs (as in tests.yml,
-      # under a key of their own: this build downloads only some of them,
-      # and a cache entry, once saved, is never overwritten)
+      # the dependencies' archives, kept between runs (as in the test
+      # workflows, under a key of their own: this build downloads only some
+      # of them, and a cache entry, once saved, is never overwritten)
       TRES_SEROLS_DOWNLOAD_DIR: ${{ github.workspace }}/.deps
     steps:
       - uses: actions/checkout@v4
