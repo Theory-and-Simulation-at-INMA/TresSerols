@@ -46,8 +46,8 @@ Results are `Eigen` arrays of shape (n_bands, n_energies).
 {cpp:func}`tres_serols::band_velocity_dos` returns, in a
 {cpp:struct}`tres_serols::BandVelocityDos`, the velocity-weighted DOS
 $\int (\partial E/\partial u_a)(\partial E/\partial u_b)\,\delta(E - E_n)$
-in reduced coordinates: one such array per component, (00, 11, 22, 12, 02,
-01) in three dimensions, (00, 11, 01) in two and 00 in one, and $g$ from the
+in reduced coordinates: one such array per component, (00, 11, 22, 12, 02, 01) 
+in three dimensions, (00, 11, 01) in two and 00 in one, and $g$ from the
 same points. The Cartesian tensor in $\nabla_{\mathbf k} E$ is
 $A^T M A / (2\pi)^2$, with the direct lattice vectors as the rows of $A$.
 

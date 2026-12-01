@@ -157,8 +157,8 @@ Both are generic over two-dimensional grids
 (layers; see {doc}`low_dimensional`): `values(Na, Nb, n)`,
 `eigenvectors(n, n, Na, Nb)`, `q = [i, j]`, `nodes(2, :)`, an optional
 `mirror(n, n)`, and for the integrator `acoustic_velocities(3, 3, 2, 2r +
-1, 2r + 1)`, the block of the three lowest bands at the node $\Gamma + (i
-- r - 1, j - r - 1)$; `three_phonon_options_t` then also has `n_flexural`
+1, 2r + 1)`, the block of the three lowest bands at the node 
+$\Gamma + (i - r - 1, j - r - 1)$; `three_phonon_options_t` then also has `n_flexural`
 and (for the one-shot function) `gamma_acoustic_radius`.
 `phonon_pdos`, `phonon_greens_matrix` and `phonon_delta_weights` need the
 eigenvectors. Negative

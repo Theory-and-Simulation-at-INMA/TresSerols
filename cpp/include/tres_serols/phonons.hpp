@@ -79,12 +79,16 @@ struct PhononProgress
 
 struct PhononOptions
 {
-    /// octant subdivision depth: per-band cubes, pair cubes, acoustic block
+    /// octant subdivision depth for per-band cubes
     int max_depth = 6;
+    /// octant subdivision depth for pair cubes
     int pair_max_depth = 1;
+    /// octant subdivision depth for the acoustic block
     int acoustic_max_depth = 2;
-    /// detection (see diagnose_degeneracies)
+    /// contact detection: nodes within this many cells of a contact are flagged
     double alpha = 1.0;
+    /// contact detection: a flagged cluster spanning more nodes than this
+    /// is an extended contact, if not one have a point contact
     Index max_point_span = 5;
     /// a cube needing two pairs that share a band keeps the one with the
     /// smaller gap at its corners, instead of integrating both per band
@@ -154,7 +158,7 @@ struct BlockStats
 
 struct GammaStats
 {
-    /// the isolation check (rule 4) at the nodes within `radius` of
+    /// the isolation check at the nodes within `radius` of
     /// \f$\Gamma\f$
     int radius = 0;
     double min_gap = 0.0; ///< NaN with exactly three bands
@@ -168,6 +172,9 @@ struct GammaStats
     BlockStats patches;
 };
 
+/// Bands integrated together: one band on its own, a pair of touching bands,
+/// or the three acoustic bands at \f$\Gamma\f$. The contributions 
+/// of all channels add to the total.
 using Channel = std::vector<Index>;
 
 /// What a run did: the channels, the diagnosis, the plan and statistics

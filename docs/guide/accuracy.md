@@ -54,8 +54,8 @@ far from every energy, such as the optical bands at low frequency,
 without any leaves.
 
 **Genuine non-smoothness at a critical point.** Near a 3D band extremum,
-$g(W) \propto \sqrt{W - W_0}$, so $dg/dW$ diverges as $W \to W_0$. That is
-the physics, not a numerical artifact: no finite quadrature makes a sampled
+$g(W) \propto \sqrt{W - W_0}$, so $dg/dW$ diverges as $W \to W_0$. This is
+the physics, not a numerical artifact: no finite quadrature cam make a sampled
 $g$ look smooth arbitrarily close to $W_0$.
 
 **Resolution of downstream integrals.** Because $g$ is not smoothed by a
@@ -66,6 +66,17 @@ numerical work, e.g. the trapezoidal integral of
 The sum rule and the Hilbert-transform cross-check are the right tools to
 judge whether the grid and `max_depth` are fine enough.
 
+**Results in non-primitive cells.** Band folding can reduce interpolation accuracy 
+even though the exact DOS per unit volume is unchanged. At comparable physical wavevector 
+spacing, folding mainly affects local per-band interpolation where the band ordering changes 
+across the corners or derivative stencil of a cell. Primitive cells are recommended.
+
+**The acoustic bands at $\Gamma$.** The fit needs the three branches to form
+a smooth subspace, isolated from the other bands over the stencil it reads,
+and physically consistent force constants (negative acoustic $W$ near
+$\Gamma$ signals broken rotational invariance). An error suggesting to increase
+the mesh is raised if the isolation condition is not fulfilled.
+
 ## What TresSerols does not do
 
 - It does not compute $W(\mathbf k)$ or $\nabla W(\mathbf k)$: no dynamical
@@ -75,5 +86,6 @@ judge whether the grid and `max_depth` are fine enough.
   treatment handles touching adjacent bands, but other band structures
   should be connected by continuity (e.g. eigenvector overlap) if that
   matters.
+- No treatment of polar corrections at $\Gamma$ for phonons. A polynomial interpolation 
+  cannot represent the direction-dependent optical limit at $\Gamma$
 - No detection or classification of van Hove points.
-- The cost scales as $O(n_\text{bands} \times N^3 \times n_E)$.
