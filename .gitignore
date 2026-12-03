@@ -1,0 +1,25 @@
+build/
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+*.so
+.pytest_cache/
+.DS_Store
+tres_serols_*_demo.png
+tres_serols_demo.png
+tres_serols_*_demo.pdf
+tres_serols_demo.pdf
+tres_serols_*_convergence_*.png
+tres_serols_*_convergence_*.pdf
+tres_serols_si_dos.pdf
+tres_serols_almabte_line_crosscheck.pdf
+
+# documentation build (Sphinx, Doxygen XML, the gallery sphinx-gallery
+# generates from examples/)
+docs/_build/
+docs/auto_examples/
+docs/sg_execution_times.rst
+
+# a dataset downloaded for validation/, not distributed (data/README.md)
+data/graphite/

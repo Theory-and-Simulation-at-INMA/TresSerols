@@ -1,0 +1,40 @@
+cff-version: 1.2.0
+message: "If you use TresSerols in published work, please cite the article
+  that describes it."
+type: software
+title: "TresSerols"
+abstract: "Brillouin-zone integration of densities of states and Green's
+  functions of band structures (phonons, electrons, ...) from tricubic
+  interpolation on a periodic grid."
+authors:
+  - family-names: "Carrete Montaña"
+    given-names: "Jesús"
+    orcid: "https://orcid.org/0000-0003-0971-1098"
+    affiliation: "Instituto de Nanociencia y Materiales de Aragón (INMA),
+      CSIC-Universidad de Zaragoza, Zaragoza, Spain"
+  - family-names: "Raya-Moreno"
+    given-names: "Martí"
+    orcid: "https://orcid.org/0000-0001-6190-9769"
+    affiliation: "Department of Physics and CSMB, Humboldt-Universität zu
+      Berlin, Berlin, Germany"
+version: "1.0.0"
+doi: "10.5281/zenodo.24716915"
+license: Apache-2.0
+repository-code: "https://github.com/Theory-and-Simulation-at-INMA/TresSerols"
+keywords:
+  - Brillouin-zone integration
+  - density of states
+  - Green's function
+  - phonons
+  - tricubic interpolation
+preferred-citation:
+  type: article
+  title: "TresSerols: High-Fidelity Band Integration for Densities of
+    States, Green’s Functions, and Phonon Scattering"
+  authors:
+    - family-names: "Carrete Montaña"
+      given-names: "Jesús"
+      orcid: "https://orcid.org/0000-0003-0971-1098"
+    - family-names: "Raya-Moreno"
+      given-names: "Martí"
+      orcid: "https://orcid.org/0000-0001-6190-9769"

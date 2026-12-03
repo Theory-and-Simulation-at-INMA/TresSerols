@@ -1,0 +1,65 @@
+name: docs
+
+# Builds the documentation (the user guide, the gallery, whose examples run
+# here, and the API reference) as a check and, when run with "deploy",
+# publishes it on GitHub Pages (Settings, Pages, Source: GitHub Actions).
+# By hand only ("Run workflow", or `gh workflow run docs.yml`, with
+# `-f deploy=true` to publish).
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Publish the documentation on GitHub Pages"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # the dependencies' archives, kept between runs (as in the test
+      # workflows, under a key of their own: this build downloads only some
+      # of them, and a cache entry, once saved, is never overwritten)
+      TRES_SEROLS_DOWNLOAD_DIR: ${{ github.workspace }}/.deps
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-docs-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Doxygen, and LaTeX with dvisvgm for the formulas
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build doxygen dvisvgm \
+            texlive-latex-base texlive-latex-extra texlive-fonts-extra
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build
+        run: uv run --group docs sphinx-build -W --keep-going docs docs/_build/html
+
+      - name: Upload the site
+        if: inputs.deploy
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/_build/html
+
+  deploy:
+    needs: build
+    if: inputs.deploy
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

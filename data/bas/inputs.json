@@ -1,0 +1,33 @@
+{
+  "source": "https://doi.org/10.5281/zenodo.4453192",
+  "publication": "10.1038/s41524-021-00519-3",
+  "supercell": [
+    5,
+    5,
+    5
+  ],
+  "kind": "substitution",
+  "defect": "neutral C_B",
+  "archive_directory": "Data_BAs/Defect_data/input/neutral/C_B/",
+  "representation": "Exact original arrays, losslessly compressed",
+  "original_sha256": {
+    "POSCAR": "444b32fdf6737187daa42f364fee0d0a41413f7707925240993531c2ebb3f261",
+    "DEFECT": "bf87af8a5ba5346dcee16f4e24f62d5c109496d797c96066ddb8dab2945a9c8c",
+    "FORCE_CONSTANTS": "f40ee6954c1fd50a21f384e1134fd0db2afdddaa3559cb785ae8a3237c1241d3",
+    "FORCE_CONSTANTS_DEF": "e79e1530c8fa16ed22955d14c295787a267f71c24cc7e9e952ffded80b17b251"
+  },
+  "files": {
+    "DEFECT": {
+      "sha256": "bf87af8a5ba5346dcee16f4e24f62d5c109496d797c96066ddb8dab2945a9c8c"
+    },
+    "FORCE_CONSTANTS_DEF.npz": {
+      "sha256": "1a7345445173df890db208fa42da507af418e8aba8e16066dab9c79f313d4c30"
+    },
+    "POSCAR": {
+      "sha256": "444b32fdf6737187daa42f364fee0d0a41413f7707925240993531c2ebb3f261"
+    },
+    "FORCE_CONSTANTS.npz": {
+      "sha256": "f235e9463ec9950f39cfccc049545677a865d01ab0b99451a21b9deb9da7243f"
+    }
+  }
+}

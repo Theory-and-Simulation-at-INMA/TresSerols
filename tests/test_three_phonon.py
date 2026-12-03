@@ -1,0 +1,88 @@
+"""
+The delta-function weights of three-phonon processes
+(tres_serols.three_phonon_weights) on a two-atom crystal with optical
+bands: normalization (cones included), the dense form, and errors.
+"""
+
+import numpy as np
+import pytest
+from fixtures import cscl_crystal
+
+from tres_serols import (
+    InvalidInput,
+    PhononGrid,
+    ThreePhononIntegrator,
+    acoustic_velocity_box,
+    three_phonon_weights,
+)
+
+
+@pytest.fixture(scope="module")
+def grid():
+    W, gW, U, V = cscl_crystal().grid_data(6)
+    return PhononGrid(W, gW, eigenvectors=U, velocity_matrices=V)
+
+
+def test_each_composite_band_holds_one_state(grid):
+    # emission: E_jk = omega_j(q') + omega_k(q - q') >= 0; integrated over
+    # omega, the weights of each (j, k) add up to the zone's volume
+    n = grid.n_bands
+    top = 2.0 * np.sqrt(grid.values.max()) * 1.01
+    omega = np.linspace(0.0, top, 500)
+    r = three_phonon_weights(grid, (2, 1, 0), -1, omega)
+    assert r.n_cone_cells_integrated > 0
+    assert np.all(r.value > 0)
+    g = np.zeros((n, n, len(omega)))
+    w = np.repeat(np.arange(len(omega)), np.diff(r.start))
+    np.add.at(g, (r.second, r.third, w), r.value)
+    states = np.trapezoid(g, omega, axis=-1)
+    assert np.allclose(states, 1.0, atol=0.01), states
+
+
+def test_dense_form(grid):
+    omega = np.sqrt(grid.values[:, 2, 2, 1])
+    omega = omega[omega > 0]
+    r = three_phonon_weights(grid, (2, 2, 1), 1, omega, volume_prefactor=2.0)
+    d = r.dense(grid.n_bands, grid.shape)
+    assert d.shape == (len(omega), grid.n_bands, grid.n_bands) + grid.shape
+    assert np.isclose(d.sum(), r.value.sum())
+    e = len(r.value) // 2
+    w = np.searchsorted(r.start, e, side="right") - 1
+    assert d[(w, r.second[e], r.third[e]) + tuple(r.node[e])] == r.value[e]
+    # the prefactor multiplies every weight
+    r1 = three_phonon_weights(grid, (2, 2, 1), 1, omega)
+    assert np.allclose(r.value, 2.0 * r1.value, rtol=1e-14, atol=0)
+
+
+def test_integrator(grid):
+    # built once from the acoustic blocks around Gamma alone, the
+    # integrator answers queries as the one-shot function does
+    box = acoustic_velocity_box(grid)
+    assert box.shape == (5, 5, 5, 3, 3, 3)
+    bare = PhononGrid(
+        grid.values, grid.gradients, eigenvectors=grid.eigenvectors
+    )
+    integrator = ThreePhononIntegrator(bare, box)
+    assert integrator.model_residual > 0
+    # what the input held at Gamma, where the acoustic bands are set to 0
+    assert len(integrator.notes) == 1 and not integrator.warnings
+    for q, sign in [((2, 1, 0), -1), ((3, 3, 1), 1)]:
+        omega = np.sqrt(grid.values[(slice(None),) + q])
+        omega = omega[omega > 0]
+        a = integrator.weights(q, sign, omega)
+        b = three_phonon_weights(grid, q, sign, omega)
+        assert np.array_equal(a.start, b.start)
+        assert np.array_equal(a.node, b.node)
+        assert np.array_equal(a.value, b.value)
+
+
+def test_errors(grid):
+    with pytest.raises(InvalidInput, match="eigenvectors"):
+        three_phonon_weights(
+            PhononGrid(grid.values, grid.gradients), (1, 0, 0), 1, [1.0]
+        )
+    with pytest.raises(InvalidInput, match="sign"):
+        three_phonon_weights(grid, (1, 0, 0), 2, [1.0])
+    line = PhononGrid(grid.values[:, :, 0, 0], grid.gradients[:, :, 0, 0, :1])
+    with pytest.raises(InvalidInput, match="two-dimensional"):
+        three_phonon_weights(line, (1,), 1, [1.0])

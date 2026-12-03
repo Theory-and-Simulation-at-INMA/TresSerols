@@ -1,0 +1,86 @@
+[build-system]
+requires = ["scikit-build-core==1.0.3", "pybind11==3.1.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "tres_serols"
+version = "1.0.0"
+description = "Brillouin-zone integration of densities of states and Green's functions of band structures (phonons, electrons, ...) from tricubic interpolation on a periodic grid"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "licenses/*"]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=1.23",
+    "scipy>=1.9",  # hilbert_transform_re
+]
+
+[project.urls]
+Homepage = "https://theory-and-simulation-at-inma.github.io/TresSerols/"
+Documentation = "https://theory-and-simulation-at-inma.github.io/TresSerols/"
+Repository = "https://github.com/Theory-and-Simulation-at-INMA/TresSerols"
+Issues = "https://github.com/Theory-and-Simulation-at-INMA/TresSerols/issues"
+
+[dependency-groups]
+dev = [
+    "pytest==9.1.1",
+    "phonopy==4.5.0",
+    "phonors==0.4.0",  # phonopy 4.5.0 breaks with phonors 0.9.0
+    "matplotlib==3.11.2",
+    "pre-commit",
+    "pytest-xdist==3.8.0",
+    # validation/boltztrap2_si_dos.py (built from source: about a minute)
+    "BoltzTraP2==26.11.5",
+]
+# the documentation (docs/, Sphinx; the C and C++ API also need Doxygen)
+docs = [
+    "sphinx==8.2.3",
+    "furo==2025.12.19",
+    "myst-parser==5.1.0",
+    "breathe==5.0.0",
+    "sphinx-copybutton==0.5.2",
+    "sphinx-gallery==0.19.0",
+    "matplotlib==3.11.2",
+    "phonopy==4.5.0",
+    "phonors==0.4.0",  # phonopy 4.5.0 breaks with phonors 0.9.0
+]
+
+[tool.scikit-build]
+wheel.packages = ["src/tres_serols"]
+# the source distribution: the library, its tests, the examples and the
+# silicon data they use; not the 1D/2D force constants, the data of
+# validation/ (TiNiSn, BAs and the downloaded graphite), its comparisons
+# or the docs
+sdist.exclude = [
+    "data/graphene/",
+    "data/MoS2_monolayer/",
+    "data/WS2_nanotube_6_6/",
+    "data/tinisn/",
+    "data/bas/",
+    "data/graphite/",
+    "validation/",
+    "docs/",
+]
+build-dir = "build/{wheel_tag}"
+cmake.build-type = "Release"
+cmake.define.TRES_SEROLS_BUILD_PYTHON = "ON"
+# -march=native: off (no speed-up measured, and machine-dependent rounding;
+# see docs/guide/installation.md); wheels for distribution must keep it off
+cmake.define.TRES_SEROLS_NATIVE = "OFF"
+
+[tool.scikit-build.editable]
+mode = "redirect"
+rebuild = false
+
+[tool.isort]
+profile = "black"
+line_length = 79
+
+[tool.black]
+line_length = 79
+target-version = ["py312"]
+
+[tool.pytest.ini_options]
+# a warning of the library's own that no test expects (pytest.warns) fails
+# the test; other packages' warnings are only reported
+filterwarnings = ["error::tres_serols.TresSerolsWarning"]

@@ -1,0 +1,31 @@
+repos:
+-   repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+    -   id: end-of-file-fixer
+        # the datasets are kept byte for byte as published (data/README.md)
+        exclude: ^data/.*/(POSCAR|FORCE_|DEFECT)
+    -   id: check-added-large-files
+        args: [--maxkb=10000]
+-   repo: https://github.com/psf/black-pre-commit-mirror
+    rev: 26.5.1
+    hooks:
+    -   id: black
+        args: [--line-length=79]
+        types: [python]
+-   repo: https://github.com/pycqa/isort
+    rev: 9.0.1
+    hooks:
+    -   id: isort
+        args: [--line-length=79, --profile=black]
+        types: [python]
+-   repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v23.1.1
+    hooks:
+    -   id: clang-format
+        types_or: [c++, c]
+-   repo: https://github.com/fortran-lang/fprettify
+    rev: 71781aaaa0cd513e0e25093a3b69fbdd778e8409  # v0.3.7
+    hooks:
+    -   id: fprettify
+        args: [--config-file, .fprettify.rc]

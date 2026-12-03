@@ -1,0 +1,15 @@
+# The installed tres_serols: the shared library (target
+# tres_serols::tres_serols, with OpenBLAS, fmt and the OpenMP runtime
+# inside it; its C++ headers need Eigen on the include path) and,
+# if it was built, the Fortran interface (tres_serols::fortran, whose
+# module files only work with the Fortran compiler that built them:
+# tres_serols_Fortran_COMPILER).
+@PACKAGE_INIT@
+
+set(tres_serols_FORTRAN @TRES_SEROLS_BUILD_FORTRAN@)
+set(tres_serols_Fortran_COMPILER
+    "@CMAKE_Fortran_COMPILER_ID@ @CMAKE_Fortran_COMPILER_VERSION@")
+set(tres_serols_fortran_FOUND ${tres_serols_FORTRAN})
+
+include("${CMAKE_CURRENT_LIST_DIR}/tres_serolsTargets.cmake")
+check_required_components(tres_serols)

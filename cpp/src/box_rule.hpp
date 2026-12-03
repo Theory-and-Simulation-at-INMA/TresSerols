@@ -1,0 +1,199 @@
+// Tensor Gauss-Legendre rules over a box for integrands with poles off the
+// box (energies far from a patch's range), for the per-band scans
+// (quadrature.cpp): the tricubic patches' values on the rule's grid and
+// the corner weights' contraction over them.
+//
+// The rule is chosen there (box_far_rule) from a rigorous bound: on the
+// polyellipse E_r^3 (the box mapped to [0, 1]^3, foci 0 and 1 along each
+// axis) |t| + |1 - t| <= a = (r + 1/r) / 2, so a tricubic deviates from
+// the center of its Bernstein range by at most its half-range times a^9. If the integrand stays below M(r) there, the tensor rule's
+// error is at most three times the one-dimensional bound (32/15) M r^{-2n}
+// / (r^2 - 1), times the box's volume.
+#pragma once
+
+#include "line_tools.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <vector>
+
+namespace tres_serols::box
+{
+
+// The phase of a supercell Green's function's corner weights, per R
+// (theta[r] = 2 pi R / N per axis): e^{-i theta.b_c} per corner; per axis,
+// the distinct theta[a] (and each R's index among them) and the largest
+// |theta[a]|.
+struct PhaseTables
+{
+    const std::vector<std::array<double, 3>>& theta;
+    std::vector<std::array<std::complex<double>, 8>> back;
+    std::array<std::vector<double>, 3> values;
+    std::array<std::vector<int>, 3> index;
+    std::array<double, 3> max_abs{};
+
+    explicit PhaseTables(
+        const std::vector<std::array<double, 3>>& theta_)
+        : theta(theta_)
+    {
+        back.reserve(theta.size());
+        for (const auto& th : theta) {
+            std::array<std::complex<double>, 8> b8;
+            for (int c = 0; c < 8; ++c)
+                b8[c] = std::polar(1.0, -(th[0] * (c >> 2) +
+                                          th[1] * ((c >> 1) & 1) +
+                                          th[2] * (c & 1)));
+            back.push_back(b8);
+            for (int a = 0; a < 3; ++a) {
+                std::vector<double>& v = values[a];
+                const auto it = std::find(v.begin(), v.end(), th[a]);
+                index[a].push_back(int(it - v.begin()));
+                if (it == v.end())
+                    v.push_back(th[a]);
+                max_abs[a] = std::max(max_abs[a], std::abs(th[a]));
+            }
+        }
+    }
+};
+
+// The estimated cost of one PhaseContraction::add (complex multiply-adds):
+// the contractions along the last two axes, then one sum per (R, c).
+inline double contraction_cost(int rule, const PhaseTables& t)
+{
+    const double n = line::GAUSS_RULE_SIZES[rule];
+    const double m1 = 2.0 * double(t.values[1].size()),
+                 m2 = 2.0 * double(t.values[2].size());
+    return n * n * n * m2 + n * n * m1 * m2 +
+           8.0 * n * double(t.theta.size());
+}
+
+// The corner weights of an integrand f given at a box's tensor nodes of
+// a rule: per (R, corner c), e^{-i theta.b_c} sum_ijk w_i w_j w_k phi_c(x)
+// e^{i theta.x} f(x) (times the box's volume), contracted axis by axis:
+// per axis the nodes times the trilinear factor and the phase of each
+// distinct theta[a], along the last axis, then the middle one, then summed
+// along the first for each (R, c).
+class PhaseContraction
+{
+public:
+    PhaseContraction(const PhaseTables& t,
+                     const std::array<double, 3>& lo,
+                     const std::array<double, 3>& hi, int rule)
+        : t_(t)
+    {
+        const line::GaussRule01& g = line::gauss_rule01(rule);
+        n_ = g.x.size();
+        for (int a = 0; a < 3; ++a) {
+            // basis[a][i m_a + b K_a + k] = s_a w_i phi_b(x_i)
+            // e^{i theta_k x_i}
+            const std::size_t K = t.values[a].size();
+            m_[a] = 2 * K;
+            basis_[a].resize(n_ * m_[a]);
+            const double s = hi[a] - lo[a];
+            for (std::size_t i = 0; i < n_; ++i) {
+                const double x = lo[a] + s * g.x[i];
+                for (int b = 0; b < 2; ++b)
+                    for (std::size_t k = 0; k < K; ++k)
+                        basis_[a][i * m_[a] + b * K + k] =
+                            s * g.w[i] * (b ? x : 1.0 - x) *
+                            std::polar(1.0, t.values[a][k] * x);
+            }
+        }
+        along2_.resize(n_ * n_ * m_[2]);
+        along1_.resize(n_ * m_[1] * m_[2]);
+    }
+
+    // f[(i n + j) n + k] (real or complex); out[(r 8 + c) stride] +=
+    template<class F>
+    void add(const F* f, std::complex<double>* out, std::size_t stride)
+    {
+        const std::size_t n = n_;
+        const std::array<std::size_t, 3>& m = m_;
+        // along2[(i n + j) m2 + q] = sum_k f[ijk] basis2[k, q]
+        std::fill(along2_.begin(), along2_.end(),
+                  std::complex<double>(0.0));
+        for (std::size_t ij = 0; ij < n * n; ++ij) {
+            std::complex<double>* o = &along2_[ij * m[2]];
+            for (std::size_t k = 0; k < n; ++k) {
+                const F v = f[ij * n + k];
+                const std::complex<double>* b = &basis_[2][k * m[2]];
+                for (std::size_t q = 0; q < m[2]; ++q)
+                    o[q] += v * b[q];
+            }
+        }
+        // along1[(i m1 + p) m2 + q] = sum_j basis1[j, p]
+        // along2[(i n + j) m2 + q]
+        std::fill(along1_.begin(), along1_.end(),
+                  std::complex<double>(0.0));
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j) {
+                const std::complex<double>* src =
+                    &along2_[(i * n + j) * m[2]];
+                for (std::size_t p = 0; p < m[1]; ++p) {
+                    const std::complex<double> b =
+                        basis_[1][j * m[1] + p];
+                    std::complex<double>* o =
+                        &along1_[(i * m[1] + p) * m[2]];
+                    for (std::size_t q = 0; q < m[2]; ++q)
+                        o[q] += b * src[q];
+                }
+            }
+        for (std::size_t r = 0; r < t_.theta.size(); ++r)
+            for (int cc = 0; cc < 8; ++cc) {
+                const std::size_t i0 =
+                    (cc >> 2) * t_.values[0].size() + t_.index[0][r];
+                const std::size_t i1 =
+                    ((cc >> 1) & 1) * t_.values[1].size() +
+                    t_.index[1][r];
+                const std::size_t i2 =
+                    (cc & 1) * t_.values[2].size() + t_.index[2][r];
+                std::complex<double> sum = 0.0;
+                for (std::size_t i = 0; i < n; ++i)
+                    sum += basis_[0][i * m[0] + i0] *
+                           along1_[(i * m[1] + i1) * m[2] + i2];
+                out[(r * 8 + cc) * stride] += t_.back[r][cc] * sum;
+            }
+    }
+
+private:
+    const PhaseTables& t_;
+    std::size_t n_;
+    std::array<std::size_t, 3> m_;
+    std::array<std::vector<std::complex<double>>, 3> basis_;
+    std::vector<std::complex<double>> along2_, along1_;
+};
+
+// The tricubic c (64 power-basis coefficients, c[i*16 + j*4 + k]) on the
+// box's tensor grid of the rule, [(i n + j) n + k].
+inline void values(const double c[64], const std::array<double, 3>& lo,
+                   const std::array<double, 3>& hi, int rule,
+                   std::vector<double>& out)
+{
+    const line::GaussRule01& g = line::gauss_rule01(rule);
+    const std::size_t n = g.x.size();
+    out.resize(n * n * n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double x = lo[0] + (hi[0] - lo[0]) * g.x[i];
+        double cx[16]; // contracted along the first axis
+        for (int q = 0; q < 16; ++q)
+            cx[q] = ((c[48 + q] * x + c[32 + q]) * x + c[16 + q]) * x +
+                    c[q];
+        for (std::size_t j = 0; j < n; ++j) {
+            const double y = lo[1] + (hi[1] - lo[1]) * g.x[j];
+            double cy[4];
+            for (int s = 0; s < 4; ++s)
+                cy[s] =
+                    ((cx[12 + s] * y + cx[8 + s]) * y + cx[4 + s]) * y +
+                    cx[s];
+            for (std::size_t k = 0; k < n; ++k) {
+                const double z = lo[2] + (hi[2] - lo[2]) * g.x[k];
+                out[(i * n + j) * n + k] =
+                    ((cy[3] * z + cy[2]) * z + cy[1]) * z + cy[0];
+            }
+        }
+    }
+}
+
+} // namespace tres_serols::box
