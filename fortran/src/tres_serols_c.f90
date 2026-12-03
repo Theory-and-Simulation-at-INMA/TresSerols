@@ -108,6 +108,7 @@ module tres_serols_c
         integer(c_int) :: num_threads
         integer(c_int) :: n_flexural
         integer(c_int) :: gamma_acoustic_radius
+        integer(c_int) :: nonanalytic_at_gamma
     end type tsrls_three_phonon_options
 
     !> The phonon bands plus optional eigenvectors[i, j, k, r, n] and
@@ -169,6 +170,7 @@ module tres_serols_c
         real(c_double) :: progress_interval
         integer(c_int) :: average_degenerate
         real(c_double) :: degenerate_tolerance
+        integer(c_int) :: nonanalytic_at_gamma
     end type tsrls_phonon_options
 
     !> The progress of a projected path, passed to the

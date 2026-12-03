@@ -8,6 +8,7 @@
 #include "gamma.hpp"
 #include "pair_quadrature.hpp"
 #include "phonon_setup.hpp"
+#include "polar_gamma.hpp"
 #include "tres_serols/errors.hpp"
 
 #include <boost/math/constants/constants.hpp>
@@ -349,6 +350,164 @@ PhononSetup phonon_setup(const PhononGrid& grid,
         plan.acoustic_rejected_cubes = std::move(rejected);
     }
 
+    // --- non-analytic at Gamma: every band but the acoustic ones ---
+    std::optional<std::array<Index, 3>> polar_node;
+    std::vector<Index> treated;
+    if (options.nonanalytic_at_gamma) {
+        std::optional<std::array<Index, 3>> node = gamma_node;
+        if (!node) {
+            try {
+                node = gamma::gamma_node(shape, grid.offset);
+            }
+            catch (const InvalidInput&) {
+                throw InvalidInput(
+                    "nonanalytic_at_gamma needs Gamma as "
+                    "a node of the grid");
+            }
+        }
+        if (shape[0] < 7 || shape[1] < 7 || shape[2] < 7)
+            throw InvalidInput("nonanalytic_at_gamma needs at least 7 "
+                               "nodes along each axis");
+        polar_node = node;
+        // the acoustic bands (zero at Gamma) stay with their block, or
+        // with the cubes without it: their value at Gamma is not fitted,
+        // and a fit a hair below zero would make omega vanish away from
+        // Gamma
+        const auto [g0, g1, g2] = *node;
+        double scale = 0.0;
+        for (Index b = 0; b < n_bands; ++b)
+            for (Index i = 0; i < shape[0]; ++i)
+                for (Index j = 0; j < shape[1]; ++j)
+                    for (Index k = 0; k < shape[2]; ++k)
+                        scale = std::max(
+                            scale,
+                            std::abs(grid.bands.value(b, i, j, k)));
+        for (Index b = gamma_node ? 3 : 0; b < n_bands; ++b)
+            if (std::abs(grid.bands.value(b, g0, g1, g2)) >
+                1e-6 * scale)
+                treated.push_back(b);
+        // more than two bands degenerate at Gamma stay with the patches
+        std::vector<polar::GammaLimits> limits;
+        std::vector<double> at_gamma;
+        for (Index b : treated)
+            limits.push_back(polar::gamma_limits(
+                polar::band_model(bands, b, *node)));
+        for (Index b : treated)
+            at_gamma.push_back(bands.value(b, g0, g1, g2));
+        std::vector<std::uint8_t> crowded(n_bands, 0);
+        for (const auto& group :
+             polar::crowded_at_gamma(limits, at_gamma)) {
+            std::vector<Index> members;
+            for (std::size_t i : group) {
+                members.push_back(treated[i]);
+                crowded[treated[i]] = 1;
+            }
+            warn(polar::crowded_warning(members));
+        }
+        treated.erase(
+            std::remove_if(treated.begin(), treated.end(),
+                           [&](Index b) { return crowded[b]; }),
+            treated.end());
+    }
+    std::vector<polar::PairModelOf<polar::HybridModel<3>>> polar_pairs;
+    if (!treated.empty()) {
+        // the bands' cubes within two steps of Gamma go to their models
+        // (beyond them no patch reads the Gamma node)
+        const GridMask box = gamma::box_cubes(shape, *polar_node);
+        auto is_treated = [&](Index b) {
+            return std::find(treated.begin(), treated.end(), b) !=
+                   treated.end();
+        };
+        // two adjacent treated bands through their block's model when it
+        // follows them at the fit's nodes better than their own models do
+        // (with eigenvectors, and a frame that holds over the fit's
+        // nodes): the pairs disjoint, the largest gain first
+        std::vector<std::uint8_t> in_pair(n_bands, 0);
+        if (block_in) {
+            std::vector<std::pair<
+                double, polar::PairModelOf<polar::HybridModel<3>>>>
+                candidates;
+            for (Index b = 0; b + 1 < n_bands; ++b) {
+                if (!is_treated(b) || !is_treated(b + 1))
+                    continue;
+                polar::PairModelOf<polar::HybridModel<3>> model =
+                    polar::pair_model(bands, *block_in, b, *polar_node,
+                                      gradient_options);
+                if (model.overlap < options.min_overlap)
+                    continue;
+                const double gain = polar::pair_gain(
+                    model, polar::band_model(bands, b, *polar_node),
+                    polar::band_model(bands, b + 1, *polar_node));
+                if (gain > 1.0)
+                    candidates.push_back({gain, std::move(model)});
+            }
+            std::stable_sort(candidates.begin(), candidates.end(),
+                             [](const auto& a, const auto& b) {
+                                 return a.first > b.first;
+                             });
+            for (auto& [gain, model] : candidates) {
+                const Index b = model.band;
+                if (in_pair[b] || in_pair[b + 1])
+                    continue;
+                const polar::RangeCheck r = polar::check_range(model);
+                if (!r.ok) {
+                    warn(polar::range_warning(
+                        fmt::format("the pair ({}, {})", b, b + 1), r));
+                    continue;
+                }
+                in_pair[b] = in_pair[b + 1] = 1;
+                polar_pairs.push_back(std::move(model));
+            }
+            treated.erase(std::remove_if(
+                              treated.begin(), treated.end(),
+                              [&](Index b) { return in_pair[b] != 0; }),
+                          treated.end());
+        }
+        // a band whose model fails the range check goes through the
+        // patches near Gamma
+        treated.erase(
+            std::remove_if(treated.begin(), treated.end(),
+                           [&](Index b) {
+                               const polar::RangeCheck r =
+                                   polar::check_range(polar::band_model(
+                                       bands, b, *polar_node));
+                               if (!r.ok)
+                                   warn(polar::range_warning(
+                                       fmt::format("band {}", b), r));
+                               return !r.ok;
+                           }),
+            treated.end());
+        auto in_box_model = [&](Index b) {
+            return is_treated(b) || in_pair[b];
+        };
+        // any other pair with such a band leaves the box, its bands going
+        // per band there
+        std::map<BandPair, GridMask> pairs;
+        for (auto& [pair, mask] : plan.pair_cubes) {
+            if (in_box_model(pair[0]) || in_box_model(pair[1]))
+                for (Index p = 0; p < n_cubes; ++p)
+                    if (mask[p] && box[p]) {
+                        mask[p] = 0;
+                        for (Index b : pair)
+                            plan.single_cubes[b * n_cubes + p] = 1;
+                    }
+            if (any(mask))
+                pairs.emplace(pair, std::move(mask));
+        }
+        plan.pair_cubes = std::move(pairs);
+        for (Index b = 0; b < n_bands; ++b)
+            if (in_box_model(b))
+                for (Index p = 0; p < n_cubes; ++p)
+                    if (box[p])
+                        plan.single_cubes[b * n_cubes + p] = 0;
+        // the acoustic block keeps its cubes
+        if (plan.acoustic_cubes)
+            for (Index b = 0; b < 3; ++b)
+                for (Index p = 0; p < n_cubes; ++p)
+                    if ((*plan.acoustic_cubes)[p])
+                        plan.single_cubes[b * n_cubes + p] = 0;
+    }
+
     // --- pairs: the blocks' patches, where the subspace is smooth ---
     std::map<BandPair, blocks::PairPatches> pair_patches;
     if (!plan.pair_cubes.empty() && !block_in) {
@@ -412,6 +571,9 @@ PhononSetup phonon_setup(const PhononGrid& grid,
     setup.acoustic_list = std::move(acoustic_list);
     setup.acoustic = std::move(acoustic);
     setup.pair_patches = std::move(pair_patches);
+    setup.polar_node = polar_node;
+    setup.polar_bands = std::move(treated);
+    setup.polar_pairs = std::move(polar_pairs);
     return setup;
 }
 
@@ -463,6 +625,23 @@ PhononIntegrals phonon_integrals(
             per_channel[{b}] = {s.N.row(b).transpose(),
                                 s.dos.row(b).transpose(),
                                 s.re_g.row(b).transpose()};
+    }
+
+    // the bands that jump at Gamma, in the box around it
+    if (!setup.polar_bands.empty()) {
+        const std::vector<double> e(energies.data(),
+                                    energies.data() + n_e);
+        for (Index b : setup.polar_bands) {
+            const polar::ModelIntegral r = polar::integrate(
+                polar::band_model(bands, b, *setup.polar_node), e,
+                want_re_g, options.num_threads);
+            ChannelResult& c = per_channel[{b}];
+            for (Index w = 0; w < n_e; ++w) {
+                c.N[w] += scale * r.N[w];
+                c.dos[w] += scale * r.dos[w];
+                c.re_g[w] += scale * r.re_g[w];
+            }
+        }
     }
 
     std::map<BandPair, BlockStats> pair_stats;
@@ -532,6 +711,28 @@ PhononIntegrals phonon_integrals(
         }
         per_channel[{0, 1, 2}] = std::move(r);
         gamma_stats = gs;
+    }
+
+    // the pairs through their blocks' polar fits, in the box around Gamma
+    if (!setup.polar_pairs.empty()) {
+        const std::vector<double> e(energies.data(),
+                                    energies.data() + n_e);
+        for (const polar::PairModelOf<polar::HybridModel<3>>& m :
+             setup.polar_pairs) {
+            const polar::ModelIntegral r =
+                polar::integrate(m, e, want_re_g, options.num_threads);
+            const Channel ch{m.band, m.band + 1};
+            if (!per_channel.count(ch))
+                per_channel[ch] = {Eigen::VectorXd::Zero(n_e),
+                                   Eigen::VectorXd::Zero(n_e),
+                                   Eigen::VectorXd::Zero(n_e)};
+            ChannelResult& c = per_channel[ch];
+            for (Index w = 0; w < n_e; ++w) {
+                c.N[w] += scale * r.N[w];
+                c.dos[w] += scale * r.dos[w];
+                c.re_g[w] += scale * r.re_g[w];
+            }
+        }
     }
 
     // --- channels, sorted by (lowest band, size) ---------------------
@@ -645,6 +846,19 @@ PhononVelocityDos phonon_velocity_dos(
             factor * Eigen::Map<const Eigen::VectorXd>(dos.data(), n_e);
         return r;
     };
+    if (!setup.polar_bands.empty()) {
+        const std::vector<double> e(W.data(), W.data() + n_e);
+        for (Index b : setup.polar_bands) {
+            const polar::ModelVelocity mv = polar::integrate_velocity(
+                polar::band_model(*setup.bands, b, *setup.polar_node),
+                e, options.num_threads);
+            const Result add = from_scan(mv.tensor, mv.dos, scale);
+            Result& r = per_channel.at({b});
+            for (int q = 0; q < 6; ++q)
+                r.t[q] += add.t[q];
+            r.dos += add.dos;
+        }
+    }
     for (const auto& [pair, pp] : setup.pair_patches) {
         const GridMask& mask = plan.pair_cubes.at(pair);
         std::vector<PairPatch> patches;
@@ -659,6 +873,24 @@ PhononVelocityDos phonon_velocity_dos(
                            options.pair_max_depth, options.num_threads,
                            t.data(), dos.data());
         per_channel[{pair[0], pair[1]}] = from_scan(t, dos, scale);
+    }
+    if (!setup.polar_pairs.empty()) {
+        const std::vector<double> e(W.data(), W.data() + n_e);
+        for (const polar::PairModelOf<polar::HybridModel<3>>& m :
+             setup.polar_pairs) {
+            const polar::ModelVelocity mv =
+                polar::integrate_velocity(m, e, options.num_threads);
+            const Result add = from_scan(mv.tensor, mv.dos, scale);
+            const Channel ch{m.band, m.band + 1};
+            if (!per_channel.count(ch)) {
+                per_channel[ch] = add;
+                continue;
+            }
+            Result& r = per_channel.at(ch);
+            for (int q = 0; q < 6; ++q)
+                r.t[q] += add.t[q];
+            r.dos += add.dos;
+        }
     }
     if (setup.gamma_node) {
         const gamma::ModelVelocity m = gamma::integrate_model_velocity(

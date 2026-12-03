@@ -243,6 +243,22 @@ TEST(ThreePhonon, CInterfaceMatchesCpp)
     EXPECT_EQ(n_integrated, ref.n_cone_cells_integrated);
     EXPECT_EQ(residual, ref.model_residual);
 
+    // nonanalytic_at_gamma reaches the library (the crystal's bands are
+    // all acoustic, so it changes nothing here)
+    EXPECT_EQ(o.nonanalytic_at_gamma, 0);
+    o.nonanalytic_at_gamma = 1;
+    ASSERT_EQ(tsrls_three_phonon_weights(&g, q, 1, omega, 3, &o, &h),
+              TSRLS_OK);
+    ThreePhononOptions on;
+    on.nonanalytic_at_gamma = true;
+    const ThreePhononWeights ref_on = three_phonon_weights(
+        c.grid(), {2, 2, 1}, 1,
+        Eigen::Map<const Eigen::VectorXd>(omega, 3), on);
+    EXPECT_EQ(tsrls_three_phonon_result_count(h),
+              Index(ref_on.value.size()));
+    tsrls_three_phonon_result_free(h);
+    o.nonanalytic_at_gamma = 0;
+
     // the integrator, from the acoustic blocks around Gamma alone
     const std::vector<std::complex<double>> box =
         acoustic_velocity_box(c.grid());

@@ -747,6 +747,7 @@ void tsrls_phonon_options_default(tsrls_phonon_options* options)
     options->progress_interval = d.progress_interval;
     options->average_degenerate = d.average_degenerate ? 1 : 0;
     options->degenerate_tolerance = d.degenerate_tolerance;
+    options->nonanalytic_at_gamma = d.nonanalytic_at_gamma ? 1 : 0;
 }
 
 int tsrls_progress_stderr(const tsrls_phonon_progress* p, void*)
@@ -829,12 +830,14 @@ void set_progress(const tsrls_phonon_options& o,
     po.progress_interval = o.progress_interval;
 }
 
-// The degenerate groups' averaging of the C options, into po.
+// The degenerate groups' averaging and the treatment of bands
+// non-analytic at Gamma of the C options, into po.
 void set_degenerate(const tsrls_phonon_options& o,
                     tres_serols::PhononOptions& po)
 {
     po.average_degenerate = o.average_degenerate != 0;
     po.degenerate_tolerance = o.degenerate_tolerance;
+    po.nonanalytic_at_gamma = o.nonanalytic_at_gamma != 0;
 }
 
 // The C description of the phonon grid as views (the caller's arrays).
@@ -1200,6 +1203,7 @@ void tsrls_three_phonon_options_default(
     options->num_threads = d.num_threads;
     options->n_flexural = d.n_flexural;
     options->gamma_acoustic_radius = d.gamma_acoustic_radius;
+    options->nonanalytic_at_gamma = d.nonanalytic_at_gamma ? 1 : 0;
 }
 
 } // extern "C"
@@ -1218,6 +1222,7 @@ tres_serols::ThreePhononOptions three_phonon_options(
         o.num_threads = options->num_threads;
         o.n_flexural = options->n_flexural;
         o.gamma_acoustic_radius = options->gamma_acoustic_radius;
+        o.nonanalytic_at_gamma = options->nonanalytic_at_gamma != 0;
     }
     return o;
 }

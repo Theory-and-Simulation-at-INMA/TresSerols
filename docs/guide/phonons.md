@@ -2,7 +2,10 @@
 
 Phonon bands get two joint treatments on top of the per-band engine:
 touching bands go through their effective 2×2 blocks, and the three
-acoustic bands at $\Gamma$ through their 3×3 block.
+acoustic bands at $\Gamma$ through their 3×3 block. In polar crystals the
+optical bands can also be integrated near $\Gamma$ through their
+direction-dependent part ({ref}`polar crystals
+<phonons-nonanalytic-gamma>`).
 
 ## Why $W = \omega^2$, not $\omega$
 
@@ -428,6 +431,65 @@ three bands touch with zero slope, the 3×3 block can be inaccurate at
 energies within about $10^{-8}$ (relative) of theirs, which the per-band
 and pair treatments resolve. Keep $r$ below half the grid.
 
+(phonons-nonanalytic-gamma)=
+
+## Polar crystals: bands non-analytic at $\Gamma$
+
+In a polar crystal the long-range dipole interaction makes the optical
+bands non-analytic at $\Gamma$: their limit there depends on the direction
+of approach (the LO–TO splitting), and in two dimensions so does their
+slope. Measured in grid steps, the neighborhood of $\Gamma$ looks the same
+on every grid, so patches never resolve it, and the error they leave
+there does not shrink with refinement as it does elsewhere. With
+`nonanalytic_at_gamma=True` (the grid must go through $\Gamma$, with at
+least 7 nodes along each axis), every band but the acoustic ones (zero at
+$\Gamma$, they stay with the acoustic treatment or the patches) is
+integrated differently within two steps of $\Gamma$:
+
+- near $\Gamma$ the band is fitted, from its values and gradients at the
+  nodes within three steps, in polar coordinates; the fit is split into a
+  polynomial and a direction-dependent part $M$;
+- the band is taken as $M$ plus the usual patches of what remains, which
+  is smooth there; at $\Gamma$ itself the fit's value replaces the node's,
+  which is not a limit of the band;
+- the result is integrated along rays from $\Gamma$, exactly on each cell
+  a ray crosses, and across the rays by adaptive quadrature.
+
+A band that is smooth at $\Gamma$ leaves $M$ at the level of the fit's
+error, and comes out as accurate as without the option. More than two
+bands degenerate at $\Gamma$ (a cubic crystal's optical triplet without a
+non-analytic correction) are not: their sorted bands have kinks there that
+neither their own fits nor a pair's block follow, so such a group, found
+from the $\Gamma$ node's values (the same for the group, and within the
+range of each band's limits, which a band split off by a correction
+leaves), stays with the patches, with a warning. So does a band whose
+model leaves the range of its data near $\Gamma$ (bands crossing or
+crowding within three steps, on too coarse a grid).
+
+Two adjacent bands whose limits cross as the direction turns (sorted
+bands then have kinks) are taken jointly, through the fit of their 2×2
+block, wherever that block follows them better than their own fits do.
+In three dimensions the band along each line through $\Gamma$ is even in
+the signed distance, and $M$ keeps only even radial orders; in two
+dimensions the dipole term is linear in $|\mathbf q|$ and $M$ keeps the
+odd ones too.
+
+The option applies to every path (DOS, Green's function, projected
+quantities, the velocity-weighted DOS) in one, two and three dimensions,
+and to the three-phonon weights, where a composite band $\omega_k(\mathbf
+q'') \pm \omega_j(\mathbf q')$ takes the direction-dependent part of
+whichever band has $\Gamma$ as its argument near that node. It costs a
+few times the time of the cells it replaces: a fraction of a second per
+band and call.
+
+What it improves is the region around $\Gamma$, a few cells out of the
+whole zone; quantities concentrated near the optical bands' values at
+$\Gamma$ (a projected DOS, $\operatorname{Re} G$ there, processes with an
+optical phonon near $\Gamma$) gain the most, a three-dimensional crystal's
+total DOS the least. Not reached: a band whose limit meets two others as
+the direction turns (it still has kinks), and the shells beyond two
+steps, which stay with the patches.
+
 ## From phonopy
 
 {py:func}`~tres_serols.phonopy_grid` builds the whole input from a phonopy
@@ -442,6 +504,13 @@ ph = phonopy.load("phonopy_params.yaml")
 grid = phonopy_grid(ph, 12)  # a Gamma-centered 12 x 12 x 12 grid
 dos = phonon_dos(grid, omega, gamma_acoustic_radius=2)
 ```
+
+For a polar crystal with phonopy's non-analytic correction set, add
+`nonanalytic_at_gamma=True` (see {ref}`polar crystals
+<phonons-nonanalytic-gamma>`). Each node is evaluated at its image nearest
+$\Gamma$, as in phonopy's own meshes: the correction is not periodic in
+$\mathbf q$ (that of Wang et al., J. Phys.: Condens. Matter 22, 202201
+(2010), is far from it), so the image matters.
 
 The {doc}`../auto_examples/index` work through silicon's DOS, Green's
 function, projected DOS, transport distribution, a mass defect and

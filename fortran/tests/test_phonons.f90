@@ -114,6 +114,8 @@ program test_phonons
                       (c_options%average_degenerate /= 0)) .and. &
                options%degenerate_tolerance == &
                c_options%degenerate_tolerance &
+               .and. (options%nonanalytic_at_gamma .eqv. &
+                      (c_options%nonanalytic_at_gamma /= 0)) &
                .and. .not. options%progress .and. &
                .not. c_associated(c_options%progress), &
                "default options")

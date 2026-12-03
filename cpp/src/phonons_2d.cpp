@@ -20,6 +20,7 @@
 #include <boost/math/constants/constants.hpp>
 #include <Eigen/Dense>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 #include <algorithm>
 #include <array>
@@ -31,6 +32,7 @@
 #include <vector>
 
 using boost::math::double_constants::pi;
+using boost::math::double_constants::two_pi;
 
 namespace tres_serols
 {
@@ -861,9 +863,160 @@ Plan2D plan(const PhononGrid2D& grid, const PhononOptions& options,
             bool projected = false)
 {
     Plan2D p = plan_gamma(grid, options, projected);
+    const Index na = grid.bands.n_a(), nbb = grid.bands.n_b();
+    const Index nb = grid.bands.n_bands();
+    // non-analytic at Gamma: every band but the acoustic ones, in
+    // the squares within two steps of Gamma
+    std::vector<std::uint8_t> in_box(na * nbb, 0);
+    if (options.nonanalytic_at_gamma) {
+        if (p.g0 < 0 || p.g1 < 0)
+            throw InvalidInput("nonanalytic_at_gamma needs Gamma as a "
+                               "node of the grid");
+        if (na < 7 || nbb < 7)
+            throw InvalidInput("nonanalytic_at_gamma needs at least 7 "
+                               "nodes along each axis");
+        const int box = polar::HybridModel<2>::BOX;
+        for (Index i = -box; i < box; ++i)
+            for (Index j = -box; j < box; ++j)
+                in_box[wrap(p.g0 + i, na) * nbb + wrap(p.g1 + j, nbb)] =
+                    1;
+        std::vector<std::uint8_t> modeled(nb, 0);
+        for (const AcousticModel2D& mo : p.models)
+            modeled[mo.band] = 1;
+        if (p.joint)
+            for (Index b : p.joint->bands)
+                modeled[b] = 1;
+        // the acoustic bands (zero at Gamma) stay with their models, or
+        // with the squares without them: their value at Gamma is not
+        // fitted, and a fit a hair below zero would make omega vanish
+        // away from Gamma
+        double scale = 0.0;
+        for (Index b = 0; b < nb; ++b)
+            for (Index i = 0; i < na; ++i)
+                for (Index j = 0; j < nbb; ++j)
+                    scale = std::max(
+                        scale, std::abs(grid.bands.value(b, i, j)));
+        for (Index b = 0; b < nb; ++b)
+            if (std::abs(grid.bands.value(b, p.g0, p.g1)) <=
+                1e-6 * scale)
+                modeled[b] = 1;
+        for (Index b = 0; b < nb; ++b)
+            if (!modeled[b])
+                p.treated.push_back(b);
+        // more than two bands degenerate at Gamma stay with the squares
+        std::vector<polar::GammaLimits> limits;
+        std::vector<double> at_gamma;
+        for (Index b : p.treated)
+            limits.push_back(polar::gamma_limits(
+                polar::band_model(grid.bands, b, {p.g0, p.g1})));
+        for (Index b : p.treated)
+            at_gamma.push_back(grid.bands.value(b, p.g0, p.g1));
+        std::vector<std::uint8_t> crowded(nb, 0);
+        for (const auto& group :
+             polar::crowded_at_gamma(limits, at_gamma)) {
+            std::vector<Index> members;
+            for (std::size_t i : group) {
+                members.push_back(p.treated[i]);
+                crowded[p.treated[i]] = 1;
+            }
+            p.warnings.push_back(polar::crowded_warning(members));
+        }
+        p.treated.erase(
+            std::remove_if(p.treated.begin(), p.treated.end(),
+                           [&](Index b) { return crowded[b] != 0; }),
+            p.treated.end());
+    }
+    // the pairs, from the masks before the box leaves them
     p.pairs = pairs2d::plan(grid, p.mask, options.alpha,
                             options.min_overlap, options.allowed_pairs);
-    const Index na = grid.bands.n_a(), nbb = grid.bands.n_b();
+    if (!p.treated.empty()) {
+        auto is_treated = [&](Index b) {
+            return std::count(p.treated.begin(), p.treated.end(), b) >
+                   0;
+        };
+        // two adjacent treated bands through their block's model when it
+        // follows them at the fit's nodes better than their own models do
+        // (with eigenvectors, and a frame that holds over the fit's
+        // nodes): the pairs disjoint, the largest gain first
+        std::vector<std::uint8_t> in_pair(nb, 0);
+        if (grid.eigenvectors) {
+            const blocks::GradientOptions go{bool(grid.velocities),
+                                             options.fd_order};
+            std::vector<std::pair<
+                double, polar::PairModelOf<polar::HybridModel<2>>>>
+                candidates;
+            for (Index b = 0; b + 1 < nb; ++b) {
+                if (!is_treated(b) || !is_treated(b + 1))
+                    continue;
+                polar::PairModelOf<polar::HybridModel<2>> model =
+                    polar::pair_model(grid, b, {p.g0, p.g1}, go);
+                if (model.overlap < options.min_overlap)
+                    continue;
+                const double gain = polar::pair_gain(
+                    model,
+                    polar::band_model(grid.bands, b, {p.g0, p.g1}),
+                    polar::band_model(grid.bands, b + 1, {p.g0, p.g1}));
+                if (gain > 1.0)
+                    candidates.push_back({gain, std::move(model)});
+            }
+            std::stable_sort(candidates.begin(), candidates.end(),
+                             [](const auto& a, const auto& b) {
+                                 return a.first > b.first;
+                             });
+            for (auto& [gain, model] : candidates) {
+                const Index b = model.band;
+                if (in_pair[b] || in_pair[b + 1])
+                    continue;
+                const polar::RangeCheck r = polar::check_range(model);
+                if (!r.ok) {
+                    p.warnings.push_back(polar::range_warning(
+                        fmt::format("the pair ({}, {})", b, b + 1), r));
+                    continue;
+                }
+                in_pair[b] = in_pair[b + 1] = 1;
+                p.polar_pairs.push_back(std::move(model));
+                // its channel, also where it touches nowhere else
+                p.pairs.squares.try_emplace(
+                    b, std::vector<std::uint8_t>(na * nbb, 0));
+            }
+            p.treated.erase(std::remove_if(p.treated.begin(),
+                                           p.treated.end(),
+                                           [&](Index b) {
+                                               return in_pair[b] != 0;
+                                           }),
+                            p.treated.end());
+        }
+        // a band whose model fails the range check goes through the
+        // patches near Gamma
+        std::vector<Index> kept;
+        for (Index b : p.treated) {
+            polar::HybridModel<2> model =
+                polar::band_model(grid.bands, b, {p.g0, p.g1});
+            const polar::RangeCheck r = polar::check_range(model);
+            if (!r.ok) {
+                p.warnings.push_back(
+                    polar::range_warning(fmt::format("band {}", b), r));
+                continue;
+            }
+            kept.push_back(b);
+            p.polar.push_back(std::move(model));
+        }
+        p.treated = std::move(kept);
+        // the box leaves every other treatment of these bands; a pair
+        // with one of them keeps its entry (and channel) without its
+        // squares in the box
+        for (Index b = 0; b < nb; ++b)
+            if (is_treated(b) || in_pair[b])
+                for (Index k = 0; k < na * nbb; ++k)
+                    if (in_box[k])
+                        p.mask[b * na * nbb + k] = 0;
+        for (auto& [b, sq] : p.pairs.squares)
+            if (is_treated(b) || is_treated(b + 1) || in_pair[b] ||
+                in_pair[b + 1])
+                for (Index k = 0; k < na * nbb; ++k)
+                    if (in_box[k])
+                        sq[k] = 0;
+    }
     for (const auto& [b, sq] : p.pairs.squares)
         for (Index k = 0; k < na * nbb; ++k)
             if (sq[k])
@@ -943,6 +1096,27 @@ void scan(const PhononGrid2D& grid, const Plan2D& p,
         N.topRows(nb) = s.N;
         g.topRows(nb) = s.dos;
     }
+    if (!p.polar.empty() || !p.polar_pairs.empty()) {
+        // the treated bands' and pairs' models over the box (in grid
+        // steps)
+        const double area = 1.0 / double(bands.n_a() * bands.n_b());
+        const std::vector<double> e(W.data(), W.data() + W.size());
+        auto add = [&](Index row, const polar::ModelIntegral& r) {
+            for (Index w = 0; w < W.size(); ++w) {
+                N(row, w) += area * r.N[w];
+                g(row, w) += area * r.dos[w];
+                re(row, w) += area * r.re_g[w];
+            }
+        };
+        for (const polar::HybridModel<2>& mo : p.polar)
+            add(mo.band, polar::integrate(mo, e, want_re_g,
+                                          options.num_threads));
+        for (const polar::PairModelOf<polar::HybridModel<2>>& mo :
+             p.polar_pairs)
+            add(pair_row(p, nb, mo.band),
+                polar::integrate(mo, e, want_re_g,
+                                 options.num_threads));
+    }
     for (const AcousticModel2D& mo : p.models) {
 #pragma omp parallel for schedule(dynamic)                             \
     num_threads(thread_count(options.num_threads))
@@ -1006,6 +1180,31 @@ void scan_velocity(const PhononGrid2D& grid, const Plan2D& p,
         g.topRows(nb) = s.dos;
         for (int k = 0; k < 3; ++k)
             t[k].topRows(nb) = s.tensor[k];
+    }
+    if (!p.polar.empty() || !p.polar_pairs.empty()) {
+        // grid steps to reduced coordinates: d/du_a = N_a d/dx_a, d^2u =
+        // d^2x / (Na Nb)
+        const double na = double(bands.n_a()),
+                     nbb = double(bands.n_b());
+        const double area = 1.0 / (na * nbb);
+        const double red[3] = {na * na, nbb * nbb, na * nbb};
+        const std::vector<double> e(W.data(), W.data() + W.size());
+        const Index n_e = W.size();
+        auto add = [&](Index row, const polar::ModelVelocity& v) {
+            for (Index w = 0; w < n_e; ++w) {
+                g(row, w) += area * v.dos[w];
+                for (int k = 0; k < 3; ++k)
+                    t[k](row, w) +=
+                        area * red[k] * v.tensor[k * n_e + w];
+            }
+        };
+        for (const polar::HybridModel<2>& mo : p.polar)
+            add(mo.band,
+                polar::integrate_velocity(mo, e, options.num_threads));
+        for (const polar::PairModelOf<polar::HybridModel<2>>& mo :
+             p.polar_pairs)
+            add(pair_row(p, nb, mo.band),
+                polar::integrate_velocity(mo, e, options.num_threads));
     }
     for (const AcousticModel2D& mo : p.models) {
 #pragma omp parallel for schedule(dynamic)                             \
@@ -1668,8 +1867,120 @@ lowdim::Fill<2> weights_2d(const PhononGrid2D& grid, const Plan2D& p,
         }
         const std::vector<PairSquare> pairs =
             pair_squares(grid, p, options);
-        if (!pairs.empty())
+        if (!pairs.empty() || !p.polar_pairs.empty())
             nw.set_adjacent();
+        // the bands and pairs treated at Gamma: their weights at the
+        // fit's nodes for the chunk, with the whole phase (Gamma at q =
+        // 0), and the pairs' frames at those nodes
+        std::vector<polar::ProjectedWeights<2>> polar_w, pair_w;
+        std::vector<std::vector<Eigen::Matrix2cd>> pair_Q;
+        if (!p.polar.empty() || !p.polar_pairs.empty()) {
+            std::vector<std::array<double, 2>> theta;
+            for (const auto& R : Rs)
+                theta.push_back({two_pi * R[0] / double(na),
+                                 two_pi * R[1] / double(nbb)});
+            const std::vector<double> e(W.data(), W.data() + W.size());
+            for (const polar::HybridModel<2>& mo : p.polar)
+                polar_w.push_back(polar::projected_weights(
+                    mo, e, theta, want_re_g, options.num_threads));
+            for (const polar::PairModelOf<polar::HybridModel<2>>& mo :
+                 p.polar_pairs) {
+                pair_w.push_back(polar::projected_weights(
+                    mo, e, theta, want_re_g, options.num_threads));
+                std::vector<Eigen::Matrix2cd> Q;
+                for (const auto& o : pair_w.back().nodes) {
+                    const Index i = wrap(p.g0 + o[0], na),
+                                j = wrap(p.g1 + o[1], nbb);
+                    blocks::Vectors<2> U(nb, 2);
+                    blocks::Values<2> lam;
+                    for (int c = 0; c < 2; ++c) {
+                        for (Index a = 0; a < nb; ++a)
+                            U(a, c) = (*grid.eigenvectors)(i, j, a,
+                                                           mo.band + c);
+                        lam[c] = bands.value(mo.band + c, i, j);
+                    }
+                    Q.push_back(
+                        blocks::closest_frame<2>(U, lam, mo.reference)
+                            .Q);
+                }
+                pair_Q.push_back(std::move(Q));
+            }
+        }
+        const double area = 1.0 / double(na * nbb);
+        auto add_polar = [&](Index e) {
+            const Index n_e = W.size();
+            for (std::size_t k = 0; k < p.polar.size(); ++k) {
+                const polar::ProjectedWeights<2>& pw = polar_w[k];
+                const Index n_nodes = pw.nodes.size(),
+                            b = p.polar[k].band;
+                for (int part = 0; part < (want_re_g ? 2 : 1); ++part)
+                    for (std::size_t r = 0; r < Rs.size(); ++r) {
+                        const std::complex<double>* src =
+                            (part ? pw.pv : pw.delta).data();
+                        std::complex<double>* w =
+                            nw.band_at(part, e, Index(r));
+                        for (Index m = 0; m < n_nodes; ++m) {
+                            const Index node =
+                                wrap(p.g0 + pw.nodes[m][0], na) * nbb +
+                                wrap(p.g1 + pw.nodes[m][1], nbb);
+                            w[node * nb + b] +=
+                                area *
+                                src[(Index(r) * n_nodes + m) * n_e + e];
+                        }
+                    }
+            }
+            for (std::size_t k = 0; k < p.polar_pairs.size(); ++k) {
+                const polar::ProjectedWeights<2>& pw = pair_w[k];
+                const Index n_nodes = pw.nodes.size(),
+                            b = p.polar_pairs[k].band;
+                for (int part = 0; part < (want_re_g ? 2 : 1); ++part)
+                    for (std::size_t r = 0; r < Rs.size(); ++r) {
+                        const std::vector<std::complex<double>>& src =
+                            part ? pw.pv : pw.delta;
+                        std::complex<double>* w =
+                            nw.at(part, e, Index(r));
+                        std::complex<double>* adj =
+                            nw.adjacent_at(part, e, Index(r));
+                        for (Index m = 0; m < n_nodes; ++m) {
+                            auto mk = [&](int c) {
+                                return area *
+                                       src[((Index(r) * n_nodes + m) *
+                                                4 +
+                                            c) *
+                                               n_e +
+                                           e];
+                            };
+                            // C = m_0 1 + (m . sigma) / 2, into the node's
+                            // eigenvectors: Q C Q^H (explicit products: this
+                            // runs in parallel)
+                            const std::complex<double> i1(0.0, 1.0);
+                            const std::complex<double> Cm[2][2] = {
+                                {mk(0) + 0.5 * mk(3),
+                                 0.5 * (mk(1) - i1 * mk(2))},
+                                {0.5 * (mk(1) + i1 * mk(2)),
+                                 mk(0) - 0.5 * mk(3)}};
+                            const Eigen::Matrix2cd& Q = pair_Q[k][m];
+                            std::complex<double> wt[2][2];
+                            for (int s = 0; s < 2; ++s)
+                                for (int tt = 0; tt < 2; ++tt) {
+                                    std::complex<double> sum = 0.0;
+                                    for (int u = 0; u < 2; ++u)
+                                        for (int v = 0; v < 2; ++v)
+                                            sum += Q(s, u) * Cm[u][v] *
+                                                   std::conj(Q(tt, v));
+                                    wt[s][tt] = sum;
+                                }
+                            const Index node =
+                                wrap(p.g0 + pw.nodes[m][0], na) * nbb +
+                                wrap(p.g1 + pw.nodes[m][1], nbb);
+                            w[node * nb + b] += wt[0][0];
+                            w[node * nb + b + 1] += wt[1][1];
+                            adj[2 * (node * nb + b)] += wt[0][1];
+                            adj[2 * (node * nb + b) + 1] += wt[1][0];
+                        }
+                    }
+            }
+        };
         // the patches and their leaves, once for the chunk
         std::vector<SquarePatch> squares(nb * na * nbb);
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
@@ -1714,6 +2025,7 @@ lowdim::Fill<2> weights_2d(const PhononGrid2D& grid, const Plan2D& p,
                 pairs2d::add_square_weights(
                     ps.patch, ps.b, ps.i, ps.j, W[e], Rs, shape,
                     grid.offset, want_re_g, nw, e);
+            add_polar(e);
             if (nw.progress)
                 nw.progress->advance();
         }

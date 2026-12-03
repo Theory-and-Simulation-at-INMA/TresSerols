@@ -6,6 +6,7 @@
 #include "lowdim_projected.hpp"
 #include "phase_line.hpp"
 #include "phase_moments.hpp"
+#include "polar_gamma.hpp"
 #include "poly_roots.hpp"
 #include "segment_1d.hpp"
 #include "threads.hpp"
@@ -14,6 +15,7 @@
 #include <boost/math/constants/constants.hpp>
 #include <Eigen/Dense>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 #include <algorithm>
 #include <array>
@@ -25,6 +27,7 @@
 #include <vector>
 
 using boost::math::double_constants::pi;
+using boost::math::double_constants::two_pi;
 
 namespace tres_serols
 {
@@ -218,9 +221,15 @@ struct Plan1D
     Index anchor_window = 0;
     std::vector<Eigen::MatrixXcd> anchor_frames;
     std::vector<std::vector<Eigen::MatrixXcd>> anchor_projector[2];
+    // with options.nonanalytic_at_gamma, the bands treated (every band
+    // but the acoustic ones) and their models over the segments
+    // within polar::BandModel1D::BOX steps of Gamma
+    std::vector<Index> treated;
+    std::vector<polar::BandModel1D> polar;
 };
 
-Plan1D plan(const PhononGrid1D& grid, const PhononOptions& options)
+Plan1D plan_gamma(const PhononGrid1D& grid,
+                  const PhononOptions& options)
 {
     const BandGrid1D& bands = grid.bands;
     const Index nb = bands.n_bands(), n = bands.n_nodes();
@@ -368,6 +377,52 @@ Plan1D plan(const PhononGrid1D& grid, const PhononOptions& options)
     return p;
 }
 
+// The acoustic treatment, then, with options.nonanalytic_at_gamma, every
+// other band through its model over the segments next to Gamma.
+Plan1D plan(const PhononGrid1D& grid, const PhononOptions& options,
+            bool projected = false)
+{
+    Plan1D p = plan_gamma(grid, options);
+    if (!options.nonanalytic_at_gamma)
+        return p;
+    const BandGrid1D& bands = grid.bands;
+    const Index nb = bands.n_bands(), n = bands.n_nodes();
+    const Index g = gamma_node(n, grid.offset);
+    if (g < 0)
+        throw InvalidInput(
+            "nonanalytic_at_gamma needs Gamma as a node of the grid");
+    if (n < 7)
+        throw InvalidInput(
+            "nonanalytic_at_gamma needs at least 7 nodes");
+    // the acoustic bands (zero at Gamma, even and analytic there) stay
+    // with their models or the segments, whose projected numerators are
+    // anchored at Gamma
+    std::vector<std::uint8_t> modeled(nb, 0);
+    for (const AcousticModel1D& mo : p.models)
+        modeled[mo.band] = 1;
+    for (Index b : p.acoustic)
+        modeled[b] = 1;
+    const Index box = polar::BandModel1D::BOX;
+    for (Index b = 0; b < nb; ++b) {
+        if (modeled[b])
+            continue;
+        // a band whose model fails the range check goes through the
+        // segments near Gamma
+        polar::BandModel1D model = polar::band_model(bands, b, g);
+        const polar::RangeCheck r = polar::check_range(model);
+        if (!r.ok) {
+            p.warnings.push_back(
+                polar::range_warning(fmt::format("band {}", b), r));
+            continue;
+        }
+        p.treated.push_back(b);
+        p.polar.push_back(std::move(model));
+        for (Index i = -box; i < box; ++i)
+            p.mask[b * n + ((g + i) % n + n) % n] = 0;
+    }
+    return p;
+}
+
 // The projected numerators of the acoustic bands next to Gamma, as in the
 // model boxes of two and three dimensions (anchored_fit.hpp). A band's
 // numerator f_b(u) = e_b^H A e_b is Tr[Pi_b(u) A~(u)], with A~ = F^H A F
@@ -480,6 +535,20 @@ void scan(const PhononGrid1D& grid, const Plan1D& p,
         N = s.N;
         g = s.dos;
         re = BandArray::Zero(N.rows(), N.cols());
+    }
+    if (!p.polar.empty()) {
+        // the treated bands' models (in grid steps)
+        const double h = 1.0 / double(bands.n_nodes());
+        const std::vector<double> e(W.data(), W.data() + W.size());
+        for (const polar::BandModel1D& mo : p.polar) {
+            const polar::ModelIntegral r =
+                polar::integrate(mo, e, want_re_g);
+            for (Index w = 0; w < W.size(); ++w) {
+                N(mo.band, w) += h * r.N[w];
+                g(mo.band, w) += h * r.dos[w];
+                re(mo.band, w) += h * r.re_g[w];
+            }
+        }
     }
     for (const AcousticModel1D& mo : p.models)
         for (Index w = 0; w < W.size(); ++w) {
@@ -659,6 +728,18 @@ lowdim::Fill<1> weights_1d(const PhononGrid1D& grid, const Plan1D& p,
                 node_phase[i][r] =
                     std::polar(1.0, 2.0 * pi * Rs[r][0] *
                                         (grid.offset + double(i) * h));
+        // the bands treated at Gamma: their weights at the fit's nodes for
+        // the chunk, with the whole phase (Gamma at u = 0)
+        std::vector<polar::ProjectedWeights<1>> polar_w;
+        if (!p.polar.empty()) {
+            std::vector<std::array<double, 1>> theta;
+            for (const auto& R : Rs)
+                theta.push_back({two_pi * R[0] * h});
+            const std::vector<double> e(W.data(), W.data() + W.size());
+            for (const polar::BandModel1D& mo : p.polar)
+                polar_w.push_back(
+                    polar::projected_weights(mo, e, theta, want_re_g));
+        }
         // the anchored window's segments of the acoustic bands (anchor_1d;
         // not at W = 0, where the plain treatment applies)
         const Index window = p.anchor_window;
@@ -691,6 +772,27 @@ lowdim::Fill<1> weights_1d(const PhononGrid1D& grid, const Plan1D& p,
                     add_segment(A, 3, W[e], lines, node_phase[i], h,
                                 want_re_g, nw, e, i, j, b);
                 }
+            for (std::size_t k = 0; k < p.polar.size(); ++k) {
+                const polar::ProjectedWeights<1>& pw = polar_w[k];
+                const Index n_nodes = pw.nodes.size(),
+                            b = p.polar[k].band;
+                for (int part = 0; part < (want_re_g ? 2 : 1); ++part)
+                    for (std::size_t r = 0; r < Rs.size(); ++r) {
+                        const std::complex<double>* src =
+                            (part ? pw.pv : pw.delta).data();
+                        std::complex<double>* w =
+                            nw.band_at(part, e, Index(r));
+                        for (Index m = 0; m < n_nodes; ++m) {
+                            const Index node =
+                                ((p.gamma + pw.nodes[m][0]) % n + n) %
+                                n;
+                            w[node * nb + b] +=
+                                h * src[(Index(r) * n_nodes + m) *
+                                            W.size() +
+                                        e];
+                        }
+                    }
+            }
             if (anchored) {
                 for (Index ib = 0; ib < Index(p.acoustic.size());
                      ++ib) {
@@ -872,6 +974,19 @@ PhononVelocityDos1D phonon_velocity_dos(
         p.mask.data(), {bands.n_bands(), bands.n_nodes()});
     const BandVelocityDos s = band_velocity_dos(bands, W, so, &mask);
     BandArray t = s.tensor[0], g = s.dos;
+    if (!p.polar.empty()) {
+        // grid steps to the reduced coordinate: d/du = N d/dx, du = dx / N
+        const double nn = double(bands.n_nodes());
+        const std::vector<double> e(W.data(), W.data() + W.size());
+        for (const polar::BandModel1D& mo : p.polar) {
+            const polar::ModelVelocity v =
+                polar::integrate_velocity(mo, e);
+            for (Index w = 0; w < W.size(); ++w) {
+                g(mo.band, w) += v.dos[w] / nn;
+                t(mo.band, w) += nn * v.tensor[w];
+            }
+        }
+    }
     for (const AcousticModel1D& mo : p.models)
         for (Index w = 0; w < W.size(); ++w) {
             double n, gg, r, tt;
@@ -919,7 +1034,7 @@ PhononPdos1D phonon_pdos(const PhononGrid1D& grid,
     progress.stage("setup", 0, 0, 0);
     check_grid(grid);
     const Eigen::MatrixXcd U = stacked_eigenvectors(grid);
-    Plan1D p = plan(grid, options);
+    Plan1D p = plan(grid, options, true);
     anchor_1d(grid, p);
     PhononPdos1D out;
     out.omega = omega;
@@ -944,7 +1059,7 @@ PhononGreensMatrix1D phonon_greens_matrix(
     progress.stage("setup", 0, 0, 0);
     check_grid(grid);
     const Eigen::MatrixXcd U = stacked_eigenvectors(grid);
-    Plan1D p = plan(grid, options);
+    Plan1D p = plan(grid, options, true);
     anchor_1d(grid, p);
     lowdim::check_supercell<1>({supercell}, {grid.bands.n_nodes()},
                                p.warnings);
@@ -972,7 +1087,7 @@ PhononDeltaWeights1D phonon_delta_weights(
     progress.stage("setup", 0, 0, 0);
     check_grid(grid);
     const Eigen::MatrixXcd U = stacked_eigenvectors(grid);
-    Plan1D p = plan(grid, options);
+    Plan1D p = plan(grid, options, true);
     anchor_1d(grid, p);
     PhononDeltaWeights1D out;
     lowdim::delta_weights<1>(U, grid.bands.n_nodes(), W, options,

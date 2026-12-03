@@ -113,6 +113,19 @@ struct PhononOptions
     /// \f$< 2\f$: the model's box of 64 cubes only); unset: no \f$\Gamma\f$
     /// treatment
     std::optional<int> gamma_acoustic_radius;
+    /// bands non-analytic at \f$\Gamma\f$, whose limit there depends on
+    /// the direction (the non-analytic correction of polar crystals; in
+    /// two dimensions their slope too). Over the cells within two steps
+    /// of \f$\Gamma\f$ (64 cubes, 16 squares, 4 segments), every band but
+    /// the acoustic ones (zero at \f$\Gamma\f$) is taken as its
+    /// direction-dependent part, from a fit in polar coordinates to the
+    /// nodes within three steps, plus patches of the remainder; two
+    /// adjacent bands go jointly through their 2x2 block where that fits
+    /// them better. A band smooth at \f$\Gamma\f$ loses nothing; more
+    /// than two bands degenerate there stay with the patches, with a
+    /// warning. Needs \f$\Gamma\f$ as a node and at least 7 nodes along
+    /// each axis
+    bool nonanalytic_at_gamma = false;
     /// one and two dimensions only: the flexural acoustic bands (\f$W \sim
     /// q^4\f$ at \f$\Gamma\f$), whose model at \f$\Gamma\f$ has no
     /// \f$q^2\f$ term

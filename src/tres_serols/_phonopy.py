@@ -156,8 +156,9 @@ def phonopy_grid(
 
     Each node is evaluated at its image nearest :math:`\Gamma`, as phonopy
     takes the points of its own meshes: its non-analytic corrections are
-    not periodic in :math:`\mathbf{q}` (Wang's far from it), so the
-    image matters.
+    not periodic in :math:`\mathbf{q}` (that of Wang et al., J. Phys.:
+    Condens. Matter 22, 202201 (2010), far from it), so the image
+    matters.
 
     Parameters
     ----------

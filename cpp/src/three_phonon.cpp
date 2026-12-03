@@ -5,6 +5,7 @@
 #include "bernstein_bridge.hpp"
 #include "blocks.hpp"
 #include "gamma.hpp"
+#include "polar_gamma.hpp"
 #include "quadrature.hpp"
 #include "three_phonon_common.hpp"
 #include "threads.hpp"
@@ -215,6 +216,10 @@ struct ThreePhononIntegrator::Impl
     std::vector<double> omega, grad_omega;
     std::unique_ptr<BandGrid> omega_grid;
     std::unique_ptr<BandPatches> omega_patches;
+    // nonanalytic_at_gamma: the models (fitted to omega) around Gamma of
+    // the bands outside the acoustic block
+    std::vector<polar::HybridModel<3>> omega_models;
+    std::vector<std::uint8_t> omega_model_ok; // its range check
     double model_residual = 0.0;
     std::unique_ptr<AcousticModel> acoustic;
     std::vector<std::string> warnings, notes;
@@ -261,6 +266,10 @@ ThreePhononIntegrator::Impl::Impl(
             "acoustic block around Gamma)");
     if (nb < 3)
         throw InvalidInput("phonons need at least three bands");
+    if (options.nonanalytic_at_gamma &&
+        (shape[0] < 7 || shape[1] < 7 || shape[2] < 7))
+        throw InvalidInput("nonanalytic_at_gamma needs at least 7 "
+                           "nodes along each axis");
     const int box = 2 * gamma::BOX + 1;
     if (acoustic_velocities.shape(0) != box ||
         acoustic_velocities.shape(1) != box ||
@@ -364,6 +373,23 @@ ThreePhononIntegrator::Impl::Impl(
             grad_omega.data(), {nb, shape[0], shape[1], shape[2], 3}));
     omega_patches =
         std::make_unique<BandPatches>(*omega_grid, options.num_threads);
+    if (options.nonanalytic_at_gamma) {
+        omega_models.resize(nb);
+        omega_model_ok.assign(nb, 0);
+        std::vector<polar::GammaLimits> limits;
+        std::vector<double> at_gamma;
+        for (Index b = 3; b < nb; ++b) {
+            omega_models[b] = polar::band_model(*omega_grid, b, g);
+            omega_model_ok[b] = polar::check_range(omega_models[b]).ok;
+            limits.push_back(polar::gamma_limits(omega_models[b]));
+            at_gamma.push_back(omega_grid->value(b, g[0], g[1], g[2]));
+        }
+        // more than two bands degenerate at Gamma: the patches
+        for (const auto& group :
+             polar::crowded_at_gamma(limits, at_gamma))
+            for (std::size_t i : group)
+                omega_model_ok[3 + Index(i)] = 0;
+    }
 }
 
 // The cubes without a cone: one second band j at a time, the composite
@@ -397,6 +423,49 @@ void ThreePhononIntegrator::Impl::add_plain_cubes(
         for (Index k = 0; k < nb; ++k)
             for (Index p = 0; p < n_cubes; ++p)
                 mask[k * n_cubes + p] = query.has_cone(j, k, p) ? 0 : 1;
+        // nonanalytic_at_gamma: the composite near each node where a band
+        // outside the acoustic block has Gamma as its argument (Gamma for
+        // j, m_k for k), with that band's non-analytic part (fitted to its
+        // frequency around Gamma); a box that meets an acoustic cone or
+        // the other box is left to the patches
+        struct Box
+        {
+            Index k;
+            std::array<Index, 3> c;
+            Index b;            // the band whose argument is Gamma
+            double coef, chain; // E = coef omega_b(chain x) + smooth
+        };
+        std::vector<Box> boxes;
+        if (options.nonanalytic_at_gamma)
+            for (Index k = 0; k < nb; ++k) {
+                // E = omega_k(m_k + sign x) - sign omega_j(x) near Gamma
+                std::vector<Box> centers;
+                if (j >= 3 && omega_model_ok[j])
+                    centers.push_back({k, g, j, -double(sign), 1.0});
+                if (k >= 3 && omega_model_ok[k])
+                    centers.push_back({k, shape.unflat(query.m_k_flat),
+                                       k, 1.0, double(sign)});
+                std::vector<GridMask> taken;
+                for (const Box& cand : centers) {
+                    const auto& c = cand.c;
+                    const GridMask box = gamma::box_cubes(shape, c);
+                    bool clash = false;
+                    for (Index p = 0; p < n_cubes && !clash; ++p) {
+                        if (!box[p])
+                            continue;
+                        clash = query.has_cone(j, k, p);
+                        for (const GridMask& o : taken)
+                            clash = clash || o[p];
+                    }
+                    if (clash)
+                        continue;
+                    for (Index p = 0; p < n_cubes; ++p)
+                        if (box[p])
+                            mask[k * n_cubes + p] = 0;
+                    taken.push_back(box);
+                    boxes.push_back(cand);
+                }
+            }
         const BandGrid composite(
             StridedView<const double, 4>::row_major(
                 values.data(), {nb, shape[0], shape[1], shape[2]}),
@@ -411,6 +480,61 @@ void ThreePhononIntegrator::Impl::add_plain_cubes(
             for (Index p = w.start[ew]; p < w.start[ew + 1]; ++p)
                 entries.push_back(
                     {ew, j, w.band[p], w.node[p], -1, w.value[p]});
+        if (!boxes.empty()) {
+            const std::vector<double> e(
+                energies.data(), energies.data() + energies.size());
+            const std::vector<std::array<double, 3>> theta0(
+                1, {0.0, 0.0, 0.0});
+            const double scale =
+                shape.cube_volume() * options.volume_prefactor;
+            const Index n_e = energies.size();
+            const double h[3] = {shape.spacing(0), shape.spacing(1),
+                                 shape.spacing(2)};
+            const Index g_flat = shape.flat(g[0], g[1], g[2]);
+            for (const Box& bx : boxes) {
+                const Index k = bx.k;
+                const auto& c = bx.c;
+                // the composite's data around c; at c, b's grid value and
+                // gradient give way to its model's value
+                const Index pb = bx.b * n_nodes + g_flat;
+                const polar::HybridModel<3>& mb = omega_models[bx.b];
+                const polar::NodeData<3> node =
+                    [&](const std::array<int, 3>& o, double& W,
+                        double* gr) {
+                        const Index i = shape.wrap(c[0] + o[0], 0),
+                                    jj = shape.wrap(c[1] + o[1], 1),
+                                    kk = shape.wrap(c[2] + o[2], 2);
+                        W = composite.value(k, i, jj, kk);
+                        for (int a = 0; a < 3; ++a)
+                            gr[a] =
+                                composite.gradient(k, i, jj, kk, a) *
+                                h[a];
+                        if (o[0] == 0 && o[1] == 0 && o[2] == 0) {
+                            W += bx.coef * (mb.gamma_value - omega[pb]);
+                            for (int a = 0; a < 3; ++a)
+                                gr[a] -= bx.coef * bx.chain *
+                                         grad_omega[3 * pb + a] * h[a];
+                        }
+                    };
+                const polar::ProjectedWeights<3> pw =
+                    polar::projected_weights(
+                        polar::composite_model(mb, bx.coef, node), e,
+                        theta0, false, options.num_threads);
+                const Index n_m = pw.nodes.size();
+                for (Index ew = 0; ew < n_e; ++ew)
+                    for (Index mm = 0; mm < n_m; ++mm) {
+                        const double v =
+                            scale * pw.delta[mm * n_e + ew].real();
+                        if (v == 0.0)
+                            continue;
+                        const Index node =
+                            shape.flat(c[0] + pw.nodes[mm][0],
+                                       c[1] + pw.nodes[mm][1],
+                                       c[2] + pw.nodes[mm][2]);
+                        entries.push_back({ew, j, k, node, -1, v});
+                    }
+            }
+        }
     }
 }
 

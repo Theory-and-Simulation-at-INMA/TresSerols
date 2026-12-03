@@ -7,6 +7,7 @@
 #include "acoustic_2d.hpp"
 #include "acoustic_at_gamma.hpp"
 #include "pairs_2d.hpp"
+#include "polar_gamma.hpp"
 #include "sectors_2d.hpp"
 #include "tres_serols/phonons_2d.hpp"
 
@@ -48,6 +49,14 @@ struct Plan2D
     // what the input held where it was overridden (the acoustic bands
     // at Gamma)
     std::vector<std::string> notes;
+    // with options.nonanalytic_at_gamma, the bands treated (every band
+    // but the acoustic ones) and their models over the squares within
+    // polar::HybridModel<2>::BOX steps of Gamma
+    std::vector<Index> treated;
+    std::vector<polar::HybridModel<2>> polar;
+    // the pairs touching in that box, through their blocks' polar fits
+    // (each keeps its entry in pairs.squares, for its channel)
+    std::vector<polar::PairModelOf<polar::HybridModel<2>>> polar_pairs;
 };
 
 // The acoustic treatment at Gamma (options.gamma_acoustic_radius,

@@ -48,6 +48,7 @@
 #include "cardano.hpp"
 #include "gamma_quadrature.hpp"
 #include "pair_quadrature.hpp"
+#include "polar_gamma.hpp"
 #include "poly_roots.hpp"
 #include "band_integrals.hpp"
 #include "band_patches.hpp"
@@ -794,6 +795,30 @@ DoubleArray py_band_patches(const DoubleArray& values,
     return out;
 }
 
+// A band's model at Gamma (polar_gamma.hpp) at points x (m, 3), in grid
+// steps from the Gamma node, and the fit's residual.
+py::tuple py_polar_model(const DoubleArray& values,
+                         const DoubleArray& gradients,
+                         const std::array<tres_serols::Index, 3>& gamma,
+                         tres_serols::Index band,
+                         const ContiguousDoubleArray& points)
+{
+    using namespace tres_serols;
+    const BandGrid bands(view_of<4>(values, "values"),
+                         view_of<5>(gradients, "gradients"));
+    if (points.ndim() != 2 || points.shape(1) != 3)
+        throw InvalidInput("points must have shape (m, 3)");
+    const polar::HybridModel<3> model =
+        polar::band_model(bands, band, gamma);
+    const py::ssize_t m = points.shape(0);
+    DoubleArray out(m);
+    for (py::ssize_t r = 0; r < m; ++r) {
+        const double* x = points.data() + 3 * r;
+        out.mutable_data()[r] = model.value(x);
+    }
+    return py::make_tuple(out, model.residual);
+}
+
 // --- effective blocks (pairs and the acoustic block) -----------------
 
 template<int Rank, typename T>
@@ -1429,7 +1454,8 @@ py::dict py_three_phonon_weights(
     const std::array<double, 3>& offset,
     const std::array<tres_serols::Index, 3>& q, int sign,
     const ContiguousDoubleArray& energies, int max_depth,
-    int cone_panels, double volume_prefactor, int num_threads)
+    int cone_panels, double volume_prefactor, int num_threads,
+    bool nonanalytic_at_gamma)
 {
     using namespace tres_serols;
     if (energies.ndim() != 1)
@@ -1444,6 +1470,7 @@ py::dict py_three_phonon_weights(
     o.cone_panels = cone_panels;
     o.volume_prefactor = volume_prefactor;
     o.num_threads = num_threads;
+    o.nonanalytic_at_gamma = nonanalytic_at_gamma;
     ThreePhononWeights w;
     {
         py::gil_scoped_release release;
@@ -1462,7 +1489,7 @@ tres_serols::ThreePhononIntegrator py_three_phonon_integrator(
     const ComplexArray& eigenvectors,
     const ComplexArray& acoustic_velocities,
     const std::array<double, 3>& offset, int max_depth, int cone_panels,
-    double volume_prefactor, int num_threads)
+    double volume_prefactor, int num_threads, bool nonanalytic_at_gamma)
 {
     using namespace tres_serols;
     const PhononGrid grid{BandGrid(view_of<4>(values, "values"),
@@ -1474,6 +1501,7 @@ tres_serols::ThreePhononIntegrator py_three_phonon_integrator(
     o.cone_panels = cone_panels;
     o.volume_prefactor = volume_prefactor;
     o.num_threads = num_threads;
+    o.nonanalytic_at_gamma = nonanalytic_at_gamma;
     py::gil_scoped_release release;
     return ThreePhononIntegrator(
         grid, view_of<6>(acoustic_velocities, "acoustic_velocities"),
@@ -1483,7 +1511,8 @@ tres_serols::ThreePhononIntegrator py_three_phonon_integrator(
 // The three-phonon options in two dimensions.
 tres_serols::ThreePhononOptions three_phonon_options_2d(
     int max_depth, int cone_panels, double volume_prefactor,
-    int num_threads, int n_flexural, int gamma_acoustic_radius)
+    int num_threads, int n_flexural, int gamma_acoustic_radius,
+    bool nonanalytic_at_gamma)
 {
     tres_serols::ThreePhononOptions o;
     o.max_depth = max_depth;
@@ -1492,6 +1521,7 @@ tres_serols::ThreePhononOptions three_phonon_options_2d(
     o.num_threads = num_threads;
     o.n_flexural = n_flexural;
     o.gamma_acoustic_radius = gamma_acoustic_radius;
+    o.nonanalytic_at_gamma = nonanalytic_at_gamma;
     return o;
 }
 
@@ -1526,7 +1556,8 @@ py::dict py_three_phonon_weights_2d(
     const std::array<tres_serols::Index, 2>& q, int sign,
     const ContiguousDoubleArray& energies, int max_depth,
     int cone_panels, double volume_prefactor, int num_threads,
-    int n_flexural, int gamma_acoustic_radius)
+    int n_flexural, int gamma_acoustic_radius,
+    bool nonanalytic_at_gamma)
 {
     using namespace tres_serols;
     if (energies.ndim() != 1)
@@ -1535,7 +1566,7 @@ py::dict py_three_phonon_weights_2d(
         values, gradients, eigenvectors, velocities, mirror, offset);
     const ThreePhononOptions o = three_phonon_options_2d(
         max_depth, cone_panels, volume_prefactor, num_threads,
-        n_flexural, gamma_acoustic_radius);
+        n_flexural, gamma_acoustic_radius, nonanalytic_at_gamma);
     ThreePhononWeights w;
     {
         py::gil_scoped_release release;
@@ -1555,14 +1586,15 @@ tres_serols::ThreePhononIntegrator2D py_three_phonon_integrator_2d(
     const ComplexArray& acoustic_velocities,
     const std::optional<DoubleArray>& mirror,
     std::array<double, 2> offset, int max_depth, int cone_panels,
-    double volume_prefactor, int num_threads, int n_flexural)
+    double volume_prefactor, int num_threads, int n_flexural,
+    bool nonanalytic_at_gamma)
 {
     using namespace tres_serols;
     const PhononGrid2D grid = phonon_grid_2d(
         values, gradients, eigenvectors, std::nullopt, mirror, offset);
     const ThreePhononOptions o = three_phonon_options_2d(
         max_depth, cone_panels, volume_prefactor, num_threads,
-        n_flexural, 2);
+        n_flexural, 2, nonanalytic_at_gamma);
     py::gil_scoped_release release;
     return ThreePhononIntegrator2D(
         grid, view_of<5>(acoustic_velocities, "acoustic_velocities"),
@@ -1646,7 +1678,7 @@ py::dict py_phonon_path(
     const std::array<int, 3>& supercell, double projected_memory_mb,
     const py::object& progress, double progress_interval,
     bool average_degenerate, double degenerate_tolerance,
-    PhononPath path)
+    bool nonanalytic_at_gamma, PhononPath path)
 {
     using namespace tres_serols;
     if (energies.ndim() != 1)
@@ -1676,6 +1708,7 @@ py::dict py_phonon_path(
     o.projected_memory_mb = projected_memory_mb;
     o.average_degenerate = average_degenerate;
     o.degenerate_tolerance = degenerate_tolerance;
+    o.nonanalytic_at_gamma = nonanalytic_at_gamma;
     PyProgress py_progress(progress, progress_interval);
     py_progress.install(o);
 
@@ -2041,7 +2074,7 @@ py::dict py_phonon_path_1d(
     int supercell, double projected_memory_mb,
     const py::object& progress, double progress_interval,
     bool average_degenerate, double degenerate_tolerance,
-    PhononPath path)
+    bool nonanalytic_at_gamma, PhononPath path)
 {
     using namespace tres_serols;
     PhononGrid1D grid{BandGrid1D(view_of<2>(values, "values"),
@@ -2058,6 +2091,7 @@ py::dict py_phonon_path_1d(
     o.projected_memory_mb = projected_memory_mb;
     o.average_degenerate = average_degenerate;
     o.degenerate_tolerance = degenerate_tolerance;
+    o.nonanalytic_at_gamma = nonanalytic_at_gamma;
     PyProgress py_progress(progress, progress_interval);
     py_progress.install(o);
     return low_dim_path(grid, points, o, path, supercell, py_progress);
@@ -2079,7 +2113,7 @@ py::dict py_phonon_path_2d(
     const std::optional<DoubleArray>& mirror,
     const py::object& progress, double progress_interval,
     bool average_degenerate, double degenerate_tolerance,
-    PhononPath path)
+    bool nonanalytic_at_gamma, PhononPath path)
 {
     using namespace tres_serols;
     PhononGrid2D grid{BandGrid2D(view_of<3>(values, "values"),
@@ -2101,6 +2135,7 @@ py::dict py_phonon_path_2d(
     o.projected_memory_mb = projected_memory_mb;
     o.average_degenerate = average_degenerate;
     o.degenerate_tolerance = degenerate_tolerance;
+    o.nonanalytic_at_gamma = nonanalytic_at_gamma;
     o.alpha = alpha;
     o.min_overlap = min_overlap;
     o.fd_order = fd_order;
@@ -2152,6 +2187,9 @@ PYBIND11_MODULE(_core, m)
     testing.def("build_leaf_decomposition",
                 &py_build_leaf_decomposition, py::arg("coeffs"),
                 py::arg("max_depth") = 2);
+    testing.def("polar_model", &py_polar_model, py::arg("values"),
+                py::arg("gradients"), py::arg("gamma"), py::arg("band"),
+                py::arg("points"));
     testing.def("cardano_roots", &py_cardano_roots, py::arg("a3"),
                 py::arg("a2"), py::arg("a1"), py::arg("a0"));
     for (const bool greens : {false, true})
@@ -2216,6 +2254,7 @@ PYBIND11_MODULE(_core, m)
         py::arg("energies"), py::arg("max_depth") = 6,
         py::arg("cone_panels") = 10, py::arg("volume_prefactor") = 1.0,
         py::arg("num_threads") = 0,
+        py::arg("nonanalytic_at_gamma") = false,
         "The delta-function weights of the three-phonon processes of "
         "the "
         "incoming node q and the sign: dict with start, second, third, "
@@ -2303,7 +2342,8 @@ PYBIND11_MODULE(_core, m)
              py::arg("acoustic_velocities"), py::arg("offset"),
              py::arg("max_depth") = 6, py::arg("cone_panels") = 10,
              py::arg("volume_prefactor") = 1.0,
-             py::arg("num_threads") = 0)
+             py::arg("num_threads") = 0,
+             py::arg("nonanalytic_at_gamma") = false)
         .def(
             "weights",
             [](const ThreePhononIntegrator& it,
@@ -2340,6 +2380,7 @@ PYBIND11_MODULE(_core, m)
         py::arg("cone_panels") = 10, py::arg("volume_prefactor") = 1.0,
         py::arg("num_threads") = 0, py::arg("n_flexural") = 0,
         py::arg("gamma_acoustic_radius") = 2,
+        py::arg("nonanalytic_at_gamma") = false,
         "The three-phonon weights on a two-dimensional grid: a dict as "
         "three_phonon_weights (node i Nb + j).");
     using tres_serols::ThreePhononIntegrator2D;
@@ -2353,7 +2394,8 @@ PYBIND11_MODULE(_core, m)
              py::arg("mirror"), py::arg("offset"),
              py::arg("max_depth") = 6, py::arg("cone_panels") = 10,
              py::arg("volume_prefactor") = 1.0,
-             py::arg("num_threads") = 0, py::arg("n_flexural") = 0)
+             py::arg("num_threads") = 0, py::arg("n_flexural") = 0,
+             py::arg("nonanalytic_at_gamma") = false)
         .def(
             "weights",
             [](const ThreePhononIntegrator2D& it,
@@ -2438,7 +2480,8 @@ PYBIND11_MODULE(_core, m)
                 const std::array<int, 3>& supercell,
                 double projected_memory_mb, const py::object& progress,
                 double progress_interval, bool average_degenerate,
-                double degenerate_tolerance) {
+                double degenerate_tolerance,
+                bool nonanalytic_at_gamma) {
                 return py_phonon_path(
                     values, gradients, eigenvectors, velocities, offset,
                     points, max_depth, pair_max_depth,
@@ -2447,7 +2490,8 @@ PYBIND11_MODULE(_core, m)
                     num_threads, fd_order, allowed_pairs,
                     gamma_acoustic_radius, supercell,
                     projected_memory_mb, progress, progress_interval,
-                    average_degenerate, degenerate_tolerance, path);
+                    average_degenerate, degenerate_tolerance,
+                    nonanalytic_at_gamma, path);
             },
             py::arg("values"), py::arg("gradients"),
             py::arg("eigenvectors"), py::arg("velocity_matrices"),
@@ -2466,7 +2510,8 @@ PYBIND11_MODULE(_core, m)
             py::arg("progress") = py::none(),
             py::arg("progress_interval") = 10.0,
             py::arg("average_degenerate") = true,
-            py::arg("degenerate_tolerance") = 1e-8, paths[k].second);
+            py::arg("degenerate_tolerance") = 1e-8,
+            py::arg("nonanalytic_at_gamma") = false, paths[k].second);
     }
     const std::pair<PhononPath, const char*> low_dim_paths[] = {
         {PhononPath::dos, "dos"},
@@ -2488,14 +2533,15 @@ PYBIND11_MODULE(_core, m)
                 int n_flexural, int supercell,
                 double projected_memory_mb, const py::object& progress,
                 double progress_interval, bool average_degenerate,
-                double degenerate_tolerance) {
+                double degenerate_tolerance,
+                bool nonanalytic_at_gamma) {
                 return py_phonon_path_1d(
                     values, gradients, eigenvectors, offset, points,
                     volume_prefactor, num_threads,
                     gamma_acoustic_radius, flexural_bands, n_flexural,
                     supercell, projected_memory_mb, progress,
                     progress_interval, average_degenerate,
-                    degenerate_tolerance, path);
+                    degenerate_tolerance, nonanalytic_at_gamma, path);
             },
             py::arg("values"), py::arg("gradients"), py::arg("offset"),
             py::arg("points"), py::arg("eigenvectors") = py::none(),
@@ -2509,6 +2555,7 @@ PYBIND11_MODULE(_core, m)
             py::arg("progress_interval") = 10.0,
             py::arg("average_degenerate") = true,
             py::arg("degenerate_tolerance") = 1e-8,
+            py::arg("nonanalytic_at_gamma") = false,
             "A one-dimensional phonon path (see phonons_1d.hpp).");
         m.def(
             fmt::format("phonon_{}_2d", name).c_str(),
@@ -2528,7 +2575,8 @@ PYBIND11_MODULE(_core, m)
                     std::array<tres_serols::Index, 2>>>& allowed_pairs,
                 const std::optional<DoubleArray>& mirror,
                 const py::object& progress, double progress_interval,
-                bool average_degenerate, double degenerate_tolerance) {
+                bool average_degenerate, double degenerate_tolerance,
+                bool nonanalytic_at_gamma) {
                 return py_phonon_path_2d(
                     values, gradients, eigenvectors, velocity_matrices,
                     offset, points, volume_prefactor, max_depth,
@@ -2536,7 +2584,7 @@ PYBIND11_MODULE(_core, m)
                     n_flexural, supercell, projected_memory_mb, alpha,
                     min_overlap, fd_order, allowed_pairs, mirror,
                     progress, progress_interval, average_degenerate,
-                    degenerate_tolerance, path);
+                    degenerate_tolerance, nonanalytic_at_gamma, path);
             },
             py::arg("values"), py::arg("gradients"), py::arg("offset"),
             py::arg("points"), py::arg("eigenvectors") = py::none(),
@@ -2556,6 +2604,7 @@ PYBIND11_MODULE(_core, m)
             py::arg("progress_interval") = 10.0,
             py::arg("average_degenerate") = true,
             py::arg("degenerate_tolerance") = 1e-8,
+            py::arg("nonanalytic_at_gamma") = false,
             "A two-dimensional phonon path (see phonons_2d.hpp).");
     }
     // the subperiodic helpers (subperiodic.hpp), on flattened arrays

@@ -332,6 +332,12 @@ typedef struct
      * the grid */
     int average_degenerate;
     double degenerate_tolerance;
+    /** nonzero: bands non-analytic at \f$\Gamma\f$ (polar crystals): within
+     * two steps of \f$\Gamma\f$, every band but the acoustic ones (zero at
+     * \f$\Gamma\f$) is taken as its direction-dependent part plus patches
+     * of the remainder (see PhononOptions); needs \f$\Gamma\f$ as a node
+     * and at least 7 nodes along each axis; default 0 (off) */
+    int nonanalytic_at_gamma;
 } tsrls_phonon_options;
 
 /** Fill `options` with the defaults, as tsrls_spectra_options_default. */
@@ -415,6 +421,10 @@ typedef struct
     /** two dimensions only, tsrls_three_phonon_weights_2d: the acoustic
      * model's window around \f$\Gamma\f$, default 2 */
     int gamma_acoustic_radius;
+    /** nonzero: as nonanalytic_at_gamma in tsrls_phonon_options, for the
+     * composite bands near the nodes where a band outside the acoustic
+     * block has \f$\Gamma\f$ as its argument; default 0 (off) */
+    int nonanalytic_at_gamma;
 } tsrls_three_phonon_options;
 
 /** Fill `options` with the defaults, as tsrls_spectra_options_default. */

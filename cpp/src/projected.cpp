@@ -32,6 +32,7 @@
 #include <vector>
 
 using boost::math::double_constants::pi;
+using boost::math::double_constants::two_pi;
 
 namespace tres_serols
 {
@@ -594,6 +595,132 @@ void add_gamma_model(const Context& ctx,
     }
 }
 
+// The bands treated at Gamma (nonanalytic_at_gamma): their models'
+// weights at the fit's nodes in plane p, with the whole phase e^{2 pi i
+// q.R} (the node phase at Gamma is 1), so the contraction's node phase is
+// taken out here, as for the acoustic model.
+void add_polar(const Context& ctx,
+               const std::vector<polar::HybridModel<3>>& models,
+               const std::vector<polar::ProjectedWeights<3>>& weights,
+               Index p, NodeWeights& nw)
+{
+    const GridShape& shape = ctx.grid.bands.shape();
+    const Index n_R = ctx.Rs.size(), n_e = nw.n_e();
+    const auto& g = *ctx.setup.polar_node;
+    const double scale =
+        shape.cube_volume() * ctx.options.volume_prefactor;
+    for (std::size_t b = 0; b < models.size(); ++b) {
+        const polar::ProjectedWeights<3>& pw = weights[b];
+        const Index band = models[b].band, n_nodes = pw.nodes.size();
+        for (Index m = 0; m < n_nodes; ++m) {
+            const Index i = g[0] + pw.nodes[m][0],
+                        j = g[1] + pw.nodes[m][1],
+                        k = g[2] + pw.nodes[m][2];
+            if (shape.wrap(i, 0) != p)
+                continue;
+            const Index node = shape.flat(i, j, k);
+            std::vector<std::complex<double>> back(n_R);
+            for (Index r = 0; r < n_R; ++r) {
+                double q_R = 0.0;
+                const Index idx[3] = {i, j, k};
+                for (int a = 0; a < 3; ++a)
+                    q_R += (double(idx[a]) / double(shape[a]) +
+                            ctx.grid.offset[a]) *
+                           ctx.Rs[r][a];
+                back[r] = std::polar(scale, -two_pi * q_R);
+            }
+            for (int part = 0; part < 2; ++part) {
+                if (!nw.has(part))
+                    continue;
+                const std::complex<double>* src =
+                    (part ? pw.pv : pw.delta).data();
+                std::complex<double>* dst =
+                    nw.single_apart()
+                        ? nw.single_at(part, 0, node, band)
+                        : nw.at(part, 0, node, band);
+                for (Index r = 0; r < n_R; ++r)
+                    for (Index w = 0; w < n_e; ++w)
+                        dst[r * n_e + w] +=
+                            back[r] * src[(r * n_nodes + m) * n_e + w];
+            }
+        }
+    }
+}
+
+// The pairs treated at Gamma: per node of plane p, the moments' 2 x 2
+// C_m = m_0 1 + (m . sigma) / 2 in the frame closest to the model's
+// reference, rotated into the node's eigenvectors, the node phase taken
+// out as for the single bands.
+void add_polar_pairs(
+    const Context& ctx,
+    const std::vector<polar::PairModelOf<polar::HybridModel<3>>>&
+        models,
+    const std::vector<polar::ProjectedWeights<3>>& weights, Index p,
+    NodeWeights& nw)
+{
+    const GridShape& shape = ctx.grid.bands.shape();
+    const Index n_R = ctx.Rs.size(), n_e = nw.n_e();
+    const auto& g = *ctx.setup.polar_node;
+    const double scale =
+        shape.cube_volume() * ctx.options.volume_prefactor;
+    std::vector<std::complex<double>> X;
+    for (std::size_t b = 0; b < models.size(); ++b) {
+        const polar::PairModelOf<polar::HybridModel<3>>& model =
+            models[b];
+        const polar::ProjectedWeights<3>& pw = weights[b];
+        const blocks::BlockSource<2> block(*ctx.setup.block_in,
+                                           model.band);
+        const Index n_nodes = pw.nodes.size();
+        for (Index m = 0; m < n_nodes; ++m) {
+            const Index i = g[0] + pw.nodes[m][0],
+                        j = g[1] + pw.nodes[m][1],
+                        k = g[2] + pw.nodes[m][2];
+            if (shape.wrap(i, 0) != p)
+                continue;
+            const Index node = shape.flat(i, j, k);
+            const blocks::Small<2> Q =
+                blocks::closest_frame<2>(block.vectors(i, j, k),
+                                         block.values(i, j, k),
+                                         model.reference)
+                    .Q;
+            std::vector<std::complex<double>> back(n_R);
+            for (Index r = 0; r < n_R; ++r) {
+                double q_R = 0.0;
+                const Index idx[3] = {i, j, k};
+                for (int a = 0; a < 3; ++a)
+                    q_R += (double(idx[a]) / double(shape[a]) +
+                            ctx.grid.offset[a]) *
+                           ctx.Rs[r][a];
+                back[r] = std::polar(scale, -two_pi * q_R);
+            }
+            for (int part = 0; part < 2; ++part) {
+                if (!nw.has(part))
+                    continue;
+                const std::vector<std::complex<double>>& src =
+                    part ? pw.pv : pw.delta;
+                rotate<2>(
+                    Q, n_R, n_e,
+                    [&](Index r, Index w) {
+                        auto mk = [&](int c) {
+                            return src[((r * n_nodes + m) * 4 + c) *
+                                           n_e +
+                                       w];
+                        };
+                        const std::complex<double> i1(0.0, 1.0);
+                        blocks::Small<2> C;
+                        C << mk(0) + 0.5 * mk(3),
+                            0.5 * (mk(1) - i1 * mk(2)),
+                            0.5 * (mk(1) + i1 * mk(2)),
+                            mk(0) - 0.5 * mk(3);
+                        return blocks::Small<2>(back[r] * C);
+                    },
+                    X);
+                nw.add_block<2>(part, node, model.band, X.data());
+            }
+        }
+    }
+}
+
 // --- the contraction -------------------------------------------------
 
 // The eigenvectors at the nodes side by side: column m n + b is U_m[:, b].
@@ -838,6 +965,11 @@ void projected(const Context& ctx, const Eigen::VectorXd& energies,
     ctx.progress.set_total(n_chunks * cubes_per_chunk(ctx));
     const BandPatches patches(*ctx.setup.bands,
                               ctx.options.num_threads);
+    // the bands treated at Gamma, through their models in its box
+    std::vector<polar::HybridModel<3>> polar_models;
+    for (Index b : ctx.setup.polar_bands)
+        polar_models.push_back(polar::band_model(
+            *ctx.setup.bands, b, *ctx.setup.polar_node));
     for (Index w0 = 0, c = 0; w0 < n_e; w0 += chunk, ++c) {
         const Index nc = std::min(chunk, n_e - w0);
         const Eigen::VectorXd E = energies.segment(w0, nc);
@@ -852,7 +984,27 @@ void projected(const Context& ctx, const Eigen::VectorXd& energies,
             stage("Gamma model");
             model = gamma_model_weights(ctx, E);
         }
+        std::vector<polar::ProjectedWeights<3>> polar_weights;
+        std::vector<polar::ProjectedWeights<3>> pair_weights;
+        const auto& polar_pairs = ctx.setup.polar_pairs;
+        if (!polar_models.empty() || !polar_pairs.empty()) {
+            stage("Gamma box");
+            const std::vector<double> e(E.data(), E.data() + nc);
+            for (const polar::HybridModel<3>& m : polar_models)
+                polar_weights.push_back(polar::projected_weights(
+                    m, e, ctx.theta, ctx.want_re_g,
+                    ctx.options.num_threads));
+            for (const polar::PairModelOf<polar::HybridModel<3>>& m :
+                 polar_pairs)
+                pair_weights.push_back(polar::projected_weights(
+                    m, e, ctx.theta, ctx.want_re_g,
+                    ctx.options.num_threads));
+        }
         auto finish = [&](Index p) {
+            if (!polar_models.empty())
+                add_polar(ctx, polar_models, polar_weights, p, nw);
+            if (!polar_pairs.empty())
+                add_polar_pairs(ctx, polar_pairs, pair_weights, p, nw);
             if (ctx.groups)
                 nw.fold_single(p, *ctx.groups);
             if (ctx.setup.gamma_node)
