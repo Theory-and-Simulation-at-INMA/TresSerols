@@ -44,7 +44,7 @@ struct IsolationReport
     double min_frame_overlap;
 };
 
-// Rule 4: at the nodes within `radius` of Gamma, a finite gap to band 3, a
+// At the nodes within `radius` of Gamma, a finite gap to band 3, a
 // continuous acoustic subspace between adjacent nodes (overlap >=
 // min_overlap), and, within BOX, an acoustic subspace close enough to the
 // one at Gamma for a common frame (>= min_frame_overlap). Throws

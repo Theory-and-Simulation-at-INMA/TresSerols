@@ -187,15 +187,24 @@ struct RootCache
     int n = 0;
 };
 
-// --- Roots that do not depend on the starting guesses ----------------------
+// --- Roots that do not depend on the starting guesses ----------------
 //
-// poly_roots warm-starts from the previous ray's roots and stops at the
-// rounding level of evaluating P; the roots near [0, 1] (the panel's poles)
-// are then settled by the shared kernel (rational::poles): close pairs
-// from their local quadratic, the real ones put on the axis, Newton on the
-// accurate P, so that neither their values nor whether they count as real
-// depend on the guesses.
-
+// poly_roots starts from the previous ray's roots and stops once P,
+// evaluated in double precision, is down to its rounding error. Where
+// two roots lie close together, what it returns then depends on where
+// it started: the two estimates can move by about sqrt(eps), and a
+// near-double root can come back either as two real roots or as a
+// complex-conjugate pair. roots_of therefore hands the roots near
+// [0, 1] (the panel's poles) to the shared kernel, rational::settle.
+// There, each close pair near the real axis is replaced by the roots
+// of P's local quadratic about the critical point x_c of P between
+// them: two real roots if P(x_c) and P''(x_c) have opposite signs, a
+// conjugate pair otherwise. A root whose complex conjugate is not
+// among the others is then put on the real axis, and Newton steps on
+// P, evaluated in double-double arithmetic, polish every root near
+// [0, 1]. Neither the settled roots nor whether each counts as real
+// depend on the starting guesses, and so neither depends on the order
+// in which the rays are scanned
 int roots_of(const Poly& P, RootCache& cache)
 {
     const int deg = static_cast<int>(P.size()) - 1;
@@ -712,7 +721,7 @@ int far_run_rule(const Invariants& inv, const std::array<double, 32>& f,
     return -1;
 }
 
-// Re G over a far run by far_run_rule's Gauss-Legendre rule; false when
+// Adds Re G over a far run by far_run_rule's Gauss-Legendre rule; false when
 // none is accurate enough.
 bool far_rule_re_g(const Invariants& inv,
                    const std::array<double, 32>& f, int degree,
@@ -3056,9 +3065,6 @@ void model_value_gradient(const GammaModel& m, const double y[3],
             }
 }
 
-// One ray of the velocity scan at one energy: per radial panel, the real
-// roots of P with the DOS's weights (panel_contribution's g), and there the
-// sheet's gradient.
 // The panels of a ray that may hold a crossing at W, in order: those across
 // which P changes sign, and those of the runs between that far_side cannot
 // show far (split at their middle down to single panels). The others hold
@@ -3074,6 +3080,9 @@ void panels_with_crossings(const Poly& P, const Poly& PW,
         [](std::size_t, std::size_t, int) { return true; });
 }
 
+// One ray of the velocity scan at one energy: per radial panel, the real
+// roots of P with the DOS's weights (panel_contribution's g), and there the
+// sheet's gradient.
 void velocity_ray(const GammaModel& m, const Ray& ray, double W,
                   const std::vector<double>& edges,
                   std::vector<RootCache>& caches, double* tensor,

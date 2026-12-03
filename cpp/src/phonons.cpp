@@ -109,7 +109,7 @@ namespace detail
 {
 
 // The bands with the acoustic ones (and their gradients) set to exactly 0
-// at the Gamma node (rule 3), in owned row-major storage.
+// at the Gamma node, in owned row-major storage.
 class ZeroedAtGamma
 {
 public:

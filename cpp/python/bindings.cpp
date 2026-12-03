@@ -2634,7 +2634,7 @@ PYBIND11_MODULE(_core, m)
           py::arg("W"), py::arg("U"), py::arg("node"),
           py::arg("radius"), py::arg("min_overlap") = 0.5,
           py::arg("min_frame_overlap") = 0.1,
-          "Rule 4 at the nodes within radius of Gamma; raises "
+          "Gamma isolation condition at the nodes within radius of Gamma; raises "
           "GammaIsolationError, else returns the worst values.");
     m.def("fit_gamma_model", &py_fit_gamma_model, py::arg("W"),
           py::arg("U"), py::arg("V"), py::arg("node"),
