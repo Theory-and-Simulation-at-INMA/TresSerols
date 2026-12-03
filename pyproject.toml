@@ -55,6 +55,8 @@ sdist.exclude = [
     "data/graphene/",
     "data/MoS2_monolayer/",
     "data/WS2_nanotube_6_6/",
+    "data/pbs/",
+    "data/sno2/",
     "data/tinisn/",
     "data/bas/",
     "data/graphite/",

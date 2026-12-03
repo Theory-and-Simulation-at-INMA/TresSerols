@@ -1,5 +1,6 @@
 #include "blocks.hpp"
 
+#include "blocks_window.hpp"
 #include "threads.hpp"
 #include "tres_serols/errors.hpp"
 
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 
 
@@ -158,96 +160,53 @@ T shifted(const std::vector<T>& f, const WindowData<M>& w, int a, int b,
 
 } // namespace
 
+namespace
+{
+
+// A BlockSource as blocks_window.hpp reads it, offsets from a cube.
+template<int M> struct SourceAccess
+{
+    const BlockSource<M>& block;
+    std::array<Index, 3> origin;
+
+    Vectors<M> vectors(const std::array<int, 3>& o) const
+    {
+        return block.vectors(origin[0] + o[0], origin[1] + o[1],
+                             origin[2] + o[2]);
+    }
+    Values<M> values(const std::array<int, 3>& o) const
+    {
+        return block.values(origin[0] + o[0], origin[1] + o[1],
+                            origin[2] + o[2]);
+    }
+    Small<M> velocity(const std::array<int, 3>& o, int axis) const
+    {
+        return block.velocity(origin[0] + o[0], origin[1] + o[1],
+                              origin[2] + o[2], axis);
+    }
+    double spacing(int axis) const
+    {
+        return block.shape().spacing(axis);
+    }
+};
+
+} // namespace
+
 template<int M>
 WindowData<M> window_data(const BlockSource<M>& block,
                           const std::array<Index, 3>& cube, int lo,
                           int hi, const GradientOptions& options,
-                          const Vectors<M>* reference)
+                          const Vectors<M>* reference,
+                          const std::array<int, 3>* avoid)
 {
-    using Comp = Eigen::Matrix<double, n_components<M>(), 1>;
-    const bool exact = options.from_velocities;
-    if (exact && !block.has_velocities())
+    if (options.from_velocities && !block.has_velocities())
         throw InvalidInput(
             "gradients from velocity matrices need velocity matrices");
-    WindowData<M> w;
-    w.lo = lo;
-    w.width = hi - lo + 1;
-    const int nw = w.width;
-    const std::size_t n_nodes = static_cast<std::size_t>(nw) * nw * nw;
     const Vectors<M> T = reference
                              ? *reference
                              : block.vectors(cube[0], cube[1], cube[2]);
-
-    w.value.resize(n_nodes);
-    std::vector<Vectors<M>> F(exact ? n_nodes : 0);
-    std::vector<Small<M>> H(n_nodes), Q(exact ? n_nodes : 0);
-    for (int a = 0; a < nw; ++a)
-        for (int b = 0; b < nw; ++b)
-            for (int c = 0; c < nw; ++c) {
-                const Index i = cube[0] + lo + a, j = cube[1] + lo + b,
-                            k = cube[2] + lo + c;
-                const Frame<M> f = closest_frame<M>(
-                    block.vectors(i, j, k), block.values(i, j, k), T);
-                const Index p = w.at(a, b, c);
-                H[p] = f.H;
-                w.value[p] = components<M>(f.H);
-                if (exact) {
-                    F[p] = f.F;
-                    Q[p] = f.Q;
-                }
-            }
-
-    const GridShape& shape = block.shape();
-    for (int axis = 0; axis < 3; ++axis) {
-        const double h = shape.spacing(axis);
-        auto& g = w.gradient[axis];
-        g.resize(n_nodes);
-        for (int a = 0; a < nw; ++a)
-            for (int b = 0; b < nw; ++b)
-                for (int c = 0; c < nw; ++c) {
-                    const Index p = w.at(a, b, c);
-                    if (!exact) {
-                        auto r = [&](int s) {
-                            return shifted<M>(w.value, w, a, b, c, axis,
-                                              s);
-                        };
-                        g[p] = options.fd_order == 2
-                                   ? Comp((r(1) - r(-1)) / (2.0 * h))
-                                   : Comp((-r(2) + 8.0 * r(1) -
-                                           8.0 * r(-1) + r(-2)) /
-                                          (12.0 * h));
-                        continue;
-                    }
-                    // dF/du: second order, the window's own nodes only
-                    const int pos = axis == 0 ? a : (axis == 1 ? b : c);
-                    auto node = [&](int s) {
-                        return shifted<M>(F, w, a, b, c, axis, s);
-                    };
-                    Vectors<M> dF;
-                    if (pos == 0)
-                        dF =
-                            (-3.0 * node(0) + 4.0 * node(1) - node(2)) /
-                            (2.0 * h);
-                    else if (pos == nw - 1)
-                        dF = (3.0 * node(0) - 4.0 * node(-1) +
-                              node(-2)) /
-                             (2.0 * h);
-                    else
-                        dF = (node(1) - node(-1)) / (2.0 * h);
-                    Small<M> A = F[p].adjoint() * dF;
-                    A = (0.5 * (A - A.adjoint()))
-                            .eval(); // anti-Hermitian part
-                    const Index i = cube[0] + lo + a,
-                                j = cube[1] + lo + b,
-                                k = cube[2] + lo + c;
-                    const Small<M> dH =
-                        Q[p].adjoint() * block.velocity(i, j, k, axis) *
-                            Q[p] +
-                        H[p] * A - A * H[p];
-                    g[p] = components<M>(dH);
-                }
-    }
-    return w;
+    return window_of<M, 3>(SourceAccess<M>{block, cube}, lo, hi,
+                           options, T, avoid);
 }
 
 template<int M>
@@ -470,7 +429,8 @@ void check_block_velocities(
     components<M>(const Small<M>&);                                    \
     template WindowData<M> window_data<M>(                             \
         const BlockSource<M>&, const std::array<Index, 3>&, int, int,  \
-        const GradientOptions&, const Vectors<M>*);                    \
+        const GradientOptions&, const Vectors<M>*,                     \
+        const std::array<int, 3>*);                                    \
     template std::array<hermite::Coefficients, n_components<M>()>      \
     window_patches<M>(const WindowData<M>&, const GridShape&);         \
     template std::vector<double> edge_overlaps<M>(                     \

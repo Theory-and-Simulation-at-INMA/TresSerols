@@ -477,6 +477,20 @@ _OPTIONS_DOC = r"""
         calculation stops (:class:`~tres_serols.GammaIsolationError`) if
         they are not isolated from the other bands at every node the
         treatment reads.
+    nonanalytic_at_gamma : bool
+        For bands non-analytic at :math:`\Gamma`, whose limit there
+        depends on the direction (the non-analytic correction of polar
+        crystals, in whatever scheme the data come from; in two dimensions
+        their slope too). Over the cells within two steps of
+        :math:`\Gamma`, every band but the acoustic ones (zero at
+        :math:`\Gamma`) is taken as its direction-dependent part, from a
+        fit in polar coordinates to the nodes within three steps, plus
+        patches of the remainder; two adjacent bands go jointly through
+        their 2×2 block where that fits them better. A band smooth at
+        :math:`\Gamma` loses nothing; more than two bands degenerate there
+        stay with the patches, with a warning. Needs :math:`\Gamma` as a
+        node and at least 7 nodes along each axis. See the guide's section
+        on polar crystals.
     volume_prefactor : float
         Multiplies every result (1: one state per band over the zone).
     max_depth : int
@@ -554,6 +568,7 @@ def _run_low(
     progress_interval,
     average_degenerate=True,
     degenerate_tolerance=1e-8,
+    nonanalytic_at_gamma=False,
 ):
     """The one- and two-dimensional paths (phonons_1d.hpp,
     phonons_2d.hpp): the core's dict and the shared parts of the result."""
@@ -569,6 +584,7 @@ def _run_low(
         progress_interval=float(progress_interval),
         average_degenerate=bool(average_degenerate),
         degenerate_tolerance=float(degenerate_tolerance),
+        nonanalytic_at_gamma=bool(nonanalytic_at_gamma),
     )
     if grid.dim == 1:
         r = getattr(_core, f"phonon_{path}_1d")(
@@ -653,6 +669,7 @@ def _run(
     n_flexural=0,
     average_degenerate=True,
     degenerate_tolerance=1e-8,
+    nonanalytic_at_gamma=False,
     gamma_acoustic_radius,
     volume_prefactor,
     max_depth,
@@ -691,6 +708,7 @@ def _run(
             progress_interval,
             average_degenerate,
             degenerate_tolerance,
+            nonanalytic_at_gamma,
         )
         for w in r["warnings"]:
             warnings.warn(w, TresSerolsWarning, stacklevel=3)
@@ -729,6 +747,7 @@ def _run(
         progress_interval=float(progress_interval),
         average_degenerate=bool(average_degenerate),
         degenerate_tolerance=float(degenerate_tolerance),
+        nonanalytic_at_gamma=bool(nonanalytic_at_gamma),
     )
     for w in r["warnings"]:
         warnings.warn(w, TresSerolsWarning, stacklevel=3)
@@ -824,6 +843,7 @@ def phonon_dos(
     omega,
     *,
     gamma_acoustic_radius: int | None = None,
+    nonanalytic_at_gamma: bool = False,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
@@ -850,6 +870,7 @@ def phonon_dos(
         grid,
         omega,
         gamma_acoustic_radius=gamma_acoustic_radius,
+        nonanalytic_at_gamma=nonanalytic_at_gamma,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,
@@ -866,6 +887,7 @@ def phonon_velocity_dos(
     *,
     lattice=None,
     gamma_acoustic_radius: int | None = None,
+    nonanalytic_at_gamma: bool = False,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
@@ -908,6 +930,7 @@ def phonon_velocity_dos(
         grid,
         omega,
         gamma_acoustic_radius=gamma_acoustic_radius,
+        nonanalytic_at_gamma=nonanalytic_at_gamma,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,
@@ -936,6 +959,7 @@ def phonon_greens(
     W,
     *,
     gamma_acoustic_radius: int | None = None,
+    nonanalytic_at_gamma: bool = False,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
@@ -954,6 +978,7 @@ def phonon_greens(
         grid,
         W,
         gamma_acoustic_radius=gamma_acoustic_radius,
+        nonanalytic_at_gamma=nonanalytic_at_gamma,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,
@@ -969,6 +994,7 @@ def phonon_pdos(
     omega,
     *,
     gamma_acoustic_radius: int | None = None,
+    nonanalytic_at_gamma: bool = False,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
@@ -1002,6 +1028,7 @@ def phonon_pdos(
         average_degenerate=average_degenerate,
         degenerate_tolerance=degenerate_tolerance,
         gamma_acoustic_radius=gamma_acoustic_radius,
+        nonanalytic_at_gamma=nonanalytic_at_gamma,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,
@@ -1018,6 +1045,7 @@ def phonon_greens_matrix(
     supercell: int | tuple[int, ...] = (1, 1, 1),
     *,
     gamma_acoustic_radius: int | None = None,
+    nonanalytic_at_gamma: bool = False,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
@@ -1060,6 +1088,7 @@ def phonon_greens_matrix(
         average_degenerate=average_degenerate,
         degenerate_tolerance=degenerate_tolerance,
         gamma_acoustic_radius=gamma_acoustic_radius,
+        nonanalytic_at_gamma=nonanalytic_at_gamma,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,
@@ -1075,6 +1104,7 @@ def phonon_delta_weights(
     W,
     *,
     gamma_acoustic_radius: int | None = None,
+    nonanalytic_at_gamma: bool = False,
     flexural_bands: Sequence[int] = (),
     n_flexural: int = 0,
     volume_prefactor: float = 1.0,
@@ -1109,6 +1139,7 @@ def phonon_delta_weights(
         average_degenerate=average_degenerate,
         degenerate_tolerance=degenerate_tolerance,
         gamma_acoustic_radius=gamma_acoustic_radius,
+        nonanalytic_at_gamma=nonanalytic_at_gamma,
         flexural_bands=flexural_bands,
         n_flexural=n_flexural,
         volume_prefactor=volume_prefactor,

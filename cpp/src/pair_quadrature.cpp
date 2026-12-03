@@ -171,7 +171,10 @@ void pair_polynomial(const LineData& L, double W, double P[7])
 }
 
 using RootCache6 = RootCache<6>;
-// Line integral along the leaf's reduction axis at one transverse node.
+// Line integral along the leaf's reduction axis at one transverse node,
+// against the weight t^J (J = 0 along a leaf; J = D - 1 along a ray from
+// a point, in polar coordinates).
+template<int J>
 void accumulate_line(const LineData& L, double W, double span,
                      double node_w, RootCache6& cache, double& vol,
                      double& regf, double& dos, PairScanStats* st,
@@ -191,12 +194,12 @@ void accumulate_line(const LineData& L, double W, double span,
             P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,
             rational::Form::partial_fractions, {true, want_re_g});
     }
-    rational::PolyNumerators<1, 3> num{};
+    rational::PolyNumerators<1, 3 + J> num{};
     for (int e = 0; e < 4; ++e)
-        num.c[0][e] = Nm[e];
+        num.c[0][e + J] = Nm[e];
     const rational::PlainLine unit(0.0, 1.0);
 
-    // Re G: PV int_0^1 N / P
+    // Re G: PV int_0^1 t^J N / P
     if (want_re_g) {
         const rational::PartialFractions<6, 1> f(poles, num);
         std::complex<double> v[1];
@@ -230,7 +233,13 @@ void accumulate_line(const LineData& L, double W, double span,
                 (eval_real(P, 6, mid) < 0.0)
                     ? 1
                     : (eval_real(Nm, 3, mid) > 0.0 ? 2 : 0);
-            counted += count * (next - prev);
+            if constexpr (J == 0)
+                counted += count * (next - prev);
+            else
+                counted +=
+                    count *
+                    (std::pow(next, J + 1) - std::pow(prev, J + 1)) /
+                    (J + 1);
         }
         prev = next;
     }
@@ -401,8 +410,8 @@ struct PairTotalSink
     void line(std::size_t w, const LineData& L, double W, double span,
               double node_w, RootCache6& cache, double, double)
     {
-        accumulate_line(L, W, span, node_w, cache, vol[w], regf[w],
-                        dos[w], st, want_re_g);
+        accumulate_line<0>(L, W, span, node_w, cache, vol[w], regf[w],
+                           dos[w], st, want_re_g);
     }
 };
 
@@ -1002,6 +1011,83 @@ void scan_pair_patches(const std::vector<PairPatch>& patches,
                 s.n_leaf_energies_without_breakpoints;
         }
     }
+}
+
+namespace
+{
+LineData line_of(const double S[4], const double V[3][4])
+{
+    LineData L;
+    for (int e = 0; e < 4; ++e) {
+        L.s[e] = S[e];
+        for (int c = 0; c < 3; ++c)
+            L.v[c][e] = V[c][e];
+    }
+    for (double& x : L.d)
+        x = 0.0;
+    for (int c = 0; c < 3; ++c)
+        add_product(L.v[c], 3, L.v[c], 3, 1.0, L.d);
+    return L;
+}
+} // namespace
+
+template<int J>
+void pair_ray_sums(const double S[4], const double V[3][4],
+                   const std::vector<double>& energies, bool want_re_g,
+                   double* N, double* dos, double* re_g)
+{
+    const LineData L = line_of(S, V);
+    RootCache6 cache;
+    for (std::size_t e = 0; e < energies.size(); ++e) {
+        N[e] = dos[e] = re_g[e] = 0.0;
+        accumulate_line<J>(L, energies[e], 1.0, 1.0, cache, N[e],
+                           re_g[e], dos[e], nullptr, want_re_g);
+    }
+}
+template void pair_ray_sums<1>(const double[4], const double[3][4],
+                               const std::vector<double>&, bool,
+                               double*, double*, double*);
+template void pair_ray_sums<2>(const double[4], const double[3][4],
+                               const std::vector<double>&, bool,
+                               double*, double*, double*);
+
+PairRayPoles pair_ray_poles(const double S[4], const double V[3][4],
+                            double W, bool want_pv)
+{
+    const LineData L = line_of(S, V);
+    PairRayPoles out;
+    pair_polynomial(L, W, out.P);
+    if (!want_pv && rational::real_crossings<6>(out.P, 6, out.poles))
+        return out;
+    RootCache6 cache;
+    const int n = roots_of<6>(out.P, cache);
+    out.poles = rational::poles<6>(
+        out.P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,
+        rational::Form::partial_fractions, {true, want_pv});
+    return out;
+}
+
+std::vector<PairCrossing> pair_ray_crossings(const double S[4],
+                                             const double V[3][4],
+                                             double W)
+{
+    const LineData L = line_of(S, V);
+    double P[7];
+    pair_polynomial(L, W, P);
+    RootCache6 cache;
+    const int n = roots_of<6>(P, cache);
+    const rational::Poles<6> poles = rational::poles<6>(
+        P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,
+        rational::Form::partial_fractions, {true, false});
+    std::vector<PairCrossing> out;
+    for (int r = 0; r < poles.n_cross; ++r) {
+        const double t = poles.cross[r], dP = poles.dP_cross[r];
+        if (dP == 0.0)
+            continue;
+        const double a = 2.0 * W - eval_real(L.s, 3, t);
+        out.push_back({t, std::abs(a / dP), a > 0.0 ? 1 : -1});
+    }
+    return out;
 }
 
 void scan_pair_velocity(const std::vector<PairPatch>& patches,

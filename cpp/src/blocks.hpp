@@ -116,23 +116,36 @@ struct GradientOptions
 // The window of nodes offsets lo .. hi (per axis) of a cube: at each node
 // the block's components and their gradients d/du_a, in the frame closest
 // to T (the block's eigenvectors at the cube's first corner unless given).
-template<int M> struct WindowData
+// avoid: a node of the window (its indices a, b, c from lo) whose data the
+// differences must not read (Gamma, with a non-analytic correction): the
+// nodes whose stencil along an axis reaches it take one-sided differences
+// away from it along that axis.
+// (D = 2: the same on a two-dimensional grid, blocks_window.hpp.)
+template<int M, int D = 3> struct WindowData
 {
     static constexpr int C = n_components<M>();
     int lo = 0, width = 0;
     std::vector<Eigen::Matrix<double, C, 1>> value;
-    std::array<std::vector<Eigen::Matrix<double, C, 1>>, 3> gradient;
+    std::array<std::vector<Eigen::Matrix<double, C, 1>>, D> gradient;
 
     Index at(int a, int b, int c) const
     {
         return (static_cast<Index>(a) * width + b) * width + c;
+    }
+    Index at(const std::array<int, D>& idx) const
+    {
+        Index p = 0;
+        for (int d = 0; d < D; ++d)
+            p = p * width + idx[d];
+        return p;
     }
 };
 template<int M>
 WindowData<M> window_data(const BlockSource<M>& block,
                           const std::array<Index, 3>& cube, int lo,
                           int hi, const GradientOptions& options,
-                          const Vectors<M>* reference = nullptr);
+                          const Vectors<M>* reference = nullptr,
+                          const std::array<int, 3>* avoid = nullptr);
 
 // Tricubic patches of the C components of the cube whose first corner is at
 // window offset 0 (mixed partials: second-order central differences of the

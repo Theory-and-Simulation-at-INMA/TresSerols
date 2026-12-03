@@ -86,3 +86,27 @@ def test_errors(grid):
     line = PhononGrid(grid.values[:, :, 0, 0], grid.gradients[:, :, 0, 0, :1])
     with pytest.raises(InvalidInput, match="two-dimensional"):
         three_phonon_weights(line, (1,), 1, [1.0])
+
+
+def test_nonanalytic_at_gamma():
+    # the composite bands through their polar fits near the nodes where an
+    # optical band's argument is Gamma: still one state each
+    W, gW, U, V = cscl_crystal().grid_data(8)
+    g8 = PhononGrid(W, gW, eigenvectors=U, velocity_matrices=V)
+    n = g8.n_bands
+    top = 2.0 * np.sqrt(g8.values.max()) * 1.01
+    omega = np.linspace(0.0, top, 300)
+    r = three_phonon_weights(
+        g8, (2, 1, 0), -1, omega, nonanalytic_at_gamma=True
+    )
+    g = np.zeros((n, n, len(omega)))
+    w = np.repeat(np.arange(len(omega)), np.diff(r.start))
+    np.add.at(g, (r.second, r.third, w), r.value)
+    states = np.trapezoid(g, omega, axis=-1)
+    assert np.allclose(states, 1.0, atol=0.01), states
+    W, gW, U, V = cscl_crystal().grid_data(6)
+    g6 = PhononGrid(W, gW, eigenvectors=U, velocity_matrices=V)
+    with pytest.raises(InvalidInput, match="at least 7 nodes"):
+        three_phonon_weights(
+            g6, (2, 1, 0), -1, omega[:3], nonanalytic_at_gamma=True
+        )

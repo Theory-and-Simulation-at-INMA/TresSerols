@@ -13,6 +13,8 @@ regression tests are in `tests/reference/`.
 | `WS2_nanotube_6_6/` | WS₂ (6,6) nanotube | 1D tests, `validation/` | Apache-2.0 (PULGON; see `NOTICE`) |
 | `tinisn/` | TiNiSn, PhononDB (`phonopy_params.yaml.xz`) | `validation/` | CC BY 4.0 (A. Togo, NIMS; see `NOTICE`) |
 | `bas/` | cubic BAs, pristine and with a carbon on a boron site, Fava et al. 2021, 5 × 5 × 5 supercell | `validation/` | CC BY 4.0 (Fava et al.; see `NOTICE`) |
+| `pbs/` | PbS, 5 × 5 × 5 supercell, with the non-analytic correction | polar-crystal checks | Apache-2.0 (the authors'; `LICENSE`) |
+| `sno2/` | rutile SnO₂ (PhononDB), with the non-analytic correction | polar-crystal checks | CC BY 4.0 (A. Togo, NIMS; see its README) |
 
 One more dataset is used only by a comparison in `validation/` and is
 not distributed with TresSerols, since its source has no license; download

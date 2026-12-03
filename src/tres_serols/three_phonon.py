@@ -143,6 +143,8 @@ class ThreePhononIntegrator:
     gamma_acoustic_radius : int
         Two dimensions, without ``acoustic_velocities``: the window around
         :math:`\Gamma` from which to take them.
+    nonanalytic_at_gamma : bool
+        As for :func:`three_phonon_weights`.
     """
 
     def __init__(
@@ -156,6 +158,7 @@ class ThreePhononIntegrator:
         num_threads: int = 0,
         n_flexural: int = 0,
         gamma_acoustic_radius: int = 2,
+        nonanalytic_at_gamma: bool = False,
     ):
         if grid.dim not in (2, 3):
             raise InvalidInput(
@@ -176,6 +179,7 @@ class ThreePhononIntegrator:
             cone_panels=cone_panels,
             volume_prefactor=volume_prefactor,
             num_threads=num_threads,
+            nonanalytic_at_gamma=bool(nonanalytic_at_gamma),
         )
         if grid.dim == 3:
             self._core = _core.ThreePhononIntegrator(
@@ -236,6 +240,7 @@ def three_phonon_weights(
     num_threads: int = 0,
     n_flexural: int = 0,
     gamma_acoustic_radius: int = 2,
+    nonanalytic_at_gamma: bool = False,
 ) -> ThreePhononWeights:
     r"""The weights of the three-phonon processes of the incoming node
     ``q`` (grid indices) with ``sign`` +1 (absorption) or -1 (emission), at
@@ -267,6 +272,13 @@ def three_phonon_weights(
     gamma_acoustic_radius : int
         Two dimensions: the acoustic models' window, in steps around
         :math:`\Gamma`.
+    nonanalytic_at_gamma : bool
+        For bands non-analytic at :math:`\Gamma` (polar crystals), as for
+        the phonon functions. Within two steps of the nodes where a band
+        outside the acoustic block has :math:`\Gamma` as its argument, each
+        composite band takes that band's direction-dependent part, and the
+        remainder goes through the patches as elsewhere; not where that
+        region meets an acoustic cone or the other such region.
     """
     if grid.dim not in (2, 3):
         raise InvalidInput(
@@ -284,6 +296,7 @@ def three_phonon_weights(
         cone_panels=cone_panels,
         volume_prefactor=volume_prefactor,
         num_threads=num_threads,
+        nonanalytic_at_gamma=bool(nonanalytic_at_gamma),
     )
     if grid.dim == 3:
         r = _core.three_phonon_weights(

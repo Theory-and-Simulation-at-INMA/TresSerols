@@ -22,6 +22,7 @@ add_library(tres_serols
     src/phonons.cpp
     src/phonons_1d.cpp
     src/phonons_2d.cpp
+    src/polar_gamma.cpp
     src/poly_roots.cpp
     src/projected.cpp
     src/quadrature.cpp
@@ -54,7 +55,8 @@ endif()
 # inline (range-reduced division, no NaN recovery) instead of libgcc calls
 set_source_files_properties(
     src/pair_quadrature.cpp src/block3_quadrature.cpp src/quadrature.cpp
-    src/gamma_quadrature.cpp src/poly_roots.cpp src/cardano.cpp
+    src/gamma_quadrature.cpp src/polar_gamma.cpp src/poly_roots.cpp
+    src/cardano.cpp
     PROPERTIES COMPILE_OPTIONS -fcx-fortran-rules)
 target_compile_definitions(tres_serols PRIVATE
     TRES_SEROLS_VERSION="${TRES_SEROLS_VERSION_FULL}")

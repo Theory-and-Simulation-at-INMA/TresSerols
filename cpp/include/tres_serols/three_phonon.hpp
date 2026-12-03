@@ -63,6 +63,14 @@ struct ThreePhononOptions
     /// window, in steps on each side of \f$\Gamma\f$ (the integrator takes
     /// it from the shape of its acoustic velocity blocks)
     int gamma_acoustic_radius = 2;
+    /// as PhononOptions::nonanalytic_at_gamma: within two steps of each
+    /// node where a band outside the acoustic block has \f$\Gamma\f$ as
+    /// its argument (\f$\mathbf q' = \Gamma\f$ for the second band, the
+    /// node mapped to \f$\Gamma\f$ for the third), a composite band takes
+    /// that band's direction-dependent part, fitted to its frequencies,
+    /// and the remainder goes through the patches as elsewhere; not where
+    /// that region meets an acoustic cone or the other such region
+    bool nonanalytic_at_gamma = false;
 };
 
 /// The weights of the processes of one incoming node and sign: for each

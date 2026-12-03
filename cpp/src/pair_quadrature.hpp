@@ -26,6 +26,8 @@
 // breakpoint-split transverse grid; they only lose the no-fold guarantee.
 #pragma once
 
+#include "rational_line.hpp"
+
 #include <array>
 #include <complex>
 #include <vector>
@@ -81,6 +83,40 @@ void pair_cube_scan_phase_corners(
     std::vector<std::complex<double>>& pv,
     std::vector<std::complex<double>>& delta, bool want_re_g = true,
     bool far_rule = true);
+
+// A pair along a line t in [0, 1] whose trace S and Pauli vector v are
+// cubics in t (coefficients of t^0 .. t^3), against the weight t^J (a ray
+// from a point, in polar coordinates: J = D - 1), per energy W: int t^J
+// #{sheets below W}, int t^J delta(P) |P_W| (the two sheets' g) and, with
+// want_re_g, PV int t^J (2W - S) / P (Re Tr (W - H)^-1). The same line
+// integral as the cubes' (J = 0). J = 1 and 2.
+template<int J>
+void pair_ray_sums(const double S[4], const double V[3][4],
+                   const std::vector<double>& energies, bool want_re_g,
+                   double* N, double* dos, double* re_g);
+
+// The same pair's P = det(W - H) along the line (degree 6, P[0] the
+// constant) and its poles on [0, 1], as the line integral finds them (the
+// PV part prepared with want_pv).
+struct PairRayPoles
+{
+    double P[7];
+    rational::Poles<6> poles;
+};
+PairRayPoles pair_ray_poles(const double S[4], const double V[3][4],
+                            double W, bool want_pv);
+
+// Where a sheet of the same pair crosses W on [0, 1]: t, the weight
+// |P_W| / |P'(t)| of delta(P) |P_W| there, and the sheet (+1 the upper,
+// -1 the lower: the sign of 2W - S).
+struct PairCrossing
+{
+    double t, weight;
+    int sheet;
+};
+std::vector<PairCrossing> pair_ray_crossings(const double S[4],
+                                             const double V[3][4],
+                                             double W);
 
 struct PairScanStats
 {

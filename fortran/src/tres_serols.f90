@@ -136,6 +136,10 @@ module tres_serols
         !> window, in steps around Gamma (the integrator takes it from the
         !> shape of acoustic_velocities)
         integer :: gamma_acoustic_radius = 2
+        !> as nonanalytic_at_gamma in phonon_options_t, for the composite
+        !> bands near the nodes where a band outside the acoustic block has
+        !> Gamma as its argument
+        logical :: nonanalytic_at_gamma = .false.
     end type three_phonon_options_t
 
     !> three_phonon_weights: the quadrature weights of delta(omega -
@@ -241,6 +245,11 @@ module tres_serols
         !> times the largest |W| on the grid
         logical :: average_degenerate = .true.
         real(c_double) :: degenerate_tolerance = 1e-8_c_double
+        !> bands non-analytic at Gamma (polar crystals): within two steps of
+        !> Gamma, every band but the acoustic ones (zero at Gamma) is taken
+        !> as its direction-dependent part plus patches of the remainder;
+        !> needs Gamma as a node and at least 7 nodes along each axis
+        logical :: nonanalytic_at_gamma = .false.
     end type phonon_options_t
 
     !> The bands integrated together: one band, a touching pair, or the
@@ -807,6 +816,8 @@ contains
             c_options%n_flexural = int(options%n_flexural, c_int)
             c_options%gamma_acoustic_radius = &
                 int(options%gamma_acoustic_radius, c_int)
+            c_options%nonanalytic_at_gamma = merge(1_c_int, 0_c_int, &
+                                                   options%nonanalytic_at_gamma)
         end if
     end function three_phonon_options_c
 
@@ -2240,6 +2251,8 @@ contains
             c%average_degenerate = merge(1_c_int, 0_c_int, &
                                          o%average_degenerate)
             c%degenerate_tolerance = o%degenerate_tolerance
+            c%nonanalytic_at_gamma = merge(1_c_int, 0_c_int, &
+                                           o%nonanalytic_at_gamma)
         end subroutine convert
 
     end subroutine phonon_options_c

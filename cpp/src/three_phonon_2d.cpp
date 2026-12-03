@@ -154,6 +154,10 @@ struct ThreePhononIntegrator2D::Impl
     // the working bands' frequencies and their gradients
     std::vector<double> omega, grad_omega;
     std::unique_ptr<BandGrid2D> omega_grid;
+    // nonanalytic_at_gamma: the models (fitted to omega) around Gamma of
+    // the bands that are not acoustic
+    std::vector<polar::BandModel2D> omega_models;
+    std::vector<std::uint8_t> omega_model_ok; // its range check
     // the acoustic bands (working numbering) and their models
     std::vector<std::uint8_t> acoustic;
     std::optional<acoustic2d::Model> joint;
@@ -199,6 +203,9 @@ ThreePhononIntegrator2D::Impl::Impl(
         throw InvalidInput("max_depth must be >= 0");
     if (options.cone_panels < 1)
         throw InvalidInput("cone_panels must be >= 1");
+    if (options.nonanalytic_at_gamma && (na < 7 || nb < 7))
+        throw InvalidInput("nonanalytic_at_gamma needs at least 7 "
+                           "nodes along each axis");
     if (!grid.eigenvectors)
         throw InvalidInput(
             "three-phonon weights need the eigenvectors (for the "
@@ -287,6 +294,40 @@ ThreePhononIntegrator2D::Impl::Impl(
                                                 {n, na, nb}),
         StridedView<const double, 4>::row_major(grad_omega.data(),
                                                 {n, na, nb, 2}));
+    if (options.nonanalytic_at_gamma) {
+        omega_models.resize(n);
+        omega_model_ok.assign(n, 0);
+        for (Index b = 0; b < n; ++b)
+            if (!acoustic[b]) {
+                omega_models[b] =
+                    polar::band_model(*omega_grid, b, {g0, g1});
+                const polar::RangeCheck r =
+                    polar::check_range(omega_models[b]);
+                omega_model_ok[b] = r.ok;
+                if (!r.ok)
+                    warnings.push_back(polar::range_warning(
+                        fmt::format("band {} (its frequency)", b), r));
+            }
+        // more than two bands degenerate at Gamma: the patches
+        std::vector<Index> modeled;
+        std::vector<polar::GammaLimits> limits;
+        std::vector<double> at_gamma;
+        for (Index b = 0; b < n; ++b)
+            if (!acoustic[b]) {
+                modeled.push_back(b);
+                limits.push_back(polar::gamma_limits(omega_models[b]));
+                at_gamma.push_back(omega_grid->value(b, g0, g1));
+            }
+        for (const auto& group :
+             polar::crowded_at_gamma(limits, at_gamma)) {
+            std::vector<Index> members;
+            for (std::size_t i : group) {
+                members.push_back(modeled[i]);
+                omega_model_ok[modeled[i]] = 0;
+            }
+            warnings.push_back(polar::crowded_warning(members));
+        }
+    }
 
     // --- the acoustic models at Gamma, as the phonon paths fit them --
     // The block's sector (the one holding most acoustic bands, as in
@@ -416,6 +457,58 @@ void ThreePhononIntegrator2D::Impl::add_plain_squares(
         for (Index k = 0; k < n; ++k)
             for (Index s = 0; s < n_nodes; ++s)
                 mask[k * n_nodes + s] = query.has_cone(j, k, s) ? 0 : 1;
+        // nonanalytic_at_gamma: the composite near each node where a band
+        // outside the acoustic ones has Gamma as its argument (Gamma for j,
+        // m_k for k), with that band's non-analytic part (fitted to its
+        // frequency around Gamma); a box that meets an acoustic cone or
+        // the other box is left to the patches
+        struct Box
+        {
+            Index k;
+            std::array<Index, 2> c;
+            Index b;            // the band whose argument is Gamma
+            double coef, chain; // E = coef omega_b(chain x) + smooth
+        };
+        std::vector<Box> boxes;
+        if (options.nonanalytic_at_gamma)
+            for (Index k = 0; k < n; ++k) {
+                // E = omega_k(m_k + sign x) - sign omega_j(x) near Gamma
+                std::vector<Box> centers;
+                if (!acoustic[j] && omega_model_ok[j])
+                    centers.push_back(
+                        {k, {g0, g1}, j, -double(sign), 1.0});
+                if (!acoustic[k] && omega_model_ok[k])
+                    centers.push_back(
+                        {k,
+                         {query.m_k_flat / nb, query.m_k_flat % nb},
+                         k,
+                         1.0,
+                         double(sign)});
+                std::vector<std::vector<std::uint8_t>> taken;
+                const int B = polar::BandModel2D::BOX;
+                for (const Box& cand : centers) {
+                    const auto& c = cand.c;
+                    std::vector<std::uint8_t> box(n_nodes, 0);
+                    for (Index di = -B; di < B; ++di)
+                        for (Index dj = -B; dj < B; ++dj)
+                            box[query.flat(c[0] + di, c[1] + dj)] = 1;
+                    bool clash = false;
+                    for (Index s = 0; s < n_nodes && !clash; ++s) {
+                        if (!box[s])
+                            continue;
+                        clash = query.has_cone(j, k, s);
+                        for (const auto& o : taken)
+                            clash = clash || o[s];
+                    }
+                    if (clash)
+                        continue;
+                    for (Index s = 0; s < n_nodes; ++s)
+                        if (box[s])
+                            mask[k * n_nodes + s] = 0;
+                    taken.push_back(std::move(box));
+                    boxes.push_back(cand);
+                }
+            }
         const BandGrid2D composite(
             StridedView<const double, 3>::row_major(values.data(),
                                                     {n, na, nb}),
@@ -429,6 +522,58 @@ void ThreePhononIntegrator2D::Impl::add_plain_squares(
             for (Index p = w.start[ew]; p < w.start[ew + 1]; ++p)
                 entries.push_back(
                     {ew, j, w.band[p], w.node[p], -1, w.value[p]});
+        if (!boxes.empty()) {
+            const std::vector<double> e(
+                energies.data(), energies.data() + energies.size());
+            const std::vector<std::array<double, 2>> theta0(1,
+                                                            {0.0, 0.0});
+            const double scale =
+                options.volume_prefactor / double(na * nb);
+            const Index n_e = energies.size();
+            const double h[2] = {1.0 / double(na), 1.0 / double(nb)};
+            const Index g_flat = g0 * nb + g1;
+            for (const Box& bx : boxes) {
+                const Index k = bx.k;
+                const auto& c = bx.c;
+                // the composite's data around c; at c, b's grid value and
+                // gradient give way to its model's value
+                const Index pb = bx.b * n_nodes + g_flat;
+                const polar::BandModel2D& mb = omega_models[bx.b];
+                const polar::NodeData<2> node =
+                    [&](const std::array<int, 2>& o, double& W,
+                        double* gr) {
+                        const Index s =
+                            query.flat(c[0] + o[0], c[1] + o[1]);
+                        const Index i = s / nb, jj = s % nb;
+                        W = composite.value(k, i, jj);
+                        for (int a = 0; a < 2; ++a)
+                            gr[a] =
+                                composite.gradient(k, i, jj, a) * h[a];
+                        if (o[0] == 0 && o[1] == 0) {
+                            W += bx.coef * (mb.gamma_value - omega[pb]);
+                            for (int a = 0; a < 2; ++a)
+                                gr[a] -= bx.coef * bx.chain *
+                                         grad_omega[2 * pb + a] * h[a];
+                        }
+                    };
+                const polar::ProjectedWeights<2> pw =
+                    polar::projected_weights(
+                        polar::composite_model(mb, bx.coef, node), e,
+                        theta0, false, options.num_threads);
+                const Index n_m = pw.nodes.size();
+                for (Index ew = 0; ew < n_e; ++ew)
+                    for (Index mm = 0; mm < n_m; ++mm) {
+                        const double v =
+                            scale * pw.delta[mm * n_e + ew].real();
+                        if (v == 0.0)
+                            continue;
+                        const Index node =
+                            query.flat(c[0] + pw.nodes[mm][0],
+                                       c[1] + pw.nodes[mm][1]);
+                        entries.push_back({ew, j, k, node, -1, v});
+                    }
+            }
+        }
     }
 }
 

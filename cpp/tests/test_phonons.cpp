@@ -248,6 +248,17 @@ TEST(Phonons, CInterfaceMatchesCpp)
     EXPECT_LT((dos - want_dos.dos).abs().maxCoeff(), 1e-12);
     tsrls_phonon_result_free(res);
 
+    // nonanalytic_at_gamma reaches the library: it needs 7 nodes per axis
+    EXPECT_EQ(opts.nonanalytic_at_gamma, 0);
+    opts.nonanalytic_at_gamma = 1;
+    res = nullptr;
+    EXPECT_EQ(
+        tsrls_phonon_dos(&g, omega.data(), omega.size(), &opts, &res),
+        TSRLS_INVALID_INPUT);
+    EXPECT_NE(std::string(tsrls_last_error()).find("at least 7 nodes"),
+              std::string::npos);
+    opts.nonanalytic_at_gamma = 0;
+
     // errors come back as a status and a message
     g.velocities = nullptr;
     res = nullptr;

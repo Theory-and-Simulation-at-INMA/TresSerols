@@ -515,6 +515,8 @@ bool real_crossings(const double* P, int deg, Poles<D>& p)
         --deg;
     if (deg <= 0)
         return deg == 0 && P[0] != 0.0;
+    if (deg > D) // beyond the pieces' arrays: for poles()
+        return false;
     // the ends: a root there or just past them is for poles()
     if (root_near_end(P, deg))
         return false;

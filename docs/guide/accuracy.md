@@ -86,7 +86,9 @@ finer grid.
   treatment handles touching adjacent bands, but other band structures
   should be connected by continuity (e.g. eigenvector overlap) if that
   matters.
-- It does not treat the non-analytic behavior of the optical bands of
-  polar crystals at $\Gamma$: their limit there depends on the direction,
-  which no interpolating polynomial can represent.
+- By default, it does not treat the non-analytic behavior of the optical
+  bands of polar crystals at $\Gamma$: their limit there depends on the
+  direction, which no interpolating polynomial can represent. The option
+  `nonanalytic_at_gamma` does ({ref}`polar crystals
+  <phonons-nonanalytic-gamma>`).
 - No detection or classification of van Hove points.

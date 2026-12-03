@@ -9,6 +9,7 @@
 #include "block_patches.hpp"
 #include "blocks.hpp"
 #include "gamma.hpp"
+#include "polar_gamma.hpp"
 #include "tres_serols/phonons.hpp"
 
 #include <array>
@@ -41,6 +42,13 @@ struct PhononSetup
     blocks::Block3Patches acoustic;                  // per listed cube
     // the pairs kept (their cubes: run.plan.pair_cubes)
     std::map<BandPair, blocks::PairPatches> pair_patches;
+    // PhononOptions::nonanalytic_at_gamma: the Gamma node and the bands
+    // treated (their cubes within polar::BandModel::BOX steps of it go to
+    // their models)
+    std::optional<std::array<Index, 3>> polar_node;
+    std::vector<Index> polar_bands;
+    // the pairs touching in that box, through their blocks' polar fits
+    std::vector<polar::PairModel> polar_pairs;
 };
 
 PhononSetup phonon_setup(const PhononGrid& grid,
