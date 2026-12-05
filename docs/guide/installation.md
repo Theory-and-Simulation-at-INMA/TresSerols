@@ -2,7 +2,18 @@
 
 ## Python package
 
-With [uv](https://docs.astral.sh/uv/), from the repository root:
+The source distribution is on [PyPI](https://pypi.org/project/tres-serols/):
+
+```bash
+pip install tres-serols
+```
+
+This compiles the library on the spot, with the same requirements as a
+build from the repository (below) and network access to fetch the C and
+C++ dependencies; the first build takes a few minutes.
+
+For development, with [uv](https://docs.astral.sh/uv/), from the
+repository root:
 
 ```bash
 uv sync

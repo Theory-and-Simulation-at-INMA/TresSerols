@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/_static/logo.svg" alt="TresSerols logo" width="360">
+  <img src="https://theory-and-simulation-at-inma.github.io/TresSerols/_static/logo.svg" alt="TresSerols logo" width="360">
 </p>
 
 # TresSerols
@@ -7,8 +7,8 @@
 [![tests](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/actions/workflows/gnu.yml/badge.svg?branch=trunk)](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/actions/workflows/gnu.yml)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24716915.svg)](https://doi.org/10.5281/zenodo.24716915)
 [![docs](https://img.shields.io/badge/docs-online-055473.svg)](https://theory-and-simulation-at-inma.github.io/TresSerols/)
-![PyPI: coming soon](https://img.shields.io/badge/PyPI-coming_soon-lightgrey.svg)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/tres-serols.svg)](https://pypi.org/project/tres-serols/)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/blob/trunk/LICENSE)
 
 Brillouin-zone integration of densities of states and Green's functions
 of band structures (phonons, electrons or any other quasiparticle) from
@@ -30,17 +30,25 @@ Fortran 2018 interfaces; the Python package is a thin layer over it.
 
 ## Installation
 
-With [uv](https://docs.astral.sh/uv/), from the repository root:
+From PyPI:
+
+```
+pip install tres-serols
+```
+
+or, with [uv](https://docs.astral.sh/uv/), from the repository root:
 
 ```
 uv sync
 ```
 
-This builds the C++ library and the Python module (a C++17 compiler with
-OpenMP, CMake ≥ 3.24 and, on the first build, network access to fetch the pinned
-C/C++ dependencies are needed). The installation guide
-([docs/guide/installation.md](docs/guide/installation.md)) covers the
-build options, the C++ library alone and the Fortran interface.
+Either way the C++ library and the Python module are built from source:
+a C++17 compiler with OpenMP, CMake ≥ 3.24 and network access to fetch
+the pinned C/C++ dependencies are needed, and the first build takes a
+few minutes. The
+[installation guide](https://theory-and-simulation-at-inma.github.io/TresSerols/guide/installation.html)
+covers the build options, the C++ library alone and the Fortran
+interface.
 
 ## A first calculation
 
@@ -95,8 +103,8 @@ archived on Zenodo: <https://doi.org/10.5281/zenodo.24716915>.
 
 ## License
 
-TresSerols is licensed under the [Apache License, Version 2.0](LICENSE).
-Third-party components keep their own licenses, listed in [NOTICE](NOTICE)
+TresSerols is licensed under the [Apache License, Version 2.0](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/blob/trunk/LICENSE).
+Third-party components keep their own licenses, listed in [NOTICE](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/blob/trunk/NOTICE)
 with their full texts under `licenses/`: Eigen (MPL-2.0), fmt (MIT),
 Boost.Math (BSL-1.0), OpenBLAS (BSD 3-Clause) with the LAPACK and LAPACKE it bundles (BSD-style),
 all fetched at build time and compiled into the library; pybind11 (BSD
