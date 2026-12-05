@@ -300,6 +300,60 @@ TEST(RationalLine, DeltaPartCountsEachCrossing)
     EXPECT_NEAR(out[0].real(), ref, 1e-13 * ref);
 }
 
+TEST(RationalLine, TangencySplitByRoundingIsNoCrossing)
+{
+    // a double root at lo (a sheet touching W with zero slope where the
+    // line starts), split by rounding into two roots 3e-22 apart, and a
+    // simple root at 0.5: one crossing, at 0.5, not two more with P' at
+    // rounding level
+    const auto P =
+        from_roots(2.0, {0.0, 0.0, 0.5, std::complex<double>(0.25, 1.5),
+                         std::complex<double>(0.25, -1.5), 3.0});
+    std::vector<std::complex<double>> zz{
+        0.0,
+        -3e-22,
+        0.5,
+        std::complex<double>(0.25, 1.5),
+        std::complex<double>(0.25, -1.5),
+        3.0};
+    for (const rational::Form form : FORMS) {
+        std::vector<std::complex<double>> roots = zz;
+        const auto poles =
+            rational::poles<8>(P.data(), 6, roots.data(), 6, 0.0, 1.0,
+                               rational::Ends::closed, form);
+        ASSERT_EQ(poles.n_cross, 1) << "form " << int(form);
+        EXPECT_NEAR(poles.cross[0], 0.5, 1e-14) << "form " << int(form);
+    }
+}
+
+TEST(RationalLine, NearPolesWithAClusterOneLineLengthAway)
+{
+    // four roots within 1e-4 of 2, one line length past [0, 1] (a block of
+    // bands at the next grid node, where two sheets touch at W): as poly_
+    // roots places them, their partial fractions' residues, ~ 1e5, cancel
+    // only as well as the roots are known; NearPoles integrates N / P
+    // there by the line's rule, as smooth as it is. One root, 0.99998
+    // from the line, is still near and in closed form, its residue as
+    // accurate as the root: ~ 1e-8 relative, against O(1) for the
+    // partial fractions of all of them
+    const std::vector<std::complex<double>> z{
+        2.0000239000859517,
+        1.9999773127618279,
+        std::complex<double>(1.9998729070205854, 4.046e-02),
+        std::complex<double>(1.9998729070205854, -4.046e-02),
+        -18.399199398857402,
+        -20.190512891804119};
+    const auto P = from_roots(51.1, z);
+    const double ref = double(
+        exact_pv(51.1, roots_of_rounded(P, z), N_TEST, 0.0, 1.0));
+    std::complex<double> found[6];
+    const int n = poly_roots(P.data(), 6, found, 1e-13, 0);
+    ASSERT_EQ(n, 6);
+    EXPECT_NEAR(kernel_pv(P, {found, found + n}, N_TEST, 0.0, 1.0,
+                          rational::Form::near_poles),
+                ref, 1e-6 * std::abs(ref));
+}
+
 // real_crossings against poles() on all the roots: random polynomials of
 // degree 6, 9 and 24 with real roots in and around [0, 1] and complex
 // ones, the same crossings and P' there wherever it does not defer; and

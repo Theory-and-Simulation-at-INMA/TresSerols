@@ -368,14 +368,17 @@ private:
     bool done_[POLY_ROOTS_MAX_DEGREE];
 };
 
-// Exactly coincident estimates moved apart (Aberth's correction 1 / (z_k -
-// z_j) of two equal ones would stop both): along the real axis, or also
-// off it.
+// Coincident estimates (equal, or to rounding: the exact double root of a
+// previous polynomial, split by rounding) moved apart: Aberth's correction
+// 1 / (z_k - z_j) of two such would stop both, or move each by about
+// their distance, a step negligible enough to take them for converged.
+// Along the real axis, or also off it.
 void separate(std::complex<double>* roots, int n, bool off_axis)
 {
     for (int k = 0; k < n; ++k)
         for (int j = 0; j < k; ++j)
-            if (roots[k] == roots[j]) {
+            if (std::abs(roots[k] - roots[j]) <=
+                1e-12 * (1.0 + std::abs(roots[k]))) {
                 if (off_axis)
                     roots[k] += std::complex<double>(
                         1e-7 * (1.0 + std::abs(roots[k])),

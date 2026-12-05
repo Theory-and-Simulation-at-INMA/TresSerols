@@ -121,7 +121,7 @@ void accumulate_line(const LineData3& L, double W, double span,
         const int n = roots_of<9>(P, cache);
         poles = rational::poles<9>(
             P, 9, cache.z, n, 0.0, 1.0, rational::Ends::closed,
-            rational::Form::partial_fractions, {true, want_re_g});
+            rational::Form::near_poles, {true, want_re_g});
     }
     rational::PolyNumerators<1, 6> num{};
     for (int e = 0; e < 7; ++e)
@@ -130,7 +130,9 @@ void accumulate_line(const LineData3& L, double W, double span,
 
     // Re G: PV int_0^1 P_W / P
     if (want_re_g) {
-        const rational::PartialFractions<9, 1> f(poles, num);
+        const rational::NearPoles<9, 1> f(
+            poles, rational::poly_values(num),
+            rational::poly_derivatives(num));
         std::complex<double> v[1];
         f.pv(unit, v);
         regf += node_w * span * v[0].real();
@@ -146,7 +148,6 @@ void accumulate_line(const LineData3& L, double W, double span,
         },
         d);
     dos += node_w * span * d[0].real();
-
     // N: the sheets below W between consecutive crossings
     double cross[9];
     std::copy(poles.cross, poles.cross + poles.n_cross, cross);

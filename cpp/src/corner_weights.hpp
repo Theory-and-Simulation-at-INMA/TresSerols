@@ -280,7 +280,7 @@ void line_moments(const double* P, int n, std::complex<double>* z,
         }
     const auto poles = rational::poles<DP>(
         P, DP, z, n, 0.0, 1.0, rational::Ends::closed,
-        rational::Form::partial_fractions, {true, want_re_g});
+        rational::Form::near_poles, {true, want_re_g});
     auto sign = [&](double t) {
         const double pw = line::eval_real(PW, DW, t);
         return pw > 0.0 ? 1.0 : (pw < 0.0 ? -1.0 : 0.0);
@@ -296,7 +296,8 @@ void line_moments(const double* P, int n, std::complex<double>* z,
     }
     if (!want_re_g)
         return;
-    const rational::PartialFractions<DP, 2 * K> f(poles, N);
+    const rational::NearPoles<DP, 2 * K> f(
+        poles, rational::poly_values(N), rational::poly_derivatives(N));
     for (std::size_t kk = 0; kk < nk; ++kk) {
         f.pv(ph.lines[kk], v);
         const std::complex<double> g = span * ph.start(kk);

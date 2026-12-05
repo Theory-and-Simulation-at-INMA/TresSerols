@@ -118,7 +118,9 @@ inline void moments(const Roots& r, const PhaseLine& line, int max_p,
 //               (at a simple crossing of band b, N / P_W = <b|A|b> and P' =
 //               -lambda_b' P_W: the sum over bands of <b|A|b> delta(W -
 //               lambda_b));
-//   PV part:    PV int N e^{i kappa x} / P dx, by partial fractions.
+//   PV part:    PV int N e^{i kappa x} / P dx, the poles near the line
+//               in closed form, the rest by the line's 16-point rule
+//               (rational::NearPoles).
 
 // P and its roots (degree <= POLY_ROOTS_MAX_DEGREE).
 struct BlockRoots
@@ -154,8 +156,8 @@ struct BlockRoots
         std::vector<std::complex<double>> zz(z.begin(), z.begin() + n);
         return rational::poles<POLY_ROOTS_MAX_DEGREE>(
             P.data(), int(P.size()) - 1, zz.data(), n, lo, hi,
-            rational::Ends::half_open,
-            rational::Form::partial_fractions, {true, group});
+            rational::Ends::half_open, rational::Form::near_poles,
+            {true, group});
     }
 };
 
@@ -242,8 +244,9 @@ inline void block_moments(const BlockRoots& r,
                                               d.data(), nn);
     if (!want_re_g)
         return;
-    const rational::PartialFractions<POLY_ROOTS_MAX_DEGREE, 0> f(poles,
-                                                                 N);
+    const rational::NearPoles<POLY_ROOTS_MAX_DEGREE, 0> f(
+        poles, rational::poly_values(N), rational::poly_derivatives(N),
+        nn);
     f.pv(line, v.data());
 }
 

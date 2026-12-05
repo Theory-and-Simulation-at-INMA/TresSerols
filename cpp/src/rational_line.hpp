@@ -20,14 +20,17 @@
 //   PartialFractions: every root a pole, each integrated in closed form
 //     (PhaseLine's J1, J2, or PlainLine's without a phase), the quotient
 //     of N by P integrated exactly; when every root is far from the line,
-//     the 16-point rule on N / P instead. For the degree-6 and degree-9
-//     polynomials of blocks of bands, whose roots are all well determined.
+//     the 16-point rule on N / P instead. For the cubics of single bands,
+//     whose roots are all well determined.
 //   NearPoles: the poles near the line in closed form, the rest of the
 //     integrand, smooth on the line, by 16-point Gauss-Legendre. Far
-//     roots (poorly determined ones of high-degree polynomials, or roots
-//     pushed to infinity by trimming negligible leading coefficients)
-//     never enter, at the price of 16 evaluations of N / P per line. For
-//     the acoustic model at Gamma.
+//     roots never enter, at the price of 16 evaluations of N / P per
+//     line: poorly determined ones of high-degree polynomials, roots
+//     pushed to infinity by trimming negligible leading coefficients, and
+//     the clusters of a block of bands at a node where its bands touch at
+//     W (a multiple root there, split by rounding into close roots whose
+//     residues, ~ 1 / P', cancel only as well as the roots are known).
+//     For blocks of bands and the acoustic model at Gamma.
 #pragma once
 
 #include "accurate_poly.hpp"
@@ -333,10 +336,20 @@ Poles<D> poles(const double* P, int deg, std::complex<double>* z, int n,
     };
 
     // the real crossings inside, each on its own (two close real roots
-    // are two crossings of a grazing line; an exact double root, P' = 0,
-    // none)
+    // are two crossings of a grazing line; an exact double root, none: a
+    // tangency, which rounding may also split into two roots that
+    // coincide to the grouping's exact-coincidence test below, each with
+    // a P' at rounding level)
+    auto coincides = [&](int i) {
+        const double s = span + std::abs(z[i]);
+        for (int j = 0; j < n; ++j)
+            if (j != i && z[j].imag() == 0.0 &&
+                std::norm(z[j] - z[i]) <= 1e-24 * s * s)
+                return true;
+        return false;
+    };
     for (int i = 0; i < n; ++i) {
-        if (!near[i] || z[i].imag() != 0.0)
+        if (!near[i] || z[i].imag() != 0.0 || coincides(i))
             continue;
         const double x = z[i].real();
         if (ends == Ends::half_open
@@ -1058,6 +1071,31 @@ template<int K, int DN> struct PolyNumerators
         }
     }
 };
+
+// The values and the derivatives of polynomial numerators (count, degree,
+// coeff, as PartialFractions takes them) as NearPoles' callables.
+template<class Num> auto poly_values(const Num& num)
+{
+    return [&num](std::complex<double> x, std::complex<double>* out) {
+        for (int k = 0; k < num.count(); ++k) {
+            std::complex<double> v = num.coeff(k, num.degree());
+            for (int e = num.degree() - 1; e >= 0; --e)
+                v = v * x + num.coeff(k, e);
+            out[k] = v;
+        }
+    };
+}
+template<class Num> auto poly_derivatives(const Num& num)
+{
+    return [&num](std::complex<double> x, std::complex<double>* out) {
+        for (int k = 0; k < num.count(); ++k) {
+            std::complex<double> v = 0.0;
+            for (int e = num.degree(); e >= 1; --e)
+                v = v * x + double(e) * num.coeff(k, e);
+            out[k] = v;
+        }
+    };
+}
 
 // line::interior_real_roots with the roots settled as in poles (a close
 // pair near the axis from its local quadratic, a root without a conjugate

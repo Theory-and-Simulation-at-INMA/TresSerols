@@ -421,6 +421,13 @@ The calculation also stops with
 another one within the nodes read: the grid must then be refined. The
 article derives this treatment.
 
+The window is for the cubes around $\Gamma$. A radius that makes it reach
+the zone boundary (on a coarse grid, $r \ge 2$ with 6 nodes per axis) is
+noted in `notes` and the summary: at zone-boundary nodes where two of the
+three bands touch with zero slope, the 3×3 block can be inaccurate at
+energies within about $10^{-8}$ (relative) of theirs, which the per-band
+and pair treatments resolve. Keep $r$ below half the grid.
+
 ## From phonopy
 
 {py:func}`~tres_serols.phonopy_grid` builds the whole input from a phonopy

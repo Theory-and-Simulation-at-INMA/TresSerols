@@ -189,7 +189,7 @@ void accumulate_line(const LineData& L, double W, double span,
         const int n = roots_of<6>(P, cache);
         poles = rational::poles<6>(
             P, 6, cache.z, n, 0.0, 1.0, rational::Ends::closed,
-            rational::Form::partial_fractions, {true, want_re_g});
+            rational::Form::near_poles, {true, want_re_g});
     }
     rational::PolyNumerators<1, 3> num{};
     for (int e = 0; e < 4; ++e)
@@ -198,7 +198,9 @@ void accumulate_line(const LineData& L, double W, double span,
 
     // Re G: PV int_0^1 N / P
     if (want_re_g) {
-        const rational::PartialFractions<6, 1> f(poles, num);
+        const rational::NearPoles<6, 1> f(
+            poles, rational::poly_values(num),
+            rational::poly_derivatives(num));
         std::complex<double> v[1];
         f.pv(unit, v);
         regf += node_w * span * v[0].real();

@@ -201,6 +201,33 @@ TEST(PolyRoots, WarmStartFromAPairOnTheAxis)
                  1e-10);
 }
 
+// two guesses that coincide to rounding (the previous polynomial's double
+// root, split by rounding) at a stationary point of P, between two real
+// roots: each guess, repelled by the other, steps by about their
+// distance, which must not pass for convergence (a block of bands at a
+// node where two sheets touch W with zero slope, then the next line)
+TEST(PolyRoots, WarmStartWithGuessesCoincidentToRounding)
+{
+    const std::vector<std::complex<double>> z{
+        {0.38068816734005395, 0.0},
+        {-0.37508342199091854, 0.0},
+        {14.056092923602778, 0.0},
+        {-8.4053889229771404, 0.0},
+        {25.47659652218136, 0.0},
+        {-0.0096401682702786, 0.6916768},
+        {-0.0096401682702786, -0.6916768},
+        {20.31737391700662, 6.952177},
+        {20.31737391700662, -6.952177}};
+    for (const double second : {0.0, -3e-22, 1e-16}) {
+        std::complex<double> roots[9];
+        std::copy(z.begin(), z.end(), roots);
+        roots[0] = 0.0;
+        roots[1] = second;
+        expect_roots(z, roots, solve(from_roots(5.034, z), roots, 9),
+                     1e-10);
+    }
+}
+
 // two guesses at the same point, between two real roots
 TEST(PolyRoots, WarmStartWithCoincidentGuesses)
 {

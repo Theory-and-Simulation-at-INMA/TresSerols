@@ -283,6 +283,24 @@ PhononSetup phonon_setup(const PhononGrid& grid,
         const GridMask box = gamma::box_cubes(shape, *gamma_node);
         GridMask region = gamma::gamma_region(
             shape, grid.offset, *options.gamma_acoustic_radius);
+        // the window spans max(BOX, r + 1) cubes on each side of Gamma
+        const Index extent = std::max<Index>(
+            gamma::BOX, *options.gamma_acoustic_radius + 1);
+        std::vector<int> spanned;
+        for (int a = 0; a < 3; ++a)
+            if (2 * extent >= shape[a])
+                spanned.push_back(a);
+        if (!spanned.empty())
+            notes.push_back(fmt::format(
+                "the acoustic window (gamma_acoustic_radius = {}) "
+                "reaches the zone boundary along axes {}: the 3x3 "
+                "block is meant for the cubes around Gamma, and at "
+                "zone-boundary nodes where its bands touch with zero "
+                "slope it can be inaccurate at energies just off "
+                "theirs; "
+                "a smaller radius keeps the window inside",
+                *options.gamma_acoustic_radius,
+                fmt::join(spanned, ", ")));
         for (Index p = 0; p < n_cubes; ++p)
             region[p] |= box[p];
         model = gamma::fit_model(*block_in, *gamma_node);
