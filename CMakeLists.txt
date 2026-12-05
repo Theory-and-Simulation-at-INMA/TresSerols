@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(tres_serols VERSION 1.0.1 LANGUAGES C CXX)
+project(tres_serols VERSION 1.0.2 LANGUAGES C CXX)
 # The pre-release suffix (PEP 440, as the Python package's version, e.g.
 # "b1"; empty for a release), which CMake's numeric VERSION cannot carry;
 # the library and its interfaces report the full version
