@@ -551,5 +551,22 @@ inline double bernstein_margin(const Poly3& p, const double lo[3],
     return bmax > 0.0 ? bmin / bmax : -1.0;
 }
 
+// A margin certifies only when positive beyond rounding, and an axis beats
+// another only by more than rounding: a polynomial that vanishes on part
+// of the box (where bands touch) has its smallest Bernstein coefficients
+// at the level of rounding, of either sign, and a symmetry of the data
+// ties the margins of two axes.
+inline constexpr double MARGIN_TOL = 1e-9;
+
+inline bool certifies(double margin)
+{
+    return margin > MARGIN_TOL;
+}
+
+inline bool beats(double margin, double best)
+{
+    return margin > best + MARGIN_TOL;
+}
+
 } // namespace line
 } // namespace tres_serols

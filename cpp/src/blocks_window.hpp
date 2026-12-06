@@ -11,6 +11,7 @@
 
 #include "blocks.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <vector>
@@ -56,6 +57,7 @@ WindowData<M, D> window_of(const Grid& grid, int lo, int hi,
     };
 
     w.value.resize(n_nodes);
+    w.usable.resize(n_nodes);
     std::vector<Vectors<M>> F(exact ? n_nodes : 0);
     std::vector<Small<M>> H(n_nodes), Q(exact ? n_nodes : 0);
     for (std::size_t p = 0; p < n_nodes; ++p) {
@@ -64,19 +66,47 @@ WindowData<M, D> window_of(const Grid& grid, int lo, int hi,
             closest_frame<M>(grid.vectors(o), grid.values(o), T);
         H[p] = f.H;
         w.value[p] = components<M>(f.H);
+        w.usable[p] = f.overlap >= MIN_FRAME_OVERLAP;
         if (exact) {
             F[p] = f.F;
             Q[p] = f.Q;
         }
     }
 
+    // the stencils taken when the usual one would read an unusable node,
+    // in order of preference: weights at offsets -2 .. 2 along the axis
+    // (second order: central, forward, backward; then first order)
+    static constexpr double FALLBACK[5][5] = {
+        {0.0, -0.5, 0.0, 0.5, 0.0},
+        {0.0, 0.0, -1.5, 2.0, -0.5},
+        {0.5, -2.0, 1.5, 0.0, 0.0},
+        {0.0, 0.0, -1.0, 1.0, 0.0},
+        {0.0, -1.0, 1.0, 0.0, 0.0}};
+
     for (int axis = 0; axis < D; ++axis) {
         const double h = grid.spacing(axis);
         auto& g = w.gradient[axis];
-        g.resize(n_nodes);
+        auto& has = w.has_gradient[axis];
+        g.assign(n_nodes,
+                 Eigen::Matrix<double, n_components<M>(), 1>::Zero());
+        has.assign(n_nodes, 0);
         for (std::size_t p = 0; p < n_nodes; ++p) {
+            if (!w.usable[p])
+                continue;
             const std::array<int, D> idx = unflat(p);
             const int pos = idx[axis];
+            // whether the node s steps along the axis may be read (wrapped
+            // inside the window as `shifted` does, or not at all)
+            auto readable = [&](int s, bool wrap) {
+                int i = pos + s;
+                if (wrap)
+                    i = ((i % nw) + nw) % nw;
+                else if (i < 0 || i >= nw)
+                    return false;
+                std::array<int, D> j = idx;
+                j[axis] = i;
+                return w.usable[w.at(j)] != 0;
+            };
             // the avoided node's offset along the axis, when it lies on
             // this node's line
             int to_avoid = 0;
@@ -92,11 +122,64 @@ WindowData<M, D> window_of(const Grid& grid, int lo, int hi,
                 exact ? 1 : (options.fd_order == 2 ? 1 : 2);
             const bool one_sided =
                 to_avoid != 0 && std::abs(to_avoid) <= reach;
+            // the usual stencil's other nodes
+            int reads[4] = {0, 0, 0, 0};
+            if (one_sided) {
+                const int s = to_avoid > 0 ? -1 : 1;
+                reads[0] = s;
+                reads[1] = 2 * s;
+            }
+            else if (exact && pos == 0) {
+                reads[0] = 1;
+                reads[1] = 2;
+            }
+            else if (exact && pos == nw - 1) {
+                reads[0] = -1;
+                reads[1] = -2;
+            }
+            else {
+                reads[0] = -1;
+                reads[1] = 1;
+                if (!exact && options.fd_order != 2) {
+                    reads[2] = -2;
+                    reads[3] = 2;
+                }
+            }
+            bool usual = true;
+            for (const int s : reads)
+                if (s != 0 && !readable(s, true))
+                    usual = false;
+            // otherwise the first fallback that reads usable nodes inside
+            // the window, short of the avoided node
+            const double* fallback = nullptr;
+            if (!usual)
+                for (const auto& st : FALLBACK) {
+                    bool ok = true;
+                    for (int s = -2; s <= 2; ++s)
+                        if (s != 0 && st[s + 2] != 0.0 &&
+                            (!readable(s, false) ||
+                             (s * to_avoid > 0 &&
+                              std::abs(s) >= std::abs(to_avoid))))
+                            ok = false;
+                    if (ok) {
+                        fallback = st;
+                        break;
+                    }
+                }
+            if (!usual && !fallback)
+                continue;
+            has[p] = 1;
             if (!exact) {
                 auto r = [&](int s) {
                     return shifted(w.value, idx, axis, s);
                 };
-                if (one_sided) {
+                if (fallback) {
+                    g[p].setZero();
+                    for (int s = -2; s <= 2; ++s)
+                        if (fallback[s + 2] != 0.0)
+                            g[p] += fallback[s + 2] * r(s) / h;
+                }
+                else if (one_sided) {
                     const int s = to_avoid > 0 ? -1 : 1;
                     g[p] = s * (-3.0 * r(0) + 4.0 * r(s) - r(2 * s)) /
                            (2.0 * h);
@@ -113,7 +196,13 @@ WindowData<M, D> window_of(const Grid& grid, int lo, int hi,
             // dF/du: second order, the window's own nodes only
             auto node = [&](int s) { return shifted(F, idx, axis, s); };
             Vectors<M> dF;
-            if (one_sided)
+            if (fallback) {
+                dF = Vectors<M>::Zero(F[p].rows(), M);
+                for (int s = -2; s <= 2; ++s)
+                    if (fallback[s + 2] != 0.0)
+                        dF += fallback[s + 2] * node(s) / h;
+            }
+            else if (one_sided)
                 dF = to_avoid > 0
                          ? Vectors<M>((3.0 * node(0) - 4.0 * node(-1) +
                                        node(-2)) /

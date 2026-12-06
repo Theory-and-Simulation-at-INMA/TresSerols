@@ -436,8 +436,12 @@ class BlockOptions:
     min_overlap : float
         A block's cube keeps its treatment only if the block's subspace
         turns by less than :math:`\arccos(\texttt{min\_overlap})` between
-        adjacent nodes of the cube's stencil; otherwise its bands go on
-        their own there.
+        adjacent nodes of the cube's stencil, and by less than 84° (an
+        overlap of 0.1) between the cube's first corner and its other
+        corners; otherwise its bands go on their own there. The nodes of
+        the stencil beyond the corners that fail the second test, where
+        the block's frame is too poorly determined, are left out of its
+        finite differences.
     fd_order : {2, 4}
         Finite-difference order of the blocks' gradients when the grid has
         no velocity matrices.

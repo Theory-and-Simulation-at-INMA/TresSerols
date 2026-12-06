@@ -81,12 +81,20 @@ private:
 
 // The orthonormal basis F = U Q of span(U) closest to T (Loewdin; Q the
 // unitary polar factor of U^H T), and the block H = Q^H diag(lam) Q. F does
-// not depend on how U splits degenerate bands.
+// not depend on how U splits degenerate bands. `overlap` is the smallest
+// singular value of U^H T: as it goes to zero, Q is ever less determined
+// (at zero, rounding picks it).
 template<int M> struct Frame
 {
     Vectors<M> F;
     Small<M> H, Q;
+    double overlap = 0.0;
 };
+
+// Below this Frame::overlap, a node's frame is too poorly determined to be
+// used (the acoustic treatment at Gamma requires the same of its box,
+// gamma::check_isolation's min_frame_overlap).
+inline constexpr double MIN_FRAME_OVERLAP = 0.1;
 template<int M>
 Frame<M> closest_frame(const Vectors<M>& U, const Values<M>& lam,
                        const Vectors<M>& T);
@@ -120,6 +128,12 @@ struct GradientOptions
 // differences must not read (Gamma, with a non-analytic correction): the
 // nodes whose stencil along an axis reaches it take one-sided differences
 // away from it along that axis.
+// A node whose frame is too poorly determined (Frame::overlap below
+// MIN_FRAME_OVERLAP: the block's subspace there is nearly orthogonal to
+// part of T's) is not usable: no difference reads it, the nodes whose
+// stencil would take another one (of lower order if need be), and a
+// gradient no stencil reaches is missing. Where no node is unusable, the
+// stencils are those above.
 // (D = 2: the same on a two-dimensional grid, blocks_window.hpp.)
 template<int M, int D = 3> struct WindowData
 {
@@ -127,6 +141,26 @@ template<int M, int D = 3> struct WindowData
     int lo = 0, width = 0;
     std::vector<Eigen::Matrix<double, C, 1>> value;
     std::array<std::vector<Eigen::Matrix<double, C, 1>>, D> gradient;
+    std::vector<char> usable;                      // per node
+    std::array<std::vector<char>, D> has_gradient; // per axis and node
+
+    // whether the cube's corners (offsets 0 and 1) have their values and
+    // gradients, which its patch needs
+    bool corners_usable() const
+    {
+        for (int corner = 0; corner < (1 << D); ++corner) {
+            std::array<int, D> idx;
+            for (int d = 0; d < D; ++d)
+                idx[d] = -lo + ((corner >> (D - 1 - d)) & 1);
+            const Index p = at(idx);
+            if (!usable[p])
+                return false;
+            for (int d = 0; d < D; ++d)
+                if (!has_gradient[d][p])
+                    return false;
+        }
+        return true;
+    }
 
     Index at(int a, int b, int c) const
     {

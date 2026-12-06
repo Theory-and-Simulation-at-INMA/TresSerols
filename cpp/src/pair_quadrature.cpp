@@ -781,17 +781,18 @@ struct PairCertifier
         }
     }
 
-    // Best normalized Bernstein margin of Q_a or R_a on the box: > 0
-    // certifies axis a.
+    // Best normalized Bernstein margin of Q_a or R_a on the box: one that
+    // certifies (line::certifies) certifies axis a.
+    // The margin of R_a stands unless it fails to certify.
     double margin(int a, const double lo[3], const double hi[3]) const
     {
         const double mr = bernstein_margin(R[a], lo, hi);
-        if (mr > 0.0)
+        if (certifies(mr))
             return mr;
         return std::max(mr, bernstein_margin(Q[a], lo, hi));
     }
 
-    // Normalized Bernstein margin of -Q_a: > 0 means |v| > 0 and
+    // Normalized Bernstein margin of -Q_a: certifying, it means |v| > 0 and
     // |d_a |v|| > |d_a S|, both sheets strictly monotone along a in
     // opposite directions -- also fold-free. Where the sheets come close,
     // though, one leaf's nodes over a whole cube do not resolve Re G, so
@@ -812,12 +813,12 @@ void decompose(const PairCertifier& cert,
     double best = -std::numeric_limits<double>::infinity();
     for (int a = 0; a < 3; ++a) {
         const double m = cert.margin(a, lo.data(), hi.data());
-        if (m > best) {
+        if (beats(m, best)) {
             best = m;
             best_axis = a;
         }
     }
-    if (best > 0.0) {
+    if (certifies(best)) {
         out.push_back({lo, hi, best_axis, true});
         return;
     }
@@ -831,14 +832,15 @@ void decompose(const PairCertifier& cert,
         for (int a = 0; a < 3; ++a) {
             const double m =
                 cert.opposite_margin(a, lo.data(), hi.data());
-            if (m > opp) {
+            if (beats(m, opp)) {
                 opp = m;
                 opp_axis = a;
             }
         }
-        if (depth >= max_depth || opp > 0.0) {
-            out.push_back(
-                {lo, hi, opp > 0.0 ? opp_axis : best_axis, opp > 0.0});
+        if (depth >= max_depth || certifies(opp)) {
+            out.push_back({lo, hi,
+                           certifies(opp) ? opp_axis : best_axis,
+                           certifies(opp)});
             return;
         }
     }

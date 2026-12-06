@@ -105,6 +105,7 @@ Frame<M> closest_frame(const Vectors<M>& U, const Values<M>& lam,
     f.F = U * f.Q;
     f.H = f.Q.adjoint() *
           lam.template cast<std::complex<double>>().asDiagonal() * f.Q;
+    f.overlap = svd.singularValues()(M - 1);
     return f;
 }
 
@@ -217,19 +218,35 @@ std::array<hermite::Coefficients, n_components<M>()> window_patches(
     const double h[3] = {shape.spacing(0), shape.spacing(1),
                          shape.spacing(2)};
     const int o0 = -w.lo;
-    // second-order central difference of g along `axis` at a window node
-    auto d2 = [&](const std::vector<Eigen::Matrix<double, C, 1>>& g,
-                  int a, int b, int c, int axis) {
-        return ((shifted<M>(g, w, a, b, c, axis, 1) -
-                 shifted<M>(g, w, a, b, c, axis, -1)) /
-                (2.0 * h[axis]))
-            .eval();
+    // the derivative along `axis` of the gradient g (along `along`) at a
+    // window node: second-order central difference, or first order next to
+    // a missing gradient (WindowData::has_gradient), or zero between two
+    using Vec = Eigen::Matrix<double, C, 1>;
+    auto d2 = [&](int along, int a, int b, int c, int axis) -> Vec {
+        const std::vector<Vec>& g = w.gradient[along];
+        const std::vector<char>& has = w.has_gradient[along];
+        const bool up = shifted<M>(has, w, a, b, c, axis, 1),
+                   down = shifted<M>(has, w, a, b, c, axis, -1),
+                   here = has[w.at(a, b, c)];
+        if (up && down)
+            return (shifted<M>(g, w, a, b, c, axis, 1) -
+                    shifted<M>(g, w, a, b, c, axis, -1)) /
+                   (2.0 * h[axis]);
+        if (up && here)
+            return (shifted<M>(g, w, a, b, c, axis, 1) -
+                    g[w.at(a, b, c)]) /
+                   h[axis];
+        if (down && here)
+            return (g[w.at(a, b, c)] -
+                    shifted<M>(g, w, a, b, c, axis, -1)) /
+                   h[axis];
+        return Vec::Zero();
     };
     const auto& gx = w.gradient[0];
     const auto& gy = w.gradient[1];
     const auto& gz = w.gradient[2];
     auto gxy = [&](int a, int b, int c) {
-        return (0.5 * (d2(gx, a, b, c, 1) + d2(gy, a, b, c, 0))).eval();
+        return (0.5 * (d2(0, a, b, c, 1) + d2(1, a, b, c, 0))).eval();
     };
     std::array<hermite::CornerData, C> data;
     int row = 0;
@@ -238,9 +255,9 @@ std::array<hermite::Coefficients, n_components<M>()> window_patches(
                   c = o0 + corner[2];
         const Index p = w.at(a, b, c);
         const Eigen::Matrix<double, C, 1> vyz =
-            0.5 * (d2(gy, a, b, c, 2) + d2(gz, a, b, c, 1));
+            0.5 * (d2(1, a, b, c, 2) + d2(2, a, b, c, 1));
         const Eigen::Matrix<double, C, 1> vzx =
-            0.5 * (d2(gz, a, b, c, 0) + d2(gx, a, b, c, 2));
+            0.5 * (d2(2, a, b, c, 0) + d2(0, a, b, c, 2));
         const Eigen::Matrix<double, C, 1> vxyz =
             (gxy(a, b, wrap_in(c + 1, w.width)) -
              gxy(a, b, wrap_in(c - 1, w.width))) /

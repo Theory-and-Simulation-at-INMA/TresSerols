@@ -18,11 +18,9 @@ generate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(generate)
 
 # Relative to each quantity's largest magnitude. By default the
-# cross-machine level, 1e-2: the results are sensitive to rounding
-# (silicon's g and Re G move by up to 2.3e-4 when the grid data change by a
-# few ulps; another BLAS kernel or thread count moves nothing beyond
-# rounding), so only the machine that generated the data reproduces them
-# to rounding level. There, TRES_SEROLS_REFERENCE_RTOL=1e-9 checks that a
+# cross-machine level, 1e-2: another compiler, BLAS or phonopy changes the
+# inputs and the arithmetic by rounding. On the machine
+# that generated the data, TRES_SEROLS_REFERENCE_RTOL=1e-9 checks that a
 # change moves nothing; a change that only reorders arithmetic can then
 # need a re-baseline, after checking it (see generate.py).
 RTOL = float(os.environ.get("TRES_SEROLS_REFERENCE_RTOL", "1e-2"))

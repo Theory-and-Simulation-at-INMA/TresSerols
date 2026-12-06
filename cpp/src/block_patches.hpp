@@ -28,8 +28,10 @@ struct PairPatches
 {
     std::vector<hermite::Coefficients> S; // per cube
     std::vector<std::array<hermite::Coefficients, 3>>
-        v;                       // per cube (zero where not built)
-    std::vector<double> overlap; // per cube (NaN where not built)
+        v; // per cube (zero where not built)
+    // per cube: the stencil overlap, 0 where the frame is too poorly
+    // determined (MIN_FRAME_OVERLAP); NaN where not built
+    std::vector<double> overlap;
     GaugeCheck gauge;
 };
 
@@ -46,7 +48,7 @@ struct Block3Patches
 {
     std::vector<std::array<hermite::Coefficients, 9>>
         coeffs;                  // per listed cube
-    std::vector<double> overlap; // per listed cube
+    std::vector<double> overlap; // per listed cube, as PairPatches'
     GaugeCheck gauge;
 };
 

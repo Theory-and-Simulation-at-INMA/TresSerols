@@ -99,6 +99,8 @@ PairPatches pair_patches(const BlockInput& in,
         }
         const WindowData<2> w =
             window_data(block, s.unflat(p), lo, hi, options);
+        if (!w.corners_usable())
+            out.overlap[p] = 0.0;
         out.v[p] = window_patches(w, s);
     }
     return out;
@@ -127,9 +129,12 @@ Block3Patches block3_patches(
     num_threads(thread_count(num_threads))
     for (Index c = 0; c < m; ++c) {
         const auto& cube = cubes[c];
-        out.overlap[c] = all[s.flat(cube[0], cube[1], cube[2])];
-        out.coeffs[c] = window_patches(
-            window_data(block, cube, lo, hi, options), s);
+        const WindowData<3> w =
+            window_data(block, cube, lo, hi, options);
+        out.overlap[c] = w.corners_usable()
+                             ? all[s.flat(cube[0], cube[1], cube[2])]
+                             : 0.0;
+        out.coeffs[c] = window_patches(w, s);
     }
     return out;
 }

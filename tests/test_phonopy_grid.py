@@ -198,3 +198,34 @@ def test_nodes_at_their_image_nearest_gamma(silicon, method):
         rtol=0,
         atol=1e-10 * scale,
     )
+
+
+def test_dos_ignores_a_rotation_of_the_eigenvectors(silicon):
+    # one Cartesian rotation of every node's eigenvectors (every atom
+    # alike) leaves the overlaps between nodes, hence the DOS, as they
+    # are; only rounding changes, which must not move the result. On 8^3,
+    # silicon's transverse acoustic pair is degenerate along cube edges
+    # and diagonals of cube faces, where its frame, its certification and
+    # its choice of axis used to follow rounding (by up to 6e-4).
+    from scipy.spatial.transform import Rotation
+
+    from tres_serols import phonon_dos
+
+    g = phonopy_grid(silicon, 8)
+    omega = np.linspace(0.5, 105.0, 41)
+    want = phonon_dos(g, omega).dos.total
+    axis = np.array([1.0, 2.0, 3.0]) / np.sqrt(14.0)
+    for R in (
+        np.eye(3)[[1, 2, 0]],
+        Rotation.from_rotvec(1e-10 * axis).as_matrix(),
+        Rotation.from_rotvec(0.3 * axis).as_matrix(),
+    ):
+        U = np.einsum("ab,...bn->...an", np.kron(np.eye(2), R), g.eigenvectors)
+        rotated = PhononGrid(
+            g.values,
+            g.gradients,
+            eigenvectors=U,
+            velocity_matrices=g.velocity_matrices,
+        )
+        got = phonon_dos(rotated, omega).dos.total
+        assert np.abs(got - want).max() < 1e-12 * want.max()
