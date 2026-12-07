@@ -38,3 +38,10 @@ preferred-citation:
     - family-names: "Raya-Moreno"
       given-names: "Martí"
       orcid: "https://orcid.org/0000-0001-6190-9769"
+  year: 2026
+  doi: "10.48550/arXiv.2612.07767"
+  url: "https://arxiv.org/abs/2612.07767"
+  identifiers:
+    - type: other
+      value: "arXiv:2612.07767"
+      description: "arXiv identifier (physics.comp-ph, cond-mat.mtrl-sci)"

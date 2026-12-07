@@ -108,7 +108,14 @@ GitHub: <https://github.com/Theory-and-Simulation-at-INMA/TresSerols>.
 ## Citing
 
 If you use TresSerols in published work, please cite the article that
-describes it (reference to be added on publication). Release 1.0.0 is
+describes it:
+
+> J. Carrete and M. Raya-Moreno, "TresSerols: High-Fidelity Band
+> Integration for Densities of States, Green's Functions, and Phonon
+> Scattering", arXiv:2612.07767 [physics.comp-ph] (2026),
+> <https://arxiv.org/abs/2612.07767>.
+
+Release 1.0.0 is
 archived on Zenodo: <https://doi.org/10.5281/zenodo.24716915>.
 
 ## License
