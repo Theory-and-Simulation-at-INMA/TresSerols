@@ -6,6 +6,7 @@
 
 [![tests](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/actions/workflows/gnu.yml/badge.svg?branch=trunk)](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/actions/workflows/gnu.yml)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24716915.svg)](https://doi.org/10.5281/zenodo.24716915)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.07767-b31b1b.svg)](https://arxiv.org/abs/2612.07767)
 [![docs](https://img.shields.io/badge/docs-online-055473.svg)](https://theory-and-simulation-at-inma.github.io/TresSerols/)
 [![PyPI](https://img.shields.io/pypi/v/tres-serols.svg)](https://pypi.org/project/tres-serols/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/Theory-and-Simulation-at-INMA/TresSerols/blob/trunk/LICENSE)
