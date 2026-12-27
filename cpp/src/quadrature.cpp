@@ -137,6 +137,30 @@ inline double distance(const Breakpoint& p)
                             : std::abs(p.x - p.c) + p.d;
 }
 
+// Merges q into the coinciding p: the most singular kind, and the nearest
+// singularity with its breakpoint, so that a real singular point is never
+// inside a segment next to it.
+inline void merge_into(Breakpoint& p, const Breakpoint& q)
+{
+    const int kind = std::max(p.kind, q.kind);
+    if (distance(q) < distance(p))
+        p = q;
+    p.kind = kind;
+}
+
+// Puts the first and last breakpoints at the ends of the range, and a real
+// singular point merged into them at the end or beyond it.
+inline void pin_ends(Breakpoint& first, Breakpoint& last, double lo,
+                     double hi)
+{
+    first.x = lo;
+    last.x = hi;
+    if (first.d == 0.0)
+        first.c = std::min(first.c, lo);
+    if (last.d == 0.0)
+        last.c = std::max(last.c, hi);
+}
+
 // A crossing (real or complex) near a segment makes the integrand nearly
 // singular there (a logarithm in Re G just past an end, or just off the
 // real axis), which then gets the endpoint substitution too, graded toward
@@ -229,21 +253,9 @@ int breakpoints_from_cubics(const double* const cubics[], int n_cubics,
             out[m++] = out[i];
         else {
             // coinciding: the most singular kind, the nearest singularity
-            Breakpoint& p = out[m - 1];
-            const Breakpoint q = out[i];
-            p.kind = std::max(p.kind, q.kind);
-            if (distance(q) < distance(p)) {
-                p.c = q.c;
-                p.d = q.d;
-            }
-            if (i + 1 == n)
-                p.x = hi;
-            // a real crossing merged into an end lies at it, not inside
-            if (p.d == 0.0 && m == 1)
-                p.c = std::min(p.c, lo);
-            else if (p.d == 0.0 && i + 1 == n)
-                p.c = std::max(p.c, hi);
+            merge_into(out[m - 1], out[i]);
         }
+    pin_ends(out[0], out[m - 1], lo, hi);
     return m;
 }
 
@@ -823,18 +835,12 @@ void finish_kinded_breakpoints(std::vector<Breakpoint>& bp, double lo,
         if (p.x < lo - tol || p.x > hi + tol)
             continue;
         if (!out.empty() && p.x - out.back().x <= tol) {
-            Breakpoint& q = out.back();
-            q.kind = std::max(q.kind, p.kind);
-            if (distance(p) < distance(q)) {
-                q.c = p.c;
-                q.d = p.d;
-            }
+            merge_into(out.back(), p);
         }
         else
             out.push_back(p);
     }
-    out.front().x = lo;
-    out.back().x = hi;
+    pin_ends(out.front(), out.back(), lo, hi);
     bp = std::move(out);
 }
 

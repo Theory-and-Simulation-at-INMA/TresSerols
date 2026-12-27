@@ -1373,6 +1373,64 @@ TEST(Quadrature, CrossingsNextToADoubleRootCount)
                 1e-7 * 0.0015138707219845805);
 }
 
+TEST(Quadrature, CoincidingPairAndCrossingOnALine)
+{
+    // The frequencies of a band and of itself at q - q', omega(q') +
+    // omega(q - q') (NaNbO3, rad/ps), in the cube with q / 2 at its center,
+    // where they are stationary by symmetry. Next to that value a conjugate
+    // pair of breakpoints and a real crossing come within 1e-9 of each
+    // other on some lines; merged, the crossing must not end up inside
+    // the next segment (the corner weights were NaN at about 1 % of these
+    // energies, which ones depending on rounding).
+    const hermite::Coefficients c = {
+        64.79970253918867,       0.7283326773719181,
+        -0.6247445964953088,     -0.4554221900544449,
+        -2.0632281098728083e-26, 1.7666006188774315e-09,
+        -2.2894427588305968e-09, 5.228421399531651e-10,
+        0.21087511501269812,     0.08407342692188464,
+        -0.3368505219350699,     0.2622932354865121,
+        -0.048642123025815415,   -0.02517235499952182,
+        0.2541210998943914,      -0.21397859486676868,
+        -0.32185466589862816,    0.2284521535694027,
+        1.3795451481929168,      -0.9866731663861373,
+        -2.794129372318821e-09,  -2.212049414011356e-09,
+        -4.596186046340598e-09,  4.309757424778941e-09,
+        -0.0873576830416286,     -0.04320031436666788,
+        -0.20902453311625316,    0.16190211521242487,
+        0.07186197166091034,     0.004236451732764768,
+        0.10191194381540858,     -0.07774420621330116,
+        0.32185466609919094,     -0.2284521532066141,
+        -1.3795451495050384,     0.9866731671410274,
+        8.441298863607708e-09,   -4.609236608129248e-09,
+        2.947797277571181e-08,   -1.7354755868503883e-08,
+        0.08735759496965871,     0.04320029539974553,
+        0.20902467977613906,     -0.1619021999742627,
+        -0.07186191159993711,    -0.004236439301521344,
+        -0.1019120584750554,     0.0777442736653144,
+        -2.5747867097076174e-10, -2.3552854111486e-10,
+        1.1707591006737937e-09,  -6.946270722282066e-10,
+        -5.647169491288887e-09,  3.067385350348967e-09,
+        -1.9672362676745015e-08, 1.1589475062890383e-08,
+        5.24156907251794e-08,    7.54360213184313e-09,
+        -1.0669898522011612e-07, 6.484020748098729e-08,
+        -3.55678986656057e-08,   -4.82026399351021e-09,
+        8.300707437375321e-08,   -5.103998681685318e-08};
+    const double center = 64.990076217065948,
+                 ulp = std::nextafter(center, 100.0) - center;
+    std::vector<double> e;
+    for (int n = -500; n < 500; ++n)
+        e.push_back(center + n * ulp);
+    std::vector<double> pv(8 * e.size()), delta(8 * e.size(), 0.0);
+    cube_scan_corners(c.data(), build_leaf_decomposition(c.data(), 6),
+                      e, pv, delta, false);
+    for (std::size_t w = 0; w < e.size(); ++w) {
+        double sum = 0.0;
+        for (int corner = 0; corner < 8; ++corner)
+            sum += delta[corner * e.size() + w];
+        EXPECT_NEAR(sum, 3.171, 0.02) << "energy " << w;
+    }
+}
+
 TEST(Quadrature, PointsReproduceTheCornerWeights)
 {
     // weighted by the corner functions, the quadrature points of delta are
