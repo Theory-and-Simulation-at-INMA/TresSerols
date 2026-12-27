@@ -277,6 +277,11 @@ program test_phonons
                all(tp%bands >= 1 .and. tp%bands <= n) .and. &
                all(tp%nodes >= 1 .and. tp%nodes <= ng) .and. &
                tp%n_cone_cells_integrated > 0, "three-phonon weights")
+    call three_phonon_weights(values, gradients, u, v, [3, 2, 1], -1, &
+                              omega(5 :: 4), tp2, &
+                              options=three_phonon_options_t(acoustic_block=.false.))
+    call check(tp2%n_cone_cells == 0 .and. size(tp2%weights) > 0, &
+               "three-phonon weights without the acoustic block")
     call tsrls_three_phonon_options_default(tp_options)
     call check(tsrls_three_phonon_weights(grid, [2_c_int64_t, 1_c_int64_t, &
                                                  0_c_int64_t], -1_c_int, omega(5 :: 4), &

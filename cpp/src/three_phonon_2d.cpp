@@ -203,6 +203,9 @@ ThreePhononIntegrator2D::Impl::Impl(
         throw InvalidInput("max_depth must be >= 0");
     if (options.cone_panels < 1)
         throw InvalidInput("cone_panels must be >= 1");
+    if (!options.acoustic_block)
+        throw InvalidInput("acoustic_block = false needs a "
+                           "three-dimensional grid");
     if (options.nonanalytic_at_gamma && (na < 7 || nb < 7))
         throw InvalidInput("nonanalytic_at_gamma needs at least 7 "
                            "nodes along each axis");

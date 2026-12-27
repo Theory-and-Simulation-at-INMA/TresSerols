@@ -69,8 +69,18 @@ struct ThreePhononOptions
     /// node mapped to \f$\Gamma\f$ for the third), a composite band takes
     /// that band's direction-dependent part, fitted to its frequencies,
     /// and the remainder goes through the patches as elsewhere; not where
-    /// that region meets an acoustic cone or the other such region
+    /// that region meets an acoustic cone (with acoustic_block) or the
+    /// other such region
     bool nonanalytic_at_gamma = false;
+    /// three dimensions only: whether the cubes around the cones take the
+    /// acoustic branches from the model of the acoustic block, which needs
+    /// that block isolated from the other bands within two steps of
+    /// \f$\Gamma\f$. If false, every cube goes through the per-band
+    /// patches: the block is neither checked nor fitted (a soft optical
+    /// mode may cross it), and the patches smooth the cones over, which
+    /// changes the weights of those cubes only. The acoustic velocities
+    /// must still have the right shape, but their values are not used
+    bool acoustic_block = true;
 };
 
 /// The weights of the processes of one incoming node and sign: for each

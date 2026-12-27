@@ -137,7 +137,8 @@ namespace
 // One query's geometry. The second phonon is at node m, the third at q'' =
 // q + s (m - g) (mod N), s the sign; the cone of an acoustic third phonon
 // sits at m_k = g + s (g - q). cone_j and cone_k give, per cube, its
-// corner at Gamma and at m_k (or -1).
+// corner at Gamma and at m_k, or -1; -1 for all without the acoustic
+// block's model (cones = false).
 struct Query
 {
     const GridShape& shape;
@@ -147,7 +148,7 @@ struct Query
     std::vector<int> cone_j, cone_k;
 
     Query(const GridShape& s, const std::array<Index, 3>& q_,
-          const std::array<Index, 3>& g_, int sign_)
+          const std::array<Index, 3>& g_, int sign_, bool cones)
         : shape(s),
           q(q_),
           g(g_),
@@ -156,10 +157,10 @@ struct Query
           m_k_flat(s.flat(s.wrap(g_[0] + sign_ * (g_[0] - q_[0]), 0),
                           s.wrap(g_[1] + sign_ * (g_[1] - q_[1]), 1),
                           s.wrap(g_[2] + sign_ * (g_[2] - q_[2]), 2))),
-          cone_j(s.n_cubes()),
-          cone_k(s.n_cubes())
+          cone_j(s.n_cubes(), -1),
+          cone_k(s.n_cubes(), -1)
     {
-        for (Index p = 0; p < s.n_cubes(); ++p) {
+        for (Index p = 0; cones && p < s.n_cubes(); ++p) {
             cone_j[p] = corner_at(p, g_flat);
             cone_k[p] = corner_at(p, m_k_flat);
         }
@@ -336,35 +337,40 @@ ThreePhononIntegrator::Impl::Impl(
             warnings.push_back(std::move(*w));
     }
 
-    // --- the acoustic block's model at Gamma (isolation checked) ----
-    // The acoustic velocity blocks over the whole grid, read only within
-    // the box around Gamma (zero elsewhere).
-    std::vector<std::complex<double>> velocities(
-        27 * n_nodes, std::complex<double>(0.0));
-    for (int i = 0; i < box; ++i)
-        for (int j = 0; j < box; ++j)
-            for (int k = 0; k < box; ++k) {
-                const Index node = shape.flat(g[0] + i - gamma::BOX,
-                                              g[1] + j - gamma::BOX,
-                                              g[2] + k - gamma::BOX);
-                for (int a = 0; a < 3; ++a)
-                    for (int m = 0; m < 3; ++m)
-                        for (int n = 0; n < 3; ++n)
-                            velocities[((node * 3 + a) * 3 + m) * 3 +
-                                       n] =
-                                acoustic_velocities(i, j, k, a, m, n);
-            }
-    const auto W_view = StridedView<const double, 4>::row_major(
-        W.data(), {nb, shape[0], shape[1], shape[2]});
-    const blocks::BlockInput block_in{
-        W_view, *grid.eigenvectors,
-        StridedView<const std::complex<double>, 6>::row_major(
-            velocities.data(),
-            {shape[0], shape[1], shape[2], 3, 3, 3})};
-    gamma::check_isolation(block_in, g, gamma::BOX);
-    const gamma::Model model = gamma::fit_model(block_in, g);
-    model_residual = model.residual;
-    acoustic = std::make_unique<AcousticModel>(model);
+    // --- the acoustic block's model at Gamma (isolation checked), unless
+    // the cones are left to the patches ----
+    if (options.acoustic_block) {
+        // The acoustic velocity blocks over the whole grid, read only within
+        // the box around Gamma (zero elsewhere).
+        std::vector<std::complex<double>> velocities(
+            27 * n_nodes, std::complex<double>(0.0));
+        for (int i = 0; i < box; ++i)
+            for (int j = 0; j < box; ++j)
+                for (int k = 0; k < box; ++k) {
+                    const Index node = shape.flat(
+                        g[0] + i - gamma::BOX, g[1] + j - gamma::BOX,
+                        g[2] + k - gamma::BOX);
+                    for (int a = 0; a < 3; ++a)
+                        for (int m = 0; m < 3; ++m)
+                            for (int n = 0; n < 3; ++n)
+                                velocities[((node * 3 + a) * 3 + m) *
+                                               3 +
+                                           n] =
+                                    acoustic_velocities(i, j, k, a, m,
+                                                        n);
+                }
+        const auto W_view = StridedView<const double, 4>::row_major(
+            W.data(), {nb, shape[0], shape[1], shape[2]});
+        const blocks::BlockInput block_in{
+            W_view, *grid.eigenvectors,
+            StridedView<const std::complex<double>, 6>::row_major(
+                velocities.data(),
+                {shape[0], shape[1], shape[2], 3, 3, 3})};
+        gamma::check_isolation(block_in, g, gamma::BOX);
+        const gamma::Model model = gamma::fit_model(block_in, g);
+        model_residual = model.residual;
+        acoustic = std::make_unique<AcousticModel>(model);
+    }
 
     omega_grid = std::make_unique<BandGrid>(
         StridedView<const double, 4>::row_major(
@@ -702,7 +708,7 @@ ThreePhononWeights ThreePhononIntegrator::Impl::weights(
     for (int a = 0; a < 3; ++a)
         if (q[a] < 0 || q[a] >= shape[a])
             throw InvalidInput("the incoming node is outside the grid");
-    const Query query(shape, q, g, sign);
+    const Query query(shape, q, g, sign, options.acoustic_block);
     std::vector<Entry> entries;
     add_plain_cubes(query, energies, entries);
 

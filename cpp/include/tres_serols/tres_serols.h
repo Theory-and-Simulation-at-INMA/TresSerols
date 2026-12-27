@@ -425,6 +425,9 @@ typedef struct
      * composite bands near the nodes where a band outside the acoustic
      * block has \f$\Gamma\f$ as its argument; default 0 (off) */
     int nonanalytic_at_gamma;
+    /** three dimensions only: 0: no model of the acoustic block, every
+     * cube through the per-band patches; default 1 */
+    int acoustic_block;
 } tsrls_three_phonon_options;
 
 /** Fill `options` with the defaults, as tsrls_spectra_options_default. */

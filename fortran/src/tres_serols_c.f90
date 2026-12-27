@@ -109,6 +109,7 @@ module tres_serols_c
         integer(c_int) :: n_flexural
         integer(c_int) :: gamma_acoustic_radius
         integer(c_int) :: nonanalytic_at_gamma
+        integer(c_int) :: acoustic_block
     end type tsrls_three_phonon_options
 
     !> The phonon bands plus optional eigenvectors[i, j, k, r, n] and

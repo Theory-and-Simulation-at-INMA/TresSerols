@@ -140,6 +140,9 @@ module tres_serols
         !> bands near the nodes where a band outside the acoustic block has
         !> Gamma as its argument
         logical :: nonanalytic_at_gamma = .false.
+        !> three dimensions only: .false. for no model of the acoustic
+        !> block, every cube through the per-band patches
+        logical :: acoustic_block = .true.
     end type three_phonon_options_t
 
     !> three_phonon_weights: the quadrature weights of delta(omega -
@@ -818,6 +821,8 @@ contains
                 int(options%gamma_acoustic_radius, c_int)
             c_options%nonanalytic_at_gamma = merge(1_c_int, 0_c_int, &
                                                    options%nonanalytic_at_gamma)
+            c_options%acoustic_block = merge(1_c_int, 0_c_int, &
+                                             options%acoustic_block)
         end if
     end function three_phonon_options_c
 

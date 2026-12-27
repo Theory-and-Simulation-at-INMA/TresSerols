@@ -110,3 +110,29 @@ def test_nonanalytic_at_gamma():
         three_phonon_weights(
             g6, (2, 1, 0), -1, omega[:3], nonanalytic_at_gamma=True
         )
+
+
+def test_without_the_acoustic_block(grid):
+    # every cube through the patches: no cone cells, one state per composite
+    # band, the same from the integrator
+    n = grid.n_bands
+    top = 2.0 * np.sqrt(grid.values.max()) * 1.01
+    omega = np.linspace(0.0, top, 500)
+    q = (2, 1, 0)
+    r = three_phonon_weights(grid, q, -1, omega, acoustic_block=False)
+    assert r.n_cone_cells == 0 and r.model_residual == 0
+    g = np.zeros((n, n, len(omega)))
+    w = np.repeat(np.arange(len(omega)), np.diff(r.start))
+    np.add.at(g, (r.second, r.third, w), r.value)
+    states = np.trapezoid(g, omega, axis=-1)
+    assert np.allclose(states, 1.0, atol=0.01), states
+    integrator = ThreePhononIntegrator(grid, acoustic_block=False)
+    assert np.array_equal(integrator.weights(q, -1, omega).value, r.value)
+    layer = PhononGrid(
+        grid.values[:, :, :, 0],
+        grid.gradients[:, :, :, 0, :2],
+        eigenvectors=grid.eigenvectors[:, :, 0],
+        velocity_matrices=grid.velocity_matrices[:, :, 0, :2],
+    )
+    with pytest.raises(InvalidInput, match="three-dimensional"):
+        three_phonon_weights(layer, (2, 1), -1, omega, acoustic_block=False)

@@ -1204,6 +1204,7 @@ void tsrls_three_phonon_options_default(
     options->n_flexural = d.n_flexural;
     options->gamma_acoustic_radius = d.gamma_acoustic_radius;
     options->nonanalytic_at_gamma = d.nonanalytic_at_gamma ? 1 : 0;
+    options->acoustic_block = d.acoustic_block ? 1 : 0;
 }
 
 } // extern "C"
@@ -1223,6 +1224,7 @@ tres_serols::ThreePhononOptions three_phonon_options(
         o.n_flexural = options->n_flexural;
         o.gamma_acoustic_radius = options->gamma_acoustic_radius;
         o.nonanalytic_at_gamma = options->nonanalytic_at_gamma != 0;
+        o.acoustic_block = options->acoustic_block != 0;
     }
     return o;
 }

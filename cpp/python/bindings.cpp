@@ -1455,7 +1455,7 @@ py::dict py_three_phonon_weights(
     const std::array<tres_serols::Index, 3>& q, int sign,
     const ContiguousDoubleArray& energies, int max_depth,
     int cone_panels, double volume_prefactor, int num_threads,
-    bool nonanalytic_at_gamma)
+    bool nonanalytic_at_gamma, bool acoustic_block)
 {
     using namespace tres_serols;
     if (energies.ndim() != 1)
@@ -1471,6 +1471,7 @@ py::dict py_three_phonon_weights(
     o.volume_prefactor = volume_prefactor;
     o.num_threads = num_threads;
     o.nonanalytic_at_gamma = nonanalytic_at_gamma;
+    o.acoustic_block = acoustic_block;
     ThreePhononWeights w;
     {
         py::gil_scoped_release release;
@@ -1489,7 +1490,8 @@ tres_serols::ThreePhononIntegrator py_three_phonon_integrator(
     const ComplexArray& eigenvectors,
     const ComplexArray& acoustic_velocities,
     const std::array<double, 3>& offset, int max_depth, int cone_panels,
-    double volume_prefactor, int num_threads, bool nonanalytic_at_gamma)
+    double volume_prefactor, int num_threads, bool nonanalytic_at_gamma,
+    bool acoustic_block)
 {
     using namespace tres_serols;
     const PhononGrid grid{BandGrid(view_of<4>(values, "values"),
@@ -1502,6 +1504,7 @@ tres_serols::ThreePhononIntegrator py_three_phonon_integrator(
     o.volume_prefactor = volume_prefactor;
     o.num_threads = num_threads;
     o.nonanalytic_at_gamma = nonanalytic_at_gamma;
+    o.acoustic_block = acoustic_block;
     py::gil_scoped_release release;
     return ThreePhononIntegrator(
         grid, view_of<6>(acoustic_velocities, "acoustic_velocities"),
@@ -2255,6 +2258,7 @@ PYBIND11_MODULE(_core, m)
         py::arg("cone_panels") = 10, py::arg("volume_prefactor") = 1.0,
         py::arg("num_threads") = 0,
         py::arg("nonanalytic_at_gamma") = false,
+        py::arg("acoustic_block") = true,
         "The delta-function weights of the three-phonon processes of "
         "the "
         "incoming node q and the sign: dict with start, second, third, "
@@ -2343,7 +2347,8 @@ PYBIND11_MODULE(_core, m)
              py::arg("max_depth") = 6, py::arg("cone_panels") = 10,
              py::arg("volume_prefactor") = 1.0,
              py::arg("num_threads") = 0,
-             py::arg("nonanalytic_at_gamma") = false)
+             py::arg("nonanalytic_at_gamma") = false,
+             py::arg("acoustic_block") = true)
         .def(
             "weights",
             [](const ThreePhononIntegrator& it,

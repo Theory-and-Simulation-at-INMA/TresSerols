@@ -143,7 +143,7 @@ class ThreePhononIntegrator:
     gamma_acoustic_radius : int
         Two dimensions, without ``acoustic_velocities``: the window around
         :math:`\Gamma` from which to take them.
-    nonanalytic_at_gamma : bool
+    nonanalytic_at_gamma, acoustic_block : bool
         As for :func:`three_phonon_weights`.
     """
 
@@ -159,10 +159,15 @@ class ThreePhononIntegrator:
         n_flexural: int = 0,
         gamma_acoustic_radius: int = 2,
         nonanalytic_at_gamma: bool = False,
+        acoustic_block: bool = True,
     ):
         if grid.dim not in (2, 3):
             raise InvalidInput(
                 "three-phonon weights need a three- or two-dimensional grid"
+            )
+        if grid.dim == 2 and not acoustic_block:
+            raise InvalidInput(
+                "acoustic_block=False needs a three-dimensional grid"
             )
         if grid.eigenvectors is None:
             raise InvalidInput("three-phonon weights need the eigenvectors")
@@ -188,6 +193,7 @@ class ThreePhononIntegrator:
                 grid.eigenvectors,
                 acoustic_velocities,
                 grid.offset,
+                acoustic_block=bool(acoustic_block),
                 **options,
             )
         else:
@@ -241,6 +247,7 @@ def three_phonon_weights(
     n_flexural: int = 0,
     gamma_acoustic_radius: int = 2,
     nonanalytic_at_gamma: bool = False,
+    acoustic_block: bool = True,
 ) -> ThreePhononWeights:
     r"""The weights of the three-phonon processes of the incoming node
     ``q`` (grid indices) with ``sign`` +1 (absorption) or -1 (emission), at
@@ -278,11 +285,22 @@ def three_phonon_weights(
         outside the acoustic block has :math:`\Gamma` as its argument, each
         composite band takes that band's direction-dependent part, and the
         remainder goes through the patches as elsewhere; not where that
-        region meets an acoustic cone or the other such region.
+        region meets an acoustic cone (with ``acoustic_block``) or the
+        other such region.
+    acoustic_block : bool
+        Three dimensions: whether the acoustic branches around their cones
+        come from the model of the acoustic block, which must be isolated
+        from the other bands within two steps of :math:`\Gamma`. If false,
+        every cube goes through the per-band patches, which smooth the cones
+        over, and the bands around :math:`\Gamma` may cross.
     """
     if grid.dim not in (2, 3):
         raise InvalidInput(
             "three-phonon weights need a three- or two-dimensional grid"
+        )
+    if grid.dim == 2 and not acoustic_block:
+        raise InvalidInput(
+            "acoustic_block=False needs a three-dimensional grid"
         )
     if grid.eigenvectors is None or grid.velocity_matrices is None:
         raise InvalidInput(
@@ -308,6 +326,7 @@ def three_phonon_weights(
             q,
             int(sign),
             omega,
+            acoustic_block=bool(acoustic_block),
             **options,
         )
     else:

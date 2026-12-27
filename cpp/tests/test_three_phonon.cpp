@@ -183,6 +183,106 @@ TEST(ThreePhonon, OneIntegratorForManyQueries)
         InvalidInput);
 }
 
+TEST(ThreePhonon, WithoutTheAcousticBlockEachCompositeHoldsOneState)
+{
+    // every cube through the patches: no cone cells, still one state per
+    // composite band, and weights that differ only at cubes with a cone
+    const SimpleCubic& c = crystal();
+    const Index n_e = 200;
+    const double top = 2.0 * max_omega(c) * 1.01;
+    const Eigen::VectorXd e = Eigen::VectorXd::LinSpaced(n_e, 0.0, top);
+    ThreePhononOptions o;
+    o.acoustic_block = false;
+    const ThreePhononWeights r =
+        three_phonon_weights(c.grid(), {3, 1, 0}, -1, e, o);
+    EXPECT_EQ(r.n_cone_cells, 0);
+    EXPECT_EQ(r.model_residual, 0.0);
+    std::vector<double> states(9, 0.0);
+    const double h = top / (n_e - 1);
+    for (Index w = 0; w < n_e; ++w)
+        for (Index p = r.start[w]; p < r.start[w + 1]; ++p)
+            states[3 * r.second[p] + r.third[p]] +=
+                (w == 0 || w == n_e - 1 ? 0.5 : 1.0) * h * r.value[p];
+    for (int jk = 0; jk < 9; ++jk)
+        EXPECT_NEAR(states[jk], 1.0, 0.01) << "composite " << jk;
+
+    // nodes at least two steps from both cones (Gamma and q)
+    const Eigen::VectorXd few =
+        Eigen::VectorXd::LinSpaced(3, 0.3, 0.7) * top;
+    const auto a =
+        as_map(three_phonon_weights(c.grid(), {3, 1, 0}, -1, few, o));
+    const auto b =
+        as_map(three_phonon_weights(c.grid(), {3, 1, 0}, -1, few));
+    const auto distance = [&](Index node, std::array<Index, 3> to) {
+        const std::array<Index, 3> m = {node / 64, node / 8 % 8,
+                                        node % 8};
+        Index d = 0;
+        for (int a = 0; a < 3; ++a) {
+            const Index x = (m[a] - to[a] + 8) % 8;
+            d = std::max(d, std::min(x, 8 - x));
+        }
+        return d;
+    };
+    Index n_far = 0;
+    for (const auto& [key, value] : b) {
+        const Index node = std::get<3>(key);
+        if (distance(node, {0, 0, 0}) < 2 ||
+            distance(node, {3, 1, 0}) < 2)
+            continue;
+        ++n_far;
+        const auto it = a.find(key);
+        ASSERT_NE(it, a.end());
+        EXPECT_EQ(it->second, value);
+    }
+    EXPECT_GT(n_far, 0);
+}
+
+TEST(ThreePhonon, WithoutTheAcousticBlockNoIsolationIsNeeded)
+{
+    // a fourth band crossing the acoustic ones next to Gamma
+    const SimpleCubic& c = crystal();
+    const Index N = c.N, n_nodes = N * N * N;
+    std::vector<double> W(4 * n_nodes), grad(12 * n_nodes);
+    std::vector<std::complex<double>> U(16 * n_nodes), V(48 * n_nodes);
+    const double flat = 0.05 * max_omega(c) * max_omega(c);
+    for (Index p = 0; p < n_nodes; ++p) {
+        std::array<int, 4> order = {0, 1, 2, 3};
+        const auto w = [&](int b) {
+            return b < 3 ? c.W[b * n_nodes + p] : flat;
+        };
+        std::sort(order.begin(), order.end(),
+                  [&](int x, int y) { return w(x) < w(y); });
+        for (int s = 0; s < 4; ++s) {
+            const int b = order[s];
+            W[s * n_nodes + p] = w(b);
+            for (int a = 0; a < 3 && b < 3; ++a)
+                grad[3 * (s * n_nodes + p) + a] =
+                    c.grad[3 * (b * n_nodes + p) + a];
+            for (int r = 0; r < 4; ++r)
+                U[(p * 4 + r) * 4 + s] = b == 3 || r == 3
+                                             ? double(b == r)
+                                             : c.U[(p * 3 + r) * 3 + b];
+        }
+    }
+    const PhononGrid grid{
+        BandGrid(StridedView<const double, 4>::row_major(W.data(),
+                                                         {4, N, N, N}),
+                 StridedView<const double, 5>::row_major(
+                     grad.data(), {4, N, N, N, 3})),
+        StridedView<const std::complex<double>, 5>::row_major(
+            U.data(), {N, N, N, 4, 4}),
+        StridedView<const std::complex<double>, 6>::row_major(
+            V.data(), {N, N, N, 3, 4, 4})};
+    Eigen::VectorXd e(1);
+    e << 0.5 * max_omega(c);
+    EXPECT_THROW(three_phonon_weights(grid, {2, 1, 0}, 1, e),
+                 GammaIsolationError);
+    ThreePhononOptions o;
+    o.acoustic_block = false;
+    EXPECT_FALSE(
+        three_phonon_weights(grid, {2, 1, 0}, 1, e, o).value.empty());
+}
+
 TEST(ThreePhonon, CInterfaceMatchesCpp)
 {
     const SimpleCubic& c = crystal();
@@ -258,6 +358,18 @@ TEST(ThreePhonon, CInterfaceMatchesCpp)
               Index(ref_on.value.size()));
     tsrls_three_phonon_result_free(h);
     o.nonanalytic_at_gamma = 0;
+
+    // and so does acoustic_block
+    EXPECT_EQ(o.acoustic_block, 1);
+    o.acoustic_block = 0;
+    ASSERT_EQ(tsrls_three_phonon_weights(&g, q, 1, omega, 3, &o, &h),
+              TSRLS_OK);
+    ASSERT_EQ(tsrls_three_phonon_result_stats(h, &n_cells,
+                                              &n_integrated, &residual),
+              TSRLS_OK);
+    EXPECT_EQ(n_cells, 0);
+    tsrls_three_phonon_result_free(h);
+    o.acoustic_block = 1;
 
     // the integrator, from the acoustic blocks around Gamma alone
     const std::vector<std::complex<double>> box =

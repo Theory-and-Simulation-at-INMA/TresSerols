@@ -368,9 +368,20 @@ the model of the acoustic block around $\Gamma$ (fitted to the nodes within
 two steps of $\Gamma$, as for {ref}`the acoustic bands at Γ
 <phonons-acoustic-gamma>`) and the other branch's patch, and integrated by
 the same certified quadrature; the Jacobian and the trilinear functions of
-the original cube turn the result into node weights. The grid needs the
-eigenvectors and the velocity matrices, and must pass through $\Gamma$;
-imaginary frequencies are rejected.
+the original cube turn the result into node weights.
+
+The model requires the acoustic block to be isolated from the other bands
+within two steps of $\Gamma$. Where a soft optical mode crosses it closer to
+$\Gamma$ than any affordable grid resolves, `acoustic_block=False` leaves the
+model out: every cube, including those at the cones, goes through the
+per-band patches. These smooth the cones over, which changes only the
+weights of the 8 cubes around each, so the difference shrinks as the grid is
+refined: for silicon, the sum of the weights of a mode changes by up to 0.4 %
+on a 16 × 16 × 16 grid and 0.2 % on 24 × 24 × 24. Convergence with the grid
+must be checked.
+
+The grid needs the eigenvectors and the velocity matrices, and must pass
+through $\Gamma$; imaginary frequencies are rejected.
 
 ## Touching band pairs
 

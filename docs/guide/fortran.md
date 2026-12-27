@@ -142,7 +142,8 @@ $\delta(W - D)$ (see {doc}`phonons`): the entries of energy `w` are
 sign, omega, result, offset, options, stat, errmsg)` takes the incoming
 node `q = [i, j, k]` (1-based), `sign` +1 (absorption) or -1 (emission)
 and `three_phonon_options_t` (`max_depth`, `cone_panels`,
-`volume_prefactor`, `num_threads`); its weights integrate any quantity
+`volume_prefactor`, `num_threads`, `nonanalytic_at_gamma`,
+`acoustic_block`); its weights integrate any quantity
 interpolated trilinearly between the nodes times
 $\delta(\omega - \omega_k(\mathbf q + s\mathbf q') + s\,\omega_j(\mathbf
 q'))$ (see {doc}`phonons`). For many queries, `three_phonon_integrator_t`
