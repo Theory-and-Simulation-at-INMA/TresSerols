@@ -234,6 +234,22 @@ inline bool line_crossing(const double A[4], double W, double lo_k,
     return true;
 }
 
+// 1 / |A'(r)| at a crossing r of W in [0, 1]; 0 if the line is tangent
+// there, i.e. if |A'| is below what the rounding of A - W leaves of it: at a
+// distance d from an extremum A' = A'' d and A - W = A'' d^2 / 2.
+inline double inverse_slope(const double A[4], double W, double r)
+{
+    const double slope =
+                     std::abs(A[1] + r * (2.0 * A[2] + 3.0 * r * A[3])),
+                 curvature = std::abs(2.0 * A[2] + 6.0 * r * A[3]);
+    const double rounding =
+        4.0 * std::numeric_limits<double>::epsilon() *
+        (std::abs(W) + std::abs(A[0]) + std::abs(A[1]) +
+         std::abs(A[2]) + std::abs(A[3]));
+    return slope * slope > 2.0 * curvature * rounding ? 1.0 / slope
+                                                      : 0.0;
+}
+
 // 1 / |dW/d(axis)| at the line's crossing (line_crossing), 0 if none: the
 // exact surface-integral form of int delta(W - f(xi)) dxi along the safe
 // axis; d1 its first moment, r / |dW/d(axis)|.
@@ -246,12 +262,8 @@ inline void dos_moments(const double A[4], double W, double lo_k,
     double r;
     if (!line_crossing(A, W, lo_k, hi_k, z, r))
         return;
-    const double deriv =
-        std::abs(A[1] + r * (2.0 * A[2] + 3.0 * r * A[3]));
-    if (deriv > std::numeric_limits<double>::min()) {
-        d0 = 1.0 / deriv;
-        d1 = r / deriv;
-    }
+    d0 = inverse_slope(A, W, r);
+    d1 = r * d0;
 }
 
 // The PV moments PV int {1, x} e^{i kappa x} dx / (W - A(x)) over the line,

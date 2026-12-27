@@ -76,12 +76,8 @@ void accumulate_line(const double A[4], double node_w, double W,
     vol_out += node_w * length;
     if (want_re_g)
         regf_out += node_w * regf_line(lr, lo_k, hi_k);
-    if (has_root) {
-        const double deriv =
-            std::abs(A1 + root * (2.0 * A2 + 3.0 * root * A3));
-        if (deriv > std::numeric_limits<double>::min())
-            dos_out += node_w / deriv;
-    }
+    if (has_root)
+        dos_out += node_w * inverse_slope(A, W, root);
 }
 
 // Contracts a (4,4) power-basis tensor's outer local axis (0 or 1, indexing
@@ -532,15 +528,14 @@ struct PointSink
         const auto z = line_roots(A[3], A[2], A[1], A[0] - W).z;
         double r;
         if (line_crossing(A, W, lo_k, hi_k, z, r)) {
-            const double deriv =
-                std::abs(A[1] + 2.0 * A[2] * r + 3.0 * A[3] * r * r);
-            if (deriv <= std::numeric_limits<double>::min())
+            const double inv = inverse_slope(A, W, r);
+            if (inv == 0.0)
                 return;
             std::array<double, 3> x;
             x[axis] = r;
             x[oa] = va;
             x[ob] = vb;
-            emit(w, x, node_w / deriv);
+            emit(w, x, node_w * inv);
         }
     }
 };
@@ -656,19 +651,9 @@ struct PhaseCornerSink
               double)
     {
         const LineRoots lr = line_roots(A[3], A[2], A[1], A[0] - W);
-        const auto& z = lr.z;
-        // the crossing (line_crossing)
-        double cr[1], inv[1];
-        int n_cr = 0;
-        double r;
-        if (line_crossing(A, W, lo_k, hi_k, z, r)) {
-            const double deriv =
-                std::abs(A[1] + 2.0 * A[2] * r + 3.0 * A[3] * r * r);
-            if (deriv > std::numeric_limits<double>::min()) {
-                cr[n_cr] = r;
-                inv[n_cr++] = 1.0 / deriv;
-            }
-        }
+        double r = 0.0, inv = 0.0;
+        if (line_crossing(A, W, lo_k, hi_k, lr.z, r))
+            inv = inverse_slope(A, W, r);
         const std::size_t nk = kappas.size();
         // m0, m1: the delta moments; m2, m3: the PV ones
         m0.assign(nk, std::complex<double>(0.0));
@@ -676,12 +661,8 @@ struct PhaseCornerSink
         m2.assign(nk, std::complex<double>(0.0));
         m3.assign(nk, std::complex<double>(0.0));
         for (std::size_t k = 0; k < nk; ++k) {
-            for (int i = 0; i < n_cr; ++i) {
-                const std::complex<double> e =
-                    inv[i] * std::polar(1.0, kappas[k] * cr[i]);
-                m0[k] += e;
-                m1[k] += cr[i] * e;
-            }
+            m0[k] = inv * std::polar(1.0, kappas[k] * r);
+            m1[k] = r * m0[k];
             if (!want_re_g)
                 continue;
             if (kappas[k] == 0.0) {
@@ -691,9 +672,7 @@ struct PhaseCornerSink
             else
                 pv_phase_moments_line(lr, lines[k], m2[k], m3[k]);
         }
-        if (n_cr == 0 && !want_re_g)
-            return;
-        if (n_cr > 0)
+        if (inv > 0.0)
             add(spread_delta, w, node_w, va, vb, m0, m1);
         if (want_re_g)
             add(spread_pv, w, node_w, va, vb, m2, m3);
