@@ -27,7 +27,8 @@ constexpr int MAX_POWER = 6;
 using Values = std::array<std::complex<double>, MAX_POWER + 1>;
 
 // A - W and its roots, shared by the lines (intervals, phases) along which
-// A is integrated.
+// A is integrated. `transverse` is for the lines of a rule across them,
+// where the tangent ones have no weight (segment_1d::integrals).
 struct Roots
 {
     double P[MAX_DEGREE + 1] = {}; // A - W, ascending
@@ -35,9 +36,18 @@ struct Roots
     int n = 0;                     // the effective degree
     std::complex<double> z[MAX_DEGREE];
     bool zero = false; // A - W identically zero
+    double rounding = 0.0;
 
-    Roots(const double* A, int degree_, double W) : degree(degree_)
+    Roots(const double* A, int degree_, double W,
+          bool transverse = false)
+        : degree(degree_)
     {
+        if (transverse) {
+            double size = std::abs(W);
+            for (int k = 0; k <= degree; ++k)
+                size += std::abs(A[k]);
+            rounding = line::energy_rounding(size);
+        }
         for (int k = 0; k <= degree; ++k)
             P[k] = A[k];
         P[0] -= W;
@@ -92,7 +102,7 @@ inline void moments(const Roots& r, const PhaseLine& line, int max_p,
     const auto poles = rational::poles<MAX_DEGREE>(
         r.P, r.degree, z, r.n, line.lo(), line.hi(),
         rational::Ends::half_open, rational::Form::partial_fractions,
-        {true, want_re_g});
+        {true, want_re_g, {r.rounding}});
     const int np = max_p + 1;
     const detail::Powers num{np};
     // delta(W - A) = delta(P) / ... : 1 / |A'| at each crossing
@@ -122,14 +132,26 @@ inline void moments(const Roots& r, const PhaseLine& line, int max_p,
 //               in closed form, the rest by the line's 16-point rule
 //               (rational::NearPoles).
 
-// P and its roots (degree <= POLY_ROOTS_MAX_DEGREE).
+// P and its roots (degree <= POLY_ROOTS_MAX_DEGREE); with P_W and the
+// rounding of the block's energies, for the lines of a rule across them.
+// `ends`: which crossings on an end of a line belong to it.
 struct BlockRoots
 {
     std::vector<double> P; // ascending
     int n = 0;             // the effective degree
     std::vector<std::complex<double>> z;
+    std::vector<double> PW;
+    double rounding;
+    rational::Ends ends;
 
-    explicit BlockRoots(std::vector<double> P_) : P(std::move(P_))
+    explicit BlockRoots(
+        std::vector<double> P_, std::vector<double> PW_ = {},
+        double rounding_ = 0.0,
+        rational::Ends ends_ = rational::Ends::half_open)
+        : P(std::move(P_)),
+          PW(std::move(PW_)),
+          rounding(rounding_),
+          ends(ends_)
     {
         z.assign(std::max<std::size_t>(P.size(), 1), 0.0);
         n = P.size() > 1
@@ -149,15 +171,15 @@ struct BlockRoots
         accurate::taylor(P.data(), int(P.size()) - 1, x, t);
         return t[1];
     }
-    // the kernel's poles on [lo, hi) (the roots settled in a copy)
+    // the kernel's poles from lo to hi (the roots settled in a copy)
     rational::Poles<POLY_ROOTS_MAX_DEGREE> poles(
         double lo, double hi, bool group = true) const
     {
         std::vector<std::complex<double>> zz(z.begin(), z.begin() + n);
         return rational::poles<POLY_ROOTS_MAX_DEGREE>(
-            P.data(), int(P.size()) - 1, zz.data(), n, lo, hi,
-            rational::Ends::half_open, rational::Form::near_poles,
-            {true, group});
+            P.data(), int(P.size()) - 1, zz.data(), n, lo, hi, ends,
+            rational::Form::near_poles,
+            {true, group, {rounding, PW.data(), int(PW.size())}});
     }
 };
 
@@ -180,8 +202,8 @@ inline double eval_real(const std::vector<double>& p, double x)
     return v;
 }
 
-// The real roots of P inside [lo, hi) (a crossing at lo belongs to this
-// line), ascending, settled (rational::poles).
+// The real roots of P from lo to hi (one on an end: as r.ends says),
+// ascending, settled (rational::poles).
 inline std::vector<double> crossings(const BlockRoots& r, double lo,
                                      double hi)
 {

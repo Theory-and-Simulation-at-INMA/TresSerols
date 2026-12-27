@@ -353,6 +353,21 @@ inline bool is_real(std::complex<double> z)
     return std::abs(z.imag()) <= REAL_TOL * (1.0 + std::abs(z.real()));
 }
 
+// Whether a function is tangent to the level it crosses, given its slope
+// and curvature at the crossing and the rounding of its values: at a
+// distance d from an extremum the slope is f'' d and the function f'' d^2 /
+// 2 away from the extremum, so a slope this small is rounding.
+inline bool tangent(double slope, double curvature, double rounding)
+{
+    return slope * slope <= 2.0 * std::abs(curvature) * rounding;
+}
+
+// The rounding of an energy put together from terms adding up to `size`.
+inline double energy_rounding(double size)
+{
+    return 4.0 * std::numeric_limits<double>::epsilon() * size;
+}
+
 // Breakpoints closer than this to an end of [0, 1] are dropped. A multiple
 // root at an end (the isosurface through a corner where a block is
 // degenerate, at W equal to the degenerate value there: a cone with its apex

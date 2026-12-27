@@ -102,20 +102,16 @@ inline bool line_crossing(const double A[4], double W, double lo_k,
     return true;
 }
 
-// 1 / |A'(r)| at a crossing r of W in [0, 1]; 0 if the line is tangent
-// there, i.e. if |A'| is below what the rounding of A - W leaves of it: at a
-// distance d from an extremum A' = A'' d and A - W = A'' d^2 / 2.
+// 1 / |A'(r)| at a crossing r of W in [0, 1]; 0 if A is tangent to W there.
 inline double inverse_slope(const double A[4], double W, double r)
 {
-    const double slope =
-                     std::abs(A[1] + r * (2.0 * A[2] + 3.0 * r * A[3])),
-                 curvature = std::abs(2.0 * A[2] + 6.0 * r * A[3]);
-    const double rounding =
-        4.0 * std::numeric_limits<double>::epsilon() *
-        (std::abs(W) + std::abs(A[0]) + std::abs(A[1]) +
-         std::abs(A[2]) + std::abs(A[3]));
-    return slope * slope > 2.0 * curvature * rounding ? 1.0 / slope
-                                                      : 0.0;
+    const double slope = A[1] + r * (2.0 * A[2] + 3.0 * r * A[3]),
+                 size = std::abs(W) + std::abs(A[0]) + std::abs(A[1]) +
+                        std::abs(A[2]) + std::abs(A[3]);
+    return line::tangent(slope, 2.0 * A[2] + 6.0 * r * A[3],
+                         line::energy_rounding(size))
+               ? 0.0
+               : 1.0 / std::abs(slope);
 }
 
 // 1 / |dW/d(axis)| at the line's crossing (line_crossing), 0 if none: the

@@ -237,6 +237,58 @@ def test_phonons_acoustic_model():
         phonon_pdos(grid, np.sqrt(W))
 
 
+def around(E0):
+    """Energies +-1e-6 from E0, then some within rounding of it."""
+    d = np.array([1e-12, 1e-13, 1e-15])
+    return E0 + np.concatenate([[-1e-6, 1e-6], -d, [0.0], d])
+
+
+def assert_no_spike(values, E0):
+    values = np.abs(values)
+    assert np.all(np.isfinite(values)), E0
+    # (up to the logarithm of a saddle)
+    assert values[2:].max() < 5 * values[:2].max(), E0
+
+
+def test_band_extrema_at_nodes():
+    # the lines tangent to the isocontour at a node have no weight: g is 1 /
+    # (4 pi) just inside the band, 0 outside
+    grid = BandGrid(*square(8))
+    for E0 in (-4.0, 4.0):
+        e = around(E0)
+        for g in (
+            band_dos(grid, e).dos.total,
+            -band_greens(grid, e).im_g.total / np.pi,
+            band_delta_weights(grid, e).dense(1, (8, 8)).sum(axis=(1, 2, 3)),
+        ):
+            assert np.all(g < 1.1 / (4 * np.pi)), E0
+
+
+@pytest.mark.parametrize(
+    "dyn, E0, re_g",
+    [
+        ("springs", 6.0, False),  # (Re G crosses zero nearby)
+        ("dirac", 5.0, True),
+        ("diatomic_layer", 2.8, True),  # a maximum and a minimum
+        ("diatomic_layer", None, True),  # two maxima, at (1/2, 1/2)
+    ],
+)
+def test_pair_and_projected_extrema_at_nodes(dyn, E0, re_g):
+    # as above for the pair blocks and the projected paths
+    grid = layer_grid(globals()[dyn], 8, eigenvectors=True)
+    if E0 is None:
+        E0 = grid.values[3, 4, 4]
+    W = around(E0)
+    g = phonon_greens(grid, W)
+    m = phonon_greens_matrix(grid, W, (1, 1))
+    assert_no_spike(phonon_dos(grid, np.sqrt(W)).dos.total, E0)
+    assert_no_spike(np.abs(m.delta).max(axis=(1, 2)), E0)
+    if re_g:
+        assert_no_spike(np.abs(m.pv).max(axis=(1, 2)), E0)
+        if dyn != "dirac":
+            assert_no_spike(g.re_g.total, E0)
+
+
 def test_flexural_bands():
     # on 8 x 8 the fit leaves the flexural branch a small q^2 term
     grid = layer(8)

@@ -466,7 +466,7 @@ inline Sums across(const Coefficients& c, int axis, double lo_a,
         line_cubic(c, axis, xs[q], lo_a, L_a, B);
         cubic_line::FarLine far(B, 0.0, 1.0);
         double sn, sg, sr;
-        segment_1d::integrals(B, W, want_re_g, far, sn, sg, sr);
+        segment_1d::integrals(B, W, want_re_g, far, sn, sg, sr, true);
         s.n += ws[q] * L_a * sn;
         s.g += ws[q] * L_a * sg;
         s.re += ws[q] * L_a * sr;
@@ -681,12 +681,12 @@ inline void leaf_points(const Coefficients& c, const Leaf& leaf,
             double s[3];
             const int ns = segment_1d::crossings(z, nz, s);
             for (int r = 0; r < ns; ++r) {
-                const double d = std::abs(A[1] + 2.0 * A[2] * s[r] +
-                                          3.0 * A[3] * s[r] * s[r]);
-                if (!(d > 0.0))
+                const double inv =
+                    cubic_line::inverse_slope(A, W, s[r]);
+                if (inv == 0.0)
                     continue;
                 const double along = ll.lo_a + ll.L_a * s[r];
-                const double weight = ws[q] * ll.L_a / d;
+                const double weight = ws[q] * ll.L_a * inv;
                 if (a == 0)
                     emit(along, ts[q], weight);
                 else

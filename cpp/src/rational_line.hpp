@@ -136,11 +136,13 @@ enum class Form
 // How a line's crossings are counted: on [lo, hi] (a line on its own;
 // roots within rounding outside an end are put on it), or on [lo, hi)
 // (consecutive segments of a path, which share their ends: a crossing on
-// an end belongs to the segment it starts).
+// an end belongs to the segment it starts), or on (lo, hi] (the same,
+// traversed backwards).
 enum class Ends
 {
     closed,
-    half_open
+    half_open,
+    half_open_backwards
 };
 
 // P (degree deg, ascending) and its roots on the line [lo, hi]: the poles,
@@ -282,6 +284,68 @@ void settle(const double* P, int deg, std::complex<double>* z, int n,
     }
 }
 
+// The rounding of P, given that of the energy, d: |P_W| d + d^2, from P(W +
+// d) (for a pair of bands; pw: the ascending coefficients of P_W), or d
+// alone (one band, no pw). d = 0: P is taken as exact.
+struct Rounding
+{
+    double energy = 0.0;
+    const double* pw = nullptr;
+    int n_pw = 0;
+
+    double at(double x) const
+    {
+        if (n_pw == 0)
+            return energy;
+        double v = 0.0;
+        for (int k = n_pw; k-- > 0;)
+            v = v * x + pw[k];
+        return (std::abs(v) + energy) * energy;
+    }
+};
+
+// Makes each pair of real roots that P's rounding cannot tell from a double
+// root (P is tangent to 0 at both) one, on an end of [lo, hi] if it cannot
+// be told from it either: apart, the two have residues of order 1 / (their
+// distance), and next to an end these do not cancel. Only pairs ten times
+// closer than any other root: in a larger cluster (two bands of a block
+// touching W together) the two may belong to different bands.
+template<int D>
+void join_tangent_roots(const double* P, int deg,
+                        std::complex<double>* z, int n,
+                        const bool* near, double lo, double hi,
+                        const Rounding& rounding)
+{
+    auto tangent = [&](double x, double d2) {
+        std::complex<double> v, dv;
+        horner(P, deg, x, v, dv);
+        return line::tangent(dv.real(), d2, rounding.at(x));
+    };
+    for (int i = 0; i < n; ++i)
+        for (int j = i + 1; j < n; ++j) {
+            if (!near[i] || !near[j] || z[i].imag() != 0.0 ||
+                z[j].imag() != 0.0)
+                continue;
+            double x = 0.5 * (z[i].real() + z[j].real());
+            bool alone = true;
+            for (int k = 0; k < n; ++k)
+                alone = alone && (k == i || k == j ||
+                                  std::norm(z[k] - x) >
+                                      100.0 * std::norm(z[i] - x));
+            if (!alone)
+                continue;
+            double d2 = 0.0; // P''(x)
+            for (int k = deg; k >= 2; --k)
+                d2 = d2 * x + k * (k - 1) * P[k];
+            if (!tangent(z[i].real(), d2) || !tangent(z[j].real(), d2))
+                continue;
+            for (double end : {lo, hi})
+                if (line::tangent(d2 * (x - end), d2, rounding.at(x)))
+                    x = end;
+            z[i] = z[j] = x;
+        }
+}
+
 // What poles() does beyond the crossings: settle the roots (unless the
 // caller has), and group them into poles for the PV part (not needed for
 // the delta part alone).
@@ -289,6 +353,7 @@ struct Work
 {
     bool settle = true;
     bool group = true;
+    Rounding rounding = {}; // of P, for join_tangent_roots
 };
 
 // The poles of P on [lo, hi] from its n roots z (settled in place, so the
@@ -316,6 +381,9 @@ Poles<D> poles(const double* P, int deg, std::complex<double>* z, int n,
     }
     if (work.settle)
         settle<D>(P, p.deg, z, n, near, span, form == Form::near_poles);
+    if (work.rounding.energy > 0.0)
+        join_tangent_roots<D>(P, p.deg, z, n, near, lo, hi,
+                              work.rounding);
 
     // each root's squared distance to its nearest neighbor; a root closer
     // than 1e-3 of the scale to another is in a cluster, where P' is small
@@ -350,10 +418,11 @@ Poles<D> poles(const double* P, int deg, std::complex<double>* z, int n,
         if (!near[i] || z[i].imag() != 0.0 || coincides(i))
             continue;
         const double x = z[i].real();
-        if (ends == Ends::half_open
-                ? !(x >= lo && x < hi)
-                : (x < lo - line::INTERVAL_EPS * span ||
-                   x > hi + line::INTERVAL_EPS * span))
+        const double slack =
+            ends == Ends::closed ? line::INTERVAL_EPS * span : 0.0;
+        if (x < lo - slack || x > hi + slack ||
+            (ends == Ends::half_open && x == hi) ||
+            (ends == Ends::half_open_backwards && x == lo))
             continue;
         const double xc = std::clamp(x, lo, hi);
         double dP;

@@ -1418,7 +1418,7 @@ void add_square(const SquarePatch& sq, Index i, Index j, Index b,
             for (int q = 0; q < nq; ++q) {
                 double A[4];
                 patch_2d::line_cubic(sq.c, a, xs[q], 0.0, 1.0, A);
-                const phase_moments::Roots roots(A, 3, W);
+                const phase_moments::Roots roots(A, 3, W, true);
                 for (std::size_t r = 0; r < n_R; ++r) {
                     phase_moments::Values d, v;
                     phase_moments::moments(roots, lines[r], 1,

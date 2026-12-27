@@ -96,6 +96,16 @@ void dets(const LineCubics& l, double W, std::vector<double>& P,
         P.pop_back();
 }
 
+// The rounding of the pair's energies, (S +- |v|) / 2, against W.
+double rounding(const LineCubics& l, double W)
+{
+    double size = std::abs(W);
+    for (int k = 0; k < 4; ++k)
+        size += 0.5 * (std::abs(l.S[k]) + std::abs(l.v[0][k]) +
+                       std::abs(l.v[1][k]) + std::abs(l.v[2][k]));
+    return line::energy_rounding(size);
+}
+
 double eval3(const double* c, double x)
 {
     return ((c[3] * x + c[2]) * x + c[1]) * x + c[0];
@@ -111,6 +121,84 @@ int count_below(const LineCubics& l, double x, double W)
     const double r = 0.5 * std::sqrt(v2);
     return int(0.5 * S - r < W) + int(0.5 * S + r < W);
 }
+
+// The polynomial c(1 - x)
+void reverse(double c[4])
+{
+    const double b[4] = {eval3(c, 1.0),
+                         -(c[1] + 2.0 * c[2] + 3.0 * c[3]),
+                         c[2] + 3.0 * c[3], -c[3]};
+    std::copy(b, b + 4, c);
+}
+
+// The pair along a line of the square at W: its cubics, P, P_W and the roots
+// of P, in the coordinate x or, `backwards`, 1 - x, whichever starts at the
+// end where the bands are closer to W. Where both touch W on an end, P is as
+// small as the square of their distance to it: expanded about the other
+// end, rounding would replace it.
+struct PairLine
+{
+    LineCubics l;
+    bool backwards;
+    std::vector<double> PW;
+    phase_moments::BlockRoots roots;
+
+    PairLine(const Patch& p, int axis, double tau, double W)
+        : PairLine(line(p, axis, tau), W)
+    {
+    }
+
+    // x from the line's own coordinate, and back
+    double flip(double x) const
+    {
+        return backwards ? 1.0 - x : x;
+    }
+    // [lo, hi] in the line's own coordinate
+    std::array<double, 2> range(double lo, double hi) const
+    {
+        return backwards ? std::array<double, 2>{1.0 - hi, 1.0 - lo}
+                         : std::array<double, 2>{lo, hi};
+    }
+    // the crossings from lo to hi, in the line's own coordinate
+    std::vector<double> crossings(double lo, double hi) const
+    {
+        const std::array<double, 2> r = range(lo, hi);
+        return phase_moments::crossings(roots, r[0], r[1]);
+    }
+
+private:
+    PairLine(const LineCubics& l_, double W)
+        : l(l_),
+          backwards(distance(l_, 1.0, W) < distance(l_, 0.0, W)),
+          roots(block(W))
+    {
+    }
+
+    // how far the pair's bands are from W at x, both of them
+    static double distance(const LineCubics& l, double x, double W)
+    {
+        double d = std::abs(W - 0.5 * eval3(l.S, x));
+        for (int k = 0; k < 3; ++k)
+            d += 0.5 * std::abs(eval3(l.v[k], x));
+        return d;
+    }
+
+    // l in the line's own coordinate, PW, and P with its roots
+    phase_moments::BlockRoots block(double W)
+    {
+        if (backwards) {
+            reverse(l.S);
+            for (int k = 0; k < 3; ++k)
+                reverse(l.v[k]);
+        }
+        std::vector<double> P;
+        dets(l, W, P, PW);
+        return phase_moments::BlockRoots(
+            std::move(P), PW, rounding(l, W),
+            backwards ? rational::Ends::half_open_backwards
+                      : rational::Ends::half_open);
+    }
+};
 
 // A piece of a square's rule: lines along `axis` over [s0, s1], at the
 // transverse values in [t0, t1] (the square's coordinates), and how far
@@ -145,22 +233,21 @@ double bicubic(const patch_2d::Coefficients& c, double x, double y,
     return v;
 }
 
-// The velocity part of a line's crossings: at each, the point (c along
-// `axis`, tau across), the weight of g there and the sheet's gradient.
+// The velocity part of a line's crossings: at each, the point (along `axis`,
+// tau across), the weight of g there and the sheet's gradient.
 void line_velocity(const Patch& p, int axis, double tau,
-                   const std::vector<double>& PW,
-                   const phase_moments::BlockRoots& roots,
-                   const std::vector<double>& cross, double W,
+                   const PairLine& pl, const std::vector<double>& cross,
                    double t[3])
 {
     for (double c : cross) {
-        const double d = roots.derivative(c);
-        const double pw = phase_moments::eval_real(PW, c);
+        const double d = pl.roots.derivative(c);
+        const double pw = phase_moments::eval_real(pl.PW, c);
         if (!(std::abs(d) > std::numeric_limits<double>::min()) ||
             pw == 0.0)
             continue;
         const double weight = std::abs(pw) / std::abs(d);
-        const double x = axis == 0 ? c : tau, y = axis == 0 ? tau : c;
+        const double along = pl.flip(c), x = axis == 0 ? along : tau,
+                     y = axis == 0 ? tau : along;
         double gS[2], grad[2];
         bicubic(p.S, x, y, gS);
         grad[0] = gS[0];
@@ -179,38 +266,36 @@ void line_velocity(const Patch& p, int axis, double tau,
     }
 }
 
-// N, g and PV int Tr (W - H)^-1 along the line over [lo, hi]; with `vel`
-// (the patch, the line's axis and transverse value), the velocity tensor
-Sums line_integrals(const LineCubics& l, double W, bool want_re_g,
-                    double lo, double hi, const Patch* vel = nullptr,
-                    int axis = 0, double tau = 0.0)
+// N, g and PV int Tr (W - H)^-1 along the line at tau over [lo, hi]; with
+// want_velocity, the velocity tensor.
+Sums line_integrals(const Patch& p, int axis, double tau, double W,
+                    bool want_re_g, double lo, double hi,
+                    bool want_velocity)
 {
-    std::vector<double> P, PW;
-    dets(l, W, P, PW);
-    const phase_moments::BlockRoots roots(P);
-    const std::vector<double> cross =
-        phase_moments::crossings(roots, lo, hi);
+    const PairLine pl(p, axis, tau, W);
+    const std::vector<double> cross = pl.crossings(lo, hi);
+    const std::array<double, 2> own = pl.range(lo, hi);
     Sums s;
-    double a = lo;
+    double a = own[0];
     for (std::size_t k = 0; k <= cross.size(); ++k) {
-        const double b = k < cross.size() ? cross[k] : hi;
+        const double b = k < cross.size() ? cross[k] : own[1];
         if (b > a)
-            s.n += count_below(l, 0.5 * (a + b), W) * (b - a);
+            s.n += count_below(pl.l, 0.5 * (a + b), W) * (b - a);
         a = b;
     }
     for (double c : cross) {
-        const double d = roots.derivative(c);
+        const double d = pl.roots.derivative(c);
         if (std::abs(d) > std::numeric_limits<double>::min())
-            s.g +=
-                std::abs(phase_moments::eval_real(PW, c)) / std::abs(d);
+            s.g += std::abs(phase_moments::eval_real(pl.PW, c) / d);
     }
-    if (vel)
-        line_velocity(*vel, axis, tau, PW, roots, cross, W, s.t);
+    if (want_velocity)
+        line_velocity(p, axis, tau, pl, cross, s.t);
     if (want_re_g) {
-        phase_moments::CPoly num(PW.begin(), PW.end());
+        phase_moments::CPoly num(pl.PW.begin(), pl.PW.end());
         std::vector<std::complex<double>> dd, vv;
-        phase_moments::block_moments(
-            roots, {num}, PW, PhaseLine(lo, hi, 0.0), true, dd, vv);
+        phase_moments::block_moments(pl.roots, {num}, pl.PW,
+                                     PhaseLine(own[0], own[1], 0.0),
+                                     true, dd, vv);
         s.re = vv[0].real();
     }
     return s;
@@ -404,9 +489,8 @@ Sums across(const Patch& p, const Piece& pc, double t0, double t1,
     const int nq =
         patch_2d::transverse_rule({t0, t1, below, above}, ts, ws);
     for (int q = 0; q < nq; ++q) {
-        const Sums r = line_integrals(
-            line(p, pc.axis, ts[q]), W, want_re_g, pc.s0, pc.s1,
-            want_velocity ? &p : nullptr, pc.axis, ts[q]);
+        const Sums r = line_integrals(p, pc.axis, ts[q], W, want_re_g,
+                                      pc.s0, pc.s1, want_velocity);
         s.n += ws[q] * r.n;
         s.g += ws[q] * r.g;
         s.re += ws[q] * r.re;
@@ -534,13 +618,12 @@ Sums integrate(const Patch& p, double W, bool want_re_g,
                                                 {pc.t1, none}};
         if (!leaf.empty)
             for (double face : {pc.s0, pc.s1}) {
-                std::vector<double> P, PW;
-                dets(line(p, 1 - a, face), W, P, PW);
-                const phase_moments::BlockRoots roots(P);
-                for (double c :
-                     phase_moments::crossings(roots, pc.t0, pc.t1))
+                const PairLine pl(p, 1 - a, face, W);
+                for (double own : pl.crossings(pc.t0, pc.t1)) {
+                    const double c = pl.flip(own);
                     if (c > pc.t0 + 1e-12 && c < pc.t1 - 1e-12)
                         cuts.push_back({c, face});
+                }
             }
         std::sort(
             cuts.begin(), cuts.end(),
@@ -558,12 +641,10 @@ Sums integrate(const Patch& p, double W, bool want_re_g,
                                   above[k]);
                     continue;
                 }
-                std::vector<double> P, PW;
-                dets(line(p, a, t), W, P, PW);
-                const phase_moments::BlockRoots roots(P);
-                for (double c :
-                     phase_moments::crossings(roots, pc.s0, pc.s1))
-                    turning_point(dd[a], a, c, t, below[k], above[k]);
+                const PairLine pl(p, a, t, W);
+                for (double own : pl.crossings(pc.s0, pc.s1))
+                    turning_point(dd[a], a, pl.flip(own), t, below[k],
+                                  above[k]);
             }
         for (std::size_t k = 0; k + 1 < cuts.size(); ++k) {
             const double t0 = cuts[k][0], t1 = cuts[k + 1][0];
@@ -846,12 +927,17 @@ void add_square_weights(const Patch& p, Index b, Index i, Index j,
     std::vector<Eigen::Matrix2cd> X[2];
     for (auto& x : X)
         x.assign(n_R * 4, Eigen::Matrix2cd::Zero());
-    std::vector<PhaseLine> lines;
+    // (per direction of the line's own coordinate)
+    std::vector<PhaseLine> lines[2];
     for (const Piece& pc : pieces) {
         const int a = pc.axis, t = 1 - a;
-        lines.clear();
-        for (std::size_t r = 0; r < n_R; ++r)
-            lines.emplace_back(pc.s0, pc.s1, kappa[r][a]);
+        for (auto& l : lines)
+            l.clear();
+        for (std::size_t r = 0; r < n_R; ++r) {
+            lines[0].emplace_back(pc.s0, pc.s1, kappa[r][a]);
+            lines[1].emplace_back(1.0 - pc.s1, 1.0 - pc.s0,
+                                  -kappa[r][a]);
+        }
         // the rule of the pair's g (across), so that the weights add up
         // to it
         double ts[patch_2d::MAX_TRANSVERSE_NODES],
@@ -859,10 +945,8 @@ void add_square_weights(const Patch& p, Index b, Index i, Index j,
         const int nq = patch_2d::transverse_rule(
             {pc.t0, pc.t1, pc.below, pc.above}, ts, ws);
         for (int q = 0; q < nq; ++q) {
-            const LineCubics l = line(p, a, ts[q]);
-            std::vector<double> P, PW;
-            dets(l, W, P, PW);
-            const phase_moments::BlockRoots roots(P);
+            const PairLine pl(p, a, ts[q], W);
+            const LineCubics& l = pl.l;
             // adj(W - H) = [[W - H22, H12], [H21, W - H11]]: H11 = (S +
             // v3)/2, H22 = (S - v3)/2, H12 = (v1 - i v2)/2; numerators for
             // the corners along x, 1 and x
@@ -895,11 +979,13 @@ void add_square_weights(const Patch& p, Index b, Index i, Index j,
                 }
             for (std::size_t r = 0; r < n_R; ++r) {
                 std::vector<std::complex<double>> dd, vv;
-                phase_moments::block_moments(roots, num, PW, lines[r],
+                phase_moments::block_moments(pl.roots, num, pl.PW,
+                                             lines[pl.backwards][r],
                                              want_re_g, dd, vv);
                 const std::complex<double> f =
                     area * ws[q] * base[r] *
-                    std::polar(1.0, kappa[r][t] * ts[q]);
+                    std::polar(1.0, kappa[r][t] * ts[q] +
+                                        kappa[r][a] * pl.flip(0.0));
                 for (int part = 0; part < (want_re_g ? 2 : 1); ++part) {
                     const std::vector<std::complex<double>>& m =
                         part ? vv : dd;
@@ -913,8 +999,9 @@ void add_square_weights(const Patch& p, Index b, Index i, Index j,
                                 X[part][r * 4 + corner];
                             for (int ent = 0; ent < 4; ++ent) {
                                 const std::complex<double> mk =
-                                    ca ? m[4 + ent]
-                                       : m[ent] - m[4 + ent];
+                                    (ca == 1) != pl.backwards
+                                        ? m[4 + ent]
+                                        : m[ent] - m[4 + ent];
                                 x(ent / 2, ent % 2) += f * tf * mk;
                             }
                         }

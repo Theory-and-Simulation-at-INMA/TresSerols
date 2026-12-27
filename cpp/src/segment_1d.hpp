@@ -79,10 +79,12 @@ inline double length_below(const double A[4], double W, const double* x,
 }
 
 // The segment's N (length below W), g (sum 1 / |A'|) and, with want_re_g,
-// PV int_0^1 dx / (W - A(x)), all in segment units.
+// PV int_0^1 dx / (W - A(x)), all in segment units. In one dimension g
+// diverges at a tangency; `transverse` is for the lines of a rule across
+// them, where the tangent ones have no weight and are left out of g.
 inline void integrals(const double A[4], double W, bool want_re_g,
                       cubic_line::FarLine& far, double& n, double& g,
-                      double& re)
+                      double& re, bool transverse = false)
 {
     n = g = re = 0.0;
     double vol = 0.0, regf = 0.0;
@@ -99,7 +101,9 @@ inline void integrals(const double A[4], double W, bool want_re_g,
     for (int k = 0; k < nx; ++k) {
         const double d = std::abs(A[1] + 2.0 * A[2] * x[k] +
                                   3.0 * A[3] * x[k] * x[k]);
-        if (d > 0.0)
+        if (transverse)
+            g += cubic_line::inverse_slope(A, W, x[k]);
+        else if (d > 0.0)
             g += 1.0 / d;
     }
     if (want_re_g && nz > 0)
