@@ -209,29 +209,29 @@ TEST(ThreePhonon, WithoutTheAcousticBlockEachCompositeHoldsOneState)
     // nodes at least two steps from both cones (Gamma and q)
     const Eigen::VectorXd few =
         Eigen::VectorXd::LinSpaced(3, 0.3, 0.7) * top;
-    const auto a =
+    const auto patches =
         as_map(three_phonon_weights(c.grid(), {3, 1, 0}, -1, few, o));
-    const auto b =
+    const auto with_block =
         as_map(three_phonon_weights(c.grid(), {3, 1, 0}, -1, few));
     const auto distance = [&](Index node, std::array<Index, 3> to) {
         const std::array<Index, 3> m = {node / 64, node / 8 % 8,
                                         node % 8};
         Index d = 0;
-        for (int a = 0; a < 3; ++a) {
-            const Index x = (m[a] - to[a] + 8) % 8;
+        for (int axis = 0; axis < 3; ++axis) {
+            const Index x = (m[axis] - to[axis] + 8) % 8;
             d = std::max(d, std::min(x, 8 - x));
         }
         return d;
     };
     Index n_far = 0;
-    for (const auto& [key, value] : b) {
+    for (const auto& [key, value] : with_block) {
         const Index node = std::get<3>(key);
         if (distance(node, {0, 0, 0}) < 2 ||
             distance(node, {3, 1, 0}) < 2)
             continue;
         ++n_far;
-        const auto it = a.find(key);
-        ASSERT_NE(it, a.end());
+        const auto it = patches.find(key);
+        ASSERT_NE(it, patches.end());
         EXPECT_EQ(it->second, value);
     }
     EXPECT_GT(n_far, 0);

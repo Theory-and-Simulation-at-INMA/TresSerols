@@ -36,13 +36,11 @@ inline std::complex<double> phi2(std::complex<double> w)
     return (expm1c(w) - w) / (w * w);
 }
 
-// 1 / (z0 - hi) - 1 / (z0 - lo) = int_lo^hi dx / (x - z0)^2 for a double
-// root z0; at an end, to the 1e-9 within which merge_closest takes two
-// roots for one, its finite part: without that end's term. Such lines are
-// those next to an extremum of the band at a corner of the cube when W is
-// its value there: they fill a sliver ~ sqrt(eps) wide, whose share of the
-// integral is negligible, while the term, ~ 1 / eps or 1 / 0 as rounding
-// decides, is not.
+// int_lo^hi dx / (x - z0)^2 = 1 / (z0 - hi) - 1 / (z0 - lo) for a double
+// root z0, without the diverging term of an end that z0 lies on (within
+// 1e-9, the distance at which merge_closest takes two roots for one). That
+// happens on the lines next to an extremum of the band at a corner of the
+// cube, for W equal to its value; their share of the cube is negligible.
 inline std::complex<double> double_pole_integral(
     std::complex<double> z0, double lo, double hi)
 {

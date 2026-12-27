@@ -103,6 +103,17 @@ def acoustic_velocity_box(grid: PhononGrid, radius: int = 2) -> np.ndarray:
     )
 
 
+def _check_dimensions(grid: PhononGrid, acoustic_block: bool) -> None:
+    if grid.dim not in (2, 3):
+        raise InvalidInput(
+            "three-phonon weights need a three- or two-dimensional grid"
+        )
+    if grid.dim == 2 and not acoustic_block:
+        raise InvalidInput(
+            "acoustic_block=False needs a three-dimensional grid"
+        )
+
+
 def _result(r, omega, q, sign, shape) -> ThreePhononWeights:
     node = np.stack(np.unravel_index(r["node"], shape), axis=-1)
     return ThreePhononWeights(
@@ -161,14 +172,7 @@ class ThreePhononIntegrator:
         nonanalytic_at_gamma: bool = False,
         acoustic_block: bool = True,
     ):
-        if grid.dim not in (2, 3):
-            raise InvalidInput(
-                "three-phonon weights need a three- or two-dimensional grid"
-            )
-        if grid.dim == 2 and not acoustic_block:
-            raise InvalidInput(
-                "acoustic_block=False needs a three-dimensional grid"
-            )
+        _check_dimensions(grid, acoustic_block)
         if grid.eigenvectors is None:
             raise InvalidInput("three-phonon weights need the eigenvectors")
         if acoustic_velocities is None:
@@ -294,14 +298,7 @@ def three_phonon_weights(
         every cube goes through the per-band patches, which smooth the cones
         over, and the bands around :math:`\Gamma` may cross.
     """
-    if grid.dim not in (2, 3):
-        raise InvalidInput(
-            "three-phonon weights need a three- or two-dimensional grid"
-        )
-    if grid.dim == 2 and not acoustic_block:
-        raise InvalidInput(
-            "acoustic_block=False needs a three-dimensional grid"
-        )
+    _check_dimensions(grid, acoustic_block)
     if grid.eigenvectors is None or grid.velocity_matrices is None:
         raise InvalidInput(
             "three-phonon weights need the eigenvectors and the velocity "

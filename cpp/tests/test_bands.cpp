@@ -1379,9 +1379,8 @@ TEST(Quadrature, CoincidingPairAndCrossingOnALine)
     // omega(q - q') (NaNbO3, rad/ps), in the cube with q / 2 at its center,
     // where they are stationary by symmetry. Next to that value a conjugate
     // pair of breakpoints and a real crossing come within 1e-9 of each
-    // other on some lines; merged, the crossing must not end up inside
-    // the next segment (the corner weights were NaN at about 1 % of these
-    // energies, which ones depending on rounding).
+    // other on some lines, at energies that depend on rounding; merged,
+    // the crossing must not end up inside the next segment.
     const hermite::Coefficients c = {
         64.79970253918867,       0.7283326773719181,
         -0.6247445964953088,     -0.4554221900544449,

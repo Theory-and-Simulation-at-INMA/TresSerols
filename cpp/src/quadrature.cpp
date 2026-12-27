@@ -247,10 +247,8 @@ int breakpoints_from_cubics(const double* const cubics[], int n_cubics,
     for (int i = 1; i < n; ++i)
         if (out[i].x - out[m - 1].x > 1e-9)
             out[m++] = out[i];
-        else {
-            // coinciding: the most singular kind, the nearest singularity
+        else
             merge_into(out[m - 1], out[i]);
-        }
     pin_ends(out[0], out[m - 1], lo, hi);
     return m;
 }
@@ -813,9 +811,8 @@ void finish_kinded_breakpoints(std::vector<Breakpoint>& bp, double lo,
     for (const Breakpoint& p : bp) {
         if (p.x < lo - tol || p.x > hi + tol)
             continue;
-        if (!out.empty() && p.x - out.back().x <= tol) {
+        if (!out.empty() && p.x - out.back().x <= tol)
             merge_into(out.back(), p);
-        }
         else
             out.push_back(p);
     }
