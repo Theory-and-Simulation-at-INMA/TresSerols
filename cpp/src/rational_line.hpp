@@ -83,9 +83,7 @@ public:
     }
     std::complex<double> J2(std::complex<double> z) const
     {
-        const std::complex<double> zh = z - hi_, zl = z - lo_;
-        return (zh != 0.0 ? 1.0 / zh : 0.0) -
-               (zl != 0.0 ? 1.0 / zl : 0.0);
+        return double_pole_integral(z, lo_, hi_);
     }
     // int_lo^hi q(x) dx, q real, ascending
     std::complex<double> poly(const double* q, int degree) const

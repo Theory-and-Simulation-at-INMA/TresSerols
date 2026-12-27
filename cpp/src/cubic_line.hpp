@@ -52,7 +52,7 @@ inline std::complex<double> merged(std::complex<double> za,
 {
     std::complex<double> z0 = 0.5 * (za + zb);
     std::complex<double> denom = safe_diff(z0, zc);
-    std::complex<double> dclog = 1.0 / (z0 - hi_k) - 1.0 / (z0 - lo_k);
+    std::complex<double> dclog = double_pole_integral(z0, lo_k, hi_k);
     std::complex<double> double_term =
         dclog / denom - clog(z0, lo_k, hi_k) / (denom * denom);
     std::complex<double> c_term =
@@ -398,9 +398,7 @@ inline double regf_line(const LineRoots& r, double lo, double hi)
     if (std::abs(d) < 1e-9 * (1.0 + std::abs(r.z[0]))) {
         // a double root: int dx / (x - z0)^2
         const std::complex<double> z0 = 0.5 * (r.z[0] + r.z[1]);
-        return std::real(
-            -(1.0 / safe_diff(lo, z0) - 1.0 / safe_diff(hi, z0)) /
-            r.lead);
+        return std::real(-double_pole_integral(z0, lo, hi) / r.lead);
     }
     return std::real(-(clog(r.z[0], lo, hi) - clog(r.z[1], lo, hi)) /
                      (d * r.lead));

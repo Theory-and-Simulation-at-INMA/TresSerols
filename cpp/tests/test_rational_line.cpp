@@ -671,3 +671,24 @@ TEST(RationalLine, CubicClosedFormsAgreeWithTheKernel)
               1.0);
     }
 }
+
+TEST(CubicLine, DoubleRootAtAnEnd)
+{
+    // W - A = -(x - 1)^2 (x + 3) and -(x - 1)^2 on [0, 1]: the principal
+    // value diverges at the tangency on the end. Without that end's
+    // 1 / (x - 1) term, what is left is 1 for the quadratic, and of order
+    // one for the cubic (with a logarithm, cut off at 1e-12), wherever
+    // rounding puts the double root.
+    for (const double shift : {0.0, 2.3e-16, -2.3e-16, 1e-13, -1e-13}) {
+        const double x0 = 1.0 + shift;
+        const double c =
+            cubic_line::regf_from_roots(x0, x0, -3.0, 1.0, 0.0, 1.0);
+        EXPECT_LT(std::abs(c), 3.0) << "shift " << shift;
+        const double q = cubic_line::regf_line(
+            cubic_line::line_roots(0.0, 1.0, -2.0 * x0, x0 * x0), 0.0,
+            1.0);
+        EXPECT_NEAR(q, 1.0, 1e-6) << "shift " << shift;
+        const double p = rational::PlainLine(0.0, 1.0).J2(x0).real();
+        EXPECT_NEAR(p, -1.0, 1e-6) << "shift " << shift;
+    }
+}

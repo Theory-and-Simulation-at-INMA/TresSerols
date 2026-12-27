@@ -36,6 +36,22 @@ inline std::complex<double> phi2(std::complex<double> w)
     return (expm1c(w) - w) / (w * w);
 }
 
+// 1 / (z0 - hi) - 1 / (z0 - lo) = int_lo^hi dx / (x - z0)^2 for a double
+// root z0; at an end, to the 1e-9 within which merge_closest takes two
+// roots for one, its finite part: without that end's term. Such lines are
+// those next to an extremum of the band at a corner of the cube when W is
+// its value there: they fill a sliver ~ sqrt(eps) wide, whose share of the
+// integral is negligible, while the term, ~ 1 / eps or 1 / 0 as rounding
+// decides, is not.
+inline std::complex<double> double_pole_integral(
+    std::complex<double> z0, double lo, double hi)
+{
+    const std::complex<double> zh = z0 - hi, zl = z0 - lo;
+    constexpr double AT_END = 1e-9;
+    return (std::abs(zh) > AT_END ? 1.0 / zh : 0.0) -
+           (std::abs(zl) > AT_END ? 1.0 / zl : 0.0);
+}
+
 // What J1 needs of a pole z on a line [lo, hi] that does not depend on
 // kappa (PhaseLine::prepare): J1 at many kappa then costs one exponential
 // and a 16-term sum per kappa instead of 16 divisions.
@@ -218,11 +234,8 @@ public:
             }
             return s;
         }
-        // int dx / (x - z)^2 = 1/(z - hi) - 1/(z - lo) (for a real double
-        // root, the finite part; a root on an end drops its term)
-        const std::complex<double> zh = z - hi_, zl = z - lo_;
         const std::complex<double> inv2 =
-            (zh != 0.0 ? 1.0 / zh : 0.0) - (zl != 0.0 ? 1.0 / zl : 0.0);
+            double_pole_integral(z, lo_, hi_);
         if (kappa_ == 0.0)
             return inv2;
         const std::complex<double> ik(0.0, kappa_);

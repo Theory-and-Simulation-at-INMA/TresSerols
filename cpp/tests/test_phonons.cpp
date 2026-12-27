@@ -455,6 +455,36 @@ TEST(Phonons, ProjectedProgress)
     }
 }
 
+TEST(Phonons, ReGAtTheExtremaOfTheBands)
+{
+    // At W = 0 (Gamma) and at the top of the bands, both at nodes, some
+    // lines are tangent to the isosurface at their ends, where their
+    // principal values diverge: Re G must still be that of the energies
+    // around, not infinite or NaN.
+    const auto& c = crystal();
+    PhononOptions o;
+    o.max_depth = 3;
+    const double top = *std::max_element(c.W.begin(), c.W.end());
+    for (const double W0 : {0.0, top}) {
+        Eigen::VectorXd W(8);
+        W << -1e-6, 0.0, 1e-18, 1e-15, 1e-12, 1e-9, -1e-12, 1e-6;
+        W.array() += W0;
+        const PhononGreensMatrix m =
+            phonon_greens_matrix(c.grid(), W, {1, 1, 1}, o);
+        const Eigen::VectorXd re_g =
+            phonon_greens(c.grid(), W, o).total_re_g();
+        // Re G has a square-root singularity at the top
+        const double tol = W0 == 0.0 ? 2e-3 : 0.15;
+        for (Index w = 0; w < W.size(); ++w) {
+            EXPECT_NEAR(m.pv[w].trace().real(), re_g(0),
+                        tol * std::abs(re_g(0)))
+                << "W0 " << W0 << " energy " << w;
+            EXPECT_NEAR(re_g(w), re_g(0), tol * std::abs(re_g(0)))
+                << "W0 " << W0 << " energy " << w;
+        }
+    }
+}
+
 TEST(Phonons, CInterfaceProjectedPaths)
 {
     const auto& c = crystal();
