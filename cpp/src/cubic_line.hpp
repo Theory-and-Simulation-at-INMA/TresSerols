@@ -1,9 +1,9 @@
 // The integrals of one band along a line where it is a cubic polynomial
 // A(x) = A0 + A1 x + A2 x^2 + A3 x^3, from the roots of A(x) - W: the
 // principal value of int dx / (W - A(x)) by partial fractions (with a
-// close pair of roots merged into a double root), its first moment, the
-// delta-function terms sum 1/|A'(x_r)| over the real roots, the moments
-// against a phase e^{i kappa x} (PhaseLine), and the far-line rule for
+// close pair of roots merged into a double root) and its first moment,
+// also against a phase e^{i kappa x} (PhaseLine), the delta-function
+// terms sum 1/|A'(x_r)| over the real roots, and the far-line rule for
 // energies outside the line's range. Shared by the per-band quadrature
 // (quadrature.cpp, along certified lines inside 3D leaves) and the 1D
 // engine (bands_1d.cpp, along whole segments).
@@ -43,138 +43,6 @@ inline std::complex<double> clog(std::complex<double> z, double lo_k,
     if (std::abs(zl) < eps)
         zl = eps;
     return std::log(zh / zl);
-}
-
-inline std::complex<double> merged(std::complex<double> za,
-                                   std::complex<double> zb,
-                                   std::complex<double> zc, double lo_k,
-                                   double hi_k)
-{
-    std::complex<double> z0 = 0.5 * (za + zb);
-    std::complex<double> denom = safe_diff(z0, zc);
-    std::complex<double> dclog = double_pole_integral(z0, lo_k, hi_k);
-    std::complex<double> double_term =
-        dclog / denom - clog(z0, lo_k, hi_k) / (denom * denom);
-    std::complex<double> c_term =
-        clog(zc, lo_k, hi_k) / (safe_diff(zc, za) * safe_diff(zc, zb));
-    return double_term + c_term;
-}
-
-// Whether the closest pair of three roots is to be merged into a double
-// root at its center (the partial fractions' merged form). Merging a pair
-// of separation d costs ~ (d / D)^2 relative, D the distance from its
-// center to the interval's ends and the third root. Keeping it separate
-// costs nothing for a conjugate pair (its two terms are conjugate: their
-// sum is twice a real part, with no cancellation), but ~ eps D / d for two
-// real roots, whose terms of size 1 / (d D) cancel to a result of size
-// 1 / D^2. So: merge an exact (or noise-level) coincidence, where the
-// separate poles break down, and a real pair below the crossover of the
-// two errors, d = cbrt(eps) D, where both are ~ eps^(2/3). A close
-// conjugate pair next to an end of the interval (a line grazing the
-// isosurface where it meets a leaf face, e.g. on a mirror plane) is not
-// merged: its 1/sqrt behavior there needs the two poles.
-inline bool merge_closest(std::complex<double> z1,
-                          std::complex<double> z2,
-                          std::complex<double> z3, double lo_k,
-                          double hi_k)
-{
-    const double d12 = std::abs(z1 - z2), d13 = std::abs(z1 - z3),
-                 d23 = std::abs(z2 - z3);
-    std::complex<double> za = z2, zb = z3, zc = z1;
-    double d = d23;
-    if (d12 <= d13 && d12 <= d23) {
-        za = z1;
-        zb = z2;
-        zc = z3;
-        d = d12;
-    }
-    else if (d13 < d12 && d13 <= d23) {
-        za = z1;
-        zb = z3;
-        zc = z2;
-        d = d13;
-    }
-    const std::complex<double> z0 = 0.5 * (za + zb);
-    if (d < 1e-9 * (1.0 + std::abs(z0)))
-        return true;
-    // a conjugate pair (separation mostly imaginary) never cancels
-    const std::complex<double> sep = za - zb;
-    if (std::abs(sep.imag()) > std::abs(sep.real()))
-        return false;
-    const double D = std::min(
-        {std::abs(z0 - lo_k), std::abs(z0 - hi_k), std::abs(z0 - zc)});
-    static const double cbrt_eps =
-        std::cbrt(std::numeric_limits<double>::epsilon());
-    return d < cbrt_eps * D;
-}
-
-// Re[int_leaf dV / (W - Wtilde + i0+)] contribution from one node's cubic
-// roots, via the real part of the complex partial-fraction log formula
-// (branch-independent for the real part specifically).
-inline double regf_from_roots(std::complex<double> z1,
-                              std::complex<double> z2,
-                              std::complex<double> z3, double A3,
-                              double lo_k, double hi_k)
-{
-    std::complex<double> out;
-    const double d12 = std::abs(z1 - z2), d13 = std::abs(z1 - z3),
-                 d23 = std::abs(z2 - z3);
-    if (merge_closest(z1, z2, z3, lo_k, hi_k)) {
-        if (d12 <= d13 && d12 <= d23)
-            out = merged(z1, z2, z3, lo_k, hi_k);
-        else if (d13 < d12 && d13 <= d23)
-            out = merged(z1, z3, z2, lo_k, hi_k);
-        else
-            out = merged(z2, z3, z1, lo_k, hi_k);
-    }
-    else {
-        out = clog(z1, lo_k, hi_k) /
-                  (safe_diff(z1, z2) * safe_diff(z1, z3)) +
-              clog(z2, lo_k, hi_k) /
-                  (safe_diff(z2, z1) * safe_diff(z2, z3)) +
-              clog(z3, lo_k, hi_k) /
-                  (safe_diff(z3, z1) * safe_diff(z3, z2));
-    }
-    return std::real((-1.0 / A3) * out);
-}
-
-// The same integral with the numerator x: Re PV int_lo^hi x dx / (W -
-// A(x)), the first moment the corner weights need. Each simple root's
-// term gains z_r; near a double root z0 (merged with zc),
-//   x / ((x - z0)^2 (x - zc)) = z0 / ((x - z0)^2 (x - zc))
-//                               + (1/(x - z0) - 1/(x - zc)) / (z0 - zc).
-inline double regf1_from_roots(std::complex<double> z1,
-                               std::complex<double> z2,
-                               std::complex<double> z3, double A3,
-                               double lo_k, double hi_k)
-{
-    std::complex<double> out;
-    const double d12 = std::abs(z1 - z2), d13 = std::abs(z1 - z3),
-                 d23 = std::abs(z2 - z3);
-    auto merged1 = [&](std::complex<double> za, std::complex<double> zb,
-                       std::complex<double> zc) {
-        const std::complex<double> z0 = 0.5 * (za + zb);
-        return z0 * merged(za, zb, zc, lo_k, hi_k) +
-               (clog(z0, lo_k, hi_k) - clog(zc, lo_k, hi_k)) /
-                   safe_diff(z0, zc);
-    };
-    if (merge_closest(z1, z2, z3, lo_k, hi_k)) {
-        if (d12 <= d13 && d12 <= d23)
-            out = merged1(z1, z2, z3);
-        else if (d13 < d12 && d13 <= d23)
-            out = merged1(z1, z3, z2);
-        else
-            out = merged1(z2, z3, z1);
-    }
-    else {
-        out = z1 * clog(z1, lo_k, hi_k) /
-                  (safe_diff(z1, z2) * safe_diff(z1, z3)) +
-              z2 * clog(z2, lo_k, hi_k) /
-                  (safe_diff(z2, z1) * safe_diff(z2, z3)) +
-              z3 * clog(z3, lo_k, hi_k) /
-                  (safe_diff(z3, z1) * safe_diff(z3, z2));
-    }
-    return std::real((-1.0 / A3) * out);
 }
 
 // The line's crossing of W in [lo_k, hi_k], into r; false if there is
@@ -266,61 +134,6 @@ inline void dos_moments(const double A[4], double W, double lo_k,
     d1 = r * d0;
 }
 
-// The PV moments PV int {1, x} e^{i kappa x} dx / (W - A(x)) over the line,
-// A(x) - W = A3 prod (x - z_r): the partial fractions of the phase-free
-// case (regf_from_roots, regf1_from_roots), with each pole integrated
-// against the phase. Near a double root z0 (merged with zc), for the
-// numerator N(x) (1 or x),
-//   N / ((x - z0)^2 (x - zc)) = a/(x - z0)^2 + b/(x - z0) + c/(x - zc),
-//   a = N(z0)/D, b = N'(z0)/D - N(z0)/D^2, c = N(zc)/D^2, D = z0 - zc.
-inline void pv_phase_moments(std::complex<double> z1,
-                             std::complex<double> z2,
-                             std::complex<double> z3, double A3,
-                             const PhaseLine& pl,
-                             std::complex<double>& m0,
-                             std::complex<double>& m1)
-{
-    const double d12 = std::abs(z1 - z2), d13 = std::abs(z1 - z3),
-                 d23 = std::abs(z2 - z3);
-    if (merge_closest(z1, z2, z3, pl.lo(), pl.hi())) {
-        std::complex<double> za = z2, zb = z3, zc = z1;
-        if (d12 <= d13 && d12 <= d23) {
-            za = z1;
-            zb = z2;
-            zc = z3;
-        }
-        else if (d13 < d12 && d13 <= d23) {
-            za = z1;
-            zb = z3;
-            zc = z2;
-        }
-        std::complex<double> z0 = 0.5 * (za + zb);
-        if (std::abs(z0.imag()) < 1e-6) // a conjugate pair: real center
-            z0 = z0.real();
-        const std::complex<double> D = safe_diff(z0, zc);
-        const std::complex<double> j2 = pl.J2(z0), j1 = pl.J1(z0),
-                                   jc = pl.J1(zc);
-        m0 = j2 / D - j1 / (D * D) + jc / (D * D);
-        m1 = z0 * j2 / D + (1.0 / D - z0 / (D * D)) * j1 +
-             zc * jc / (D * D);
-    }
-    else {
-        const std::complex<double> z[3] = {z1, z2, z3};
-        m0 = m1 = 0.0;
-        for (int r = 0; r < 3; ++r) {
-            std::complex<double> den = 1.0;
-            for (int s = 0; s < 3; ++s)
-                if (s != r)
-                    den *= safe_diff(z[r], z[s]);
-            const std::complex<double> j = pl.J1(z[r]) / den;
-            m0 += j;
-            m1 += z[r] * j;
-        }
-    }
-    m0 *= -1.0 / A3;
-    m1 *= -1.0 / A3;
-}
-
 // --- lines of any degree ---------------------------------------------
 //
 // A patch can be exactly quadratic, linear or constant along a line (A3 = 0,
@@ -395,96 +208,153 @@ inline LineRoots line_roots(double A3, double A2, double A1, double A0)
     return {{far, far, far}, 0, A0};
 }
 
-// regf_from_roots for any degree: Re PV int_lo^hi dx / (W - A(x)).
-inline double regf_line(const LineRoots& r, double lo, double hi)
+// --- the PV moments from the roots -----------------------------------
+
+// The closest pair of three roots, a and b, and the other one, c.
+struct ClosestPair
 {
-    if (r.n == 3)
-        return regf_from_roots(r.z[0], r.z[1], r.z[2], r.lead, lo, hi);
-    if (r.lead == 0.0)
-        return 0.0; // W on a flat band: no principal value
-    if (r.n == 0)
-        return -(hi - lo) / r.lead;
-    if (r.n == 1)
-        return std::real(-clog(r.z[0], lo, hi) / r.lead);
-    const std::complex<double> d = r.z[0] - r.z[1];
-    if (std::abs(d) < 1e-9 * (1.0 + std::abs(r.z[0]))) {
-        // a double root: int dx / (x - z0)^2
-        const std::complex<double> z0 = 0.5 * (r.z[0] + r.z[1]);
-        return std::real(-double_pole_integral(z0, lo, hi) / r.lead);
+    std::complex<double> a, b, c;
+
+    explicit ClosestPair(const std::array<std::complex<double>, 3>& z)
+        : a(z[1]), b(z[2]), c(z[0])
+    {
+        const double d01 = std::abs(z[0] - z[1]),
+                     d02 = std::abs(z[0] - z[2]),
+                     d12 = std::abs(z[1] - z[2]);
+        if (d01 <= d02 && d01 <= d12) {
+            a = z[0];
+            b = z[1];
+            c = z[2];
+        }
+        else if (d02 < d01 && d02 <= d12) {
+            a = z[0];
+            b = z[2];
+            c = z[1];
+        }
     }
-    return std::real(-(clog(r.z[0], lo, hi) - clog(r.z[1], lo, hi)) /
-                     (d * r.lead));
+    std::complex<double> center() const
+    {
+        return 0.5 * (a + b);
+    }
+};
+
+// Whether two roots coincide to the accuracy they are known to.
+inline bool coincide(std::complex<double> a, std::complex<double> b)
+{
+    return std::abs(a - b) < 1e-9 * (1.0 + std::abs(a));
 }
 
-// regf1_from_roots for any degree: Re PV int_lo^hi x dx / (W - A(x)).
-inline double regf1_line(const LineRoots& r, double lo, double hi)
+// Whether the closest pair of three roots is to be merged into a double
+// root at its center. Merging a pair of separation d costs ~ (d / D)^2
+// relative, D the distance from its center to the interval's ends and the
+// third root. Keeping it separate costs nothing for a conjugate pair (its
+// two terms are conjugate: their sum is twice a real part, with no
+// cancellation), but ~ eps D / d for two real roots, whose terms of size
+// 1 / (d D) cancel to a result of size 1 / D^2. So: merge coinciding
+// roots, where the separate poles break down, and a real pair below the
+// crossover of the two errors, d = cbrt(eps) D, where both are ~
+// eps^(2/3). A close conjugate pair next to an end of the interval (a line
+// grazing the isosurface where it meets a leaf face, e.g. on a mirror
+// plane) is not merged: its 1/sqrt behavior there needs the two poles.
+inline bool to_merge(const ClosestPair& p, double lo, double hi)
 {
-    if (r.n == 3)
-        return regf1_from_roots(r.z[0], r.z[1], r.z[2], r.lead, lo, hi);
-    if (r.lead == 0.0)
-        return 0.0;
-    if (r.n == 0)
-        return -0.5 * (hi * hi - lo * lo) / r.lead;
-    if (r.n == 1) // x / (x - z) = 1 + z / (x - z)
-        return std::real(-((hi - lo) + r.z[0] * clog(r.z[0], lo, hi)) /
-                         r.lead);
-    const std::complex<double> d = r.z[0] - r.z[1];
-    if (std::abs(d) < 1e-9 * (1.0 + std::abs(r.z[0]))) {
-        // x / (x - z0)^2 = 1 / (x - z0) + z0 / (x - z0)^2
-        const std::complex<double> z0 = 0.5 * (r.z[0] + r.z[1]);
-        return std::real(
-            -(clog(z0, lo, hi) + z0 * (1.0 / safe_diff(lo, z0) -
-                                       1.0 / safe_diff(hi, z0))) /
-            r.lead);
-    }
-    // x / ((x - z0)(x - z1)) = (z0 / (x - z0) - z1 / (x - z1)) / (z0 - z1)
-    return std::real(-(r.z[0] * clog(r.z[0], lo, hi) -
-                       r.z[1] * clog(r.z[1], lo, hi)) /
-                     (d * r.lead));
+    const std::complex<double> z0 = p.center(), sep = p.a - p.b;
+    if (coincide(p.a, p.b))
+        return true;
+    if (std::abs(sep.imag()) > std::abs(sep.real()))
+        return false;
+    const double D = std::min(
+        {std::abs(z0 - lo), std::abs(z0 - hi), std::abs(z0 - p.c)});
+    static const double cbrt_eps =
+        std::cbrt(std::numeric_limits<double>::epsilon());
+    return std::abs(sep) < cbrt_eps * D;
 }
 
-// pv_phase_moments for any degree.
-inline void pv_phase_moments_line(const LineRoots& r,
-                                  const PhaseLine& pl,
-                                  std::complex<double>& m0,
-                                  std::complex<double>& m1)
+// The integrals of the partial fractions without a phase: PlainLine's, with
+// the logarithm of a root at an end cut off (clog).
+struct CutoffLine : rational::PlainLine
 {
-    if (r.n == 3) {
-        pv_phase_moments(r.z[0], r.z[1], r.z[2], r.lead, pl, m0, m1);
-        return;
+    using PlainLine::PlainLine;
+    std::complex<double> J1(std::complex<double> z) const
+    {
+        return clog(z, lo(), hi());
     }
+};
+
+// The PV moments m0 and (if with_m1) m1 = PV int {1, x} e^{i kappa x} dx /
+// (W - A(x)) over the line (CutoffLine: kappa = 0; PhaseLine), from the
+// partial fractions of 1 / prod (x - z_r), each integrated by the line's J1
+// and J2 (int e^{i kappa x} / (x - z)^k dx). Two roots merged into a double
+// one, z0, give, with D = z0 - zc,
+//   1 / ((x - z0)^2 (x - zc)) = 1 / (D (x - z0)^2)
+//                               + (1 / (x - zc) - 1 / (x - z0)) / D^2.
+template<class Line>
+void pv_moments(const LineRoots& r, const Line& line, bool with_m1,
+                std::complex<double>& m0, std::complex<double>& m1)
+{
     m0 = m1 = 0.0;
     if (r.lead == 0.0)
-        return;
+        return; // W on a flat band: no principal value
+    const auto& z = r.z;
     const double one[1] = {1.0}, x[2] = {0.0, 1.0};
     if (r.n == 0) {
-        m0 = pl.poly(one, 0);
-        m1 = pl.poly(x, 1);
+        m0 = line.poly(one, 0);
+        m1 = line.poly(x, 1);
     }
     else if (r.n == 1) {
-        const std::complex<double> j = pl.J1(r.z[0]);
-        m0 = j;
-        m1 = pl.poly(one, 0) + r.z[0] * j;
+        m0 = line.J1(z[0]);
+        m1 = line.poly(one, 0) + z[0] * m0;
     }
-    else {
-        const std::complex<double> d = r.z[0] - r.z[1];
-        if (std::abs(d) < 1e-9 * (1.0 + std::abs(r.z[0]))) {
-            std::complex<double> z0 = 0.5 * (r.z[0] + r.z[1]);
-            if (std::abs(z0.imag()) < 1e-6)
-                z0 = z0.real();
-            const std::complex<double> j1 = pl.J1(z0), j2 = pl.J2(z0);
-            m0 = j2;
-            m1 = j1 + z0 * j2;
-        }
-        else {
-            const std::complex<double> j0 = pl.J1(r.z[0]),
-                                       j1 = pl.J1(r.z[1]);
-            m0 = (j0 - j1) / d;
-            m1 = (r.z[0] * j0 - r.z[1] * j1) / d;
-        }
+    else if (r.n == 2 && coincide(z[0], z[1])) {
+        const std::complex<double> z0 = 0.5 * (z[0] + z[1]);
+        m0 = line.J2(z0);
+        if (with_m1)
+            m1 = line.J1(z0) + z0 * m0;
     }
+    else if (r.n == 2) {
+        const std::complex<double> d = z[0] - z[1], j0 = line.J1(z[0]),
+                                   j1 = line.J1(z[1]);
+        m0 = (j0 - j1) / d;
+        m1 = (z[0] * j0 - z[1] * j1) / d;
+    }
+    else if (const ClosestPair p(z);
+             to_merge(p, line.lo(), line.hi())) {
+        const std::complex<double> z0 = p.center(),
+                                   D = safe_diff(z0, p.c),
+                                   j0 = line.J1(z0), jc = line.J1(p.c);
+        m0 = line.J2(z0) / D - (j0 - jc) / (D * D);
+        m1 = z0 * m0 + (j0 - jc) / D;
+    }
+    else
+        for (int k = 0; k < 3; ++k) {
+            const std::complex<double>&u = z[k == 0 ? 1 : 0],
+                  &v = z[k == 2 ? 1 : 2];
+            const std::complex<double> j = line.J1(z[k]),
+                                       den = safe_diff(z[k], u) *
+                                             safe_diff(z[k], v);
+            m0 += j / den;
+            if (with_m1)
+                m1 += z[k] * j / den;
+        }
     m0 *= -1.0 / r.lead;
     m1 *= -1.0 / r.lead;
+}
+
+// Without a phase: Re PV int_lo^hi {1, x} dx / (W - A(x)).
+inline std::array<double, 2> pv_moments(const LineRoots& r, double lo,
+                                        double hi)
+{
+    std::complex<double> m0, m1;
+    pv_moments(r, CutoffLine(lo, hi), true, m0, m1);
+    return {m0.real(), m1.real()};
+}
+
+// The first of them alone.
+inline double pv_integral(const LineRoots& r, double lo, double hi)
+{
+    std::complex<double> m0, m1;
+    pv_moments(r, CutoffLine(lo, hi), false, m0, m1);
+    return m0.real();
 }
 
 // A line's contribution at energies W outside the band's range along it,

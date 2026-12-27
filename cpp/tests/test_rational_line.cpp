@@ -647,7 +647,7 @@ TEST(RationalLine, CubicClosedFormsAgreeWithTheKernel)
                     double lo, double hi) {
         const cubic_line::LineRoots lr =
             cubic_line::line_roots(A3, A2, A1, A0);
-        const double closed = cubic_line::regf_line(lr, lo, hi);
+        const double closed = cubic_line::pv_integral(lr, lo, hi);
         const double P[4] = {A0, A1, A2, A3};
         std::complex<double> z[3] = {lr.z[0], lr.z[1], lr.z[2]};
         const auto poles = rational::poles<3>(P, 3, z, lr.n, lo, hi);
@@ -681,13 +681,14 @@ TEST(CubicLine, DoubleRootAtAnEnd)
     // rounding puts the double root.
     for (const double shift : {0.0, 2.3e-16, -2.3e-16, 1e-13, -1e-13}) {
         const double x0 = 1.0 + shift;
-        const double c =
-            cubic_line::regf_from_roots(x0, x0, -3.0, 1.0, 0.0, 1.0);
+        const auto [c, c1] =
+            cubic_line::pv_moments({{x0, x0, -3.0}, 3, 1.0}, 0.0, 1.0);
         EXPECT_LT(std::abs(c), 3.0) << "shift " << shift;
-        const double q = cubic_line::regf_line(
-            cubic_line::line_roots(0.0, 1.0, -2.0 * x0, x0 * x0), 0.0,
-            1.0);
+        EXPECT_LT(std::abs(c1), 10.0) << "shift " << shift;
+        const auto [q, q1] =
+            cubic_line::pv_moments({{x0, x0, 0.0}, 2, 1.0}, 0.0, 1.0);
         EXPECT_NEAR(q, 1.0, 1e-6) << "shift " << shift;
+        EXPECT_LT(std::abs(q1), 30.0) << "shift " << shift;
         const double p = rational::PlainLine(0.0, 1.0).J2(x0).real();
         EXPECT_NEAR(p, -1.0, 1e-6) << "shift " << shift;
     }

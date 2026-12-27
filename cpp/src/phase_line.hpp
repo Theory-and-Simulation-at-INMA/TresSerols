@@ -38,7 +38,7 @@ inline std::complex<double> phi2(std::complex<double> w)
 
 // int_lo^hi dx / (x - z0)^2 = 1 / (z0 - hi) - 1 / (z0 - lo) for a double
 // root z0, without the diverging term of an end that z0 lies on (within
-// 1e-9, the distance at which merge_closest takes two roots for one). That
+// 1e-9, the distance at which cubic_line takes two roots for one). That
 // happens on the lines next to an extremum of the band at a corner of the
 // cube, for W equal to its value; their share of the cube is negligible.
 inline std::complex<double> double_pole_integral(

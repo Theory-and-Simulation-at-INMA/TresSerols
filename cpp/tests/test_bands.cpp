@@ -197,9 +197,21 @@ TEST(CubicLine, PartialFractionsAccurateForClosePairs)
             zb(1.6 - 0.5 * d, 0.0);
         const double ref = pv_reference(za, zb, zc.real());
         const double got =
-            cubic_line::regf_from_roots(za, zb, zc, 1.0, 0.0, 1.0);
+            cubic_line::pv_integral({{za, zb, zc}, 3, 1.0}, 0.0, 1.0);
         EXPECT_NEAR(got, ref, 1e-10 * std::abs(ref))
             << "real pair, d " << d;
+    }
+    // the same at a distance D from the third root; the references are from
+    // the separate poles in 60-digit arithmetic
+    for (const auto& [D, ref] : std::vector<std::pair<double, double>>{
+             {0.01, -1.6033443582343423},
+             {0.001, -1.7226314193886292},
+             {0.0001, -1.7347610347794433}}) {
+        const double a = 0.4 + D, b = a + 4e-6 * D;
+        const double got =
+            cubic_line::pv_integral({{a, b, zc}, 3, 1.0}, 0.0, 1.0);
+        EXPECT_NEAR(got, ref, 1e-6 * std::abs(ref))
+            << "real pair, D " << D;
     }
     // a conjugate pair just beyond the end of the line: no cancellation,
     // and merging it would lose the pair's sharp peak
@@ -208,7 +220,7 @@ TEST(CubicLine, PartialFractionsAccurateForClosePairs)
             zb(1.05, -0.5 * d);
         const double ref = pv_reference(za, zb, zc.real());
         const double got =
-            cubic_line::regf_from_roots(za, zb, zc, 1.0, 0.0, 1.0);
+            cubic_line::pv_integral({{za, zb, zc}, 3, 1.0}, 0.0, 1.0);
         EXPECT_NEAR(got, ref, 1e-12 * std::abs(ref))
             << "conjugate pair, d " << d;
     }

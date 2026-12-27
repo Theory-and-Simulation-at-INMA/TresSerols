@@ -75,7 +75,7 @@ void accumulate_line(const double A[4], double node_w, double W,
     length = std::clamp(length, 0.0, span);
     vol_out += node_w * length;
     if (want_re_g)
-        regf_out += node_w * regf_line(lr, lo_k, hi_k);
+        regf_out += node_w * pv_integral(lr, lo_k, hi_k);
     if (has_root)
         dos_out += node_w * inverse_slope(A, W, root);
 }
@@ -495,9 +495,10 @@ struct CornerSink
         double d0, d1;
         dos_moments(A, W, lo_k, hi_k, lr.z, d0, d1);
         spread(delta, w, node_w, va, vb, d0, d1);
-        if (want_re_g)
-            spread(pv, w, node_w, va, vb, regf_line(lr, lo_k, hi_k),
-                   regf1_line(lr, lo_k, hi_k));
+        if (want_re_g) {
+            const auto [m0, m1] = pv_moments(lr, lo_k, hi_k);
+            spread(pv, w, node_w, va, vb, m0, m1);
+        }
     }
 };
 
@@ -664,11 +665,12 @@ struct PhaseCornerSink
             if (!want_re_g)
                 continue;
             if (kappas[k] == 0.0) {
-                m2[k] = regf_line(lr, lo_k, hi_k);
-                m3[k] = regf1_line(lr, lo_k, hi_k);
+                const auto [p0, p1] = pv_moments(lr, lo_k, hi_k);
+                m2[k] = p0;
+                m3[k] = p1;
             }
             else
-                pv_phase_moments_line(lr, lines[k], m2[k], m3[k]);
+                pv_moments(lr, lines[k], true, m2[k], m3[k]);
         }
         if (inv > 0.0)
             add(spread_delta, w, node_w, va, vb, m0, m1);

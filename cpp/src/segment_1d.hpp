@@ -57,30 +57,6 @@ inline int crossings(const std::complex<double>* z, int n_roots,
     return n;
 }
 
-// PV int_0^1 dx / (W - A(x)) for A(x) - W = a prod_k (x - z_k), k < n:
-// partial fractions, with the three-root case's merged form for a close
-// pair (cubic_line::regf_from_roots).
-inline double pv_integral(const std::complex<double>* z, int n,
-                          double a)
-{
-    using cubic_line::clog;
-    if (n == 3)
-        return cubic_line::regf_from_roots(z[0], z[1], z[2], a, 0.0,
-                                           1.0);
-    if (n == 1)
-        return std::real(-clog(z[0], 0.0, 1.0) / a);
-    // two roots: 1 / ((x - z0)(x - z1)) = (1/(x - z0) - 1/(x - z1)) / (z0
-    // - z1), or, for a double root z0, int (x - z0)^-2 dx = -1/(1 - z0) -
-    // 1/z0
-    const std::complex<double> d = z[0] - z[1];
-    if (std::abs(d) < 1e-9 * (1.0 + std::abs(z[0]))) {
-        const std::complex<double> z0 = 0.5 * (z[0] + z[1]);
-        return std::real(-(-1.0 / (1.0 - z0) - 1.0 / z0) / a);
-    }
-    return std::real(-(clog(z[0], 0.0, 1.0) - clog(z[1], 0.0, 1.0)) /
-                     (d * a));
-}
-
 // Length of {x in [0, 1]: A(x) < W}, given the crossings.
 inline double length_below(const double A[4], double W, const double* x,
                            int n)
@@ -127,7 +103,8 @@ inline void integrals(const double A[4], double W, bool want_re_g,
             g += 1.0 / d;
     }
     if (want_re_g && nz > 0)
-        re = pv_integral(z, nz, A[nz]);
+        re = cubic_line::pv_integral({{z[0], z[1], z[2]}, nz, A[nz]},
+                                     0.0, 1.0);
 }
 
 } // namespace segment_1d
